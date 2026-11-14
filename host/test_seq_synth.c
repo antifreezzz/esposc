@@ -222,11 +222,19 @@ TEST(test_slide_ticks_speed)
 {
     setup();
     acid_seq_set_step(&q, 0, 0, 0, 0 | ACID_SEQ_SLIDE);
-    acid_seq_set_step(&q, 0, 0, 1, 2);
+    acid_seq_set_step(&q, 0, 0, 1, 0 | ACID_SEQ_UP);
     acid_seq_set_div(&q, 0, 0, ACID_SEQ_DIV_32); // x2 speed, 3 ticks per step
     acid_synth_use_seq(&s, &q);
     ev(ACID_MIDI_START, 0, 0, 0);
     acid_synth_seq_run(&s, 0, 1);
+    ev(ACID_MIDI_CLOCK, 0, 0, 0);
+    float p0 = s.slot[0].pitch_log2;
+    render(TICK_SAMPLES);
+    ticks(2);
+    float p_end = s.slot[0].pitch_log2;
+    CHECK(fabsf(p_end - (p0 + 1.0f)) < 0.001f);
+
+    acid_seq_rewind(&q);
     acid_seq_ev_t sev[4];
     int n = acid_seq_clock(&q, 0, &s.tonal, sev);
     int found = 0;
