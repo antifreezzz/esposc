@@ -2,10 +2,7 @@
 
 #include <string.h>
 
-#include "acid_custom.h"
-#include "acid_scene.h"
-#include "acid_seq.h"
-#include "acid_synth.h"
+#include "acid_mod.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -16,22 +13,36 @@
 
 #define NS "acid"
 #define MAX3(a, b, c) ((a) > (b) ? ((a) > (c) ? (a) : (c)) : ((b) > (c) ? (b) : (c)))
-#define BLOB_MAX MAX3(ACID_SYNTH_BLOB, ACID_CUSTOM_BLOB, ACID_SCENE_BLOB > ACID_SEQ_BLOB ? ACID_SCENE_BLOB : ACID_SEQ_BLOB)
-
-_Static_assert(PL_GRIDS_BLOB <= BLOB_MAX, "grids blob fits a store slot");
+#define BLOB_MAX MAX3(MAX3(ACID_SYNTH_BLOB, ACID_CUSTOM_BLOB, ACID_SCENE_BLOB), MAX3(ACID_SEQ_BLOB, ACID_MOD_BLOB, PL_GRIDS_BLOB), 16)
 
 static const char *TAG = "store";
 
 typedef struct {
     const char *key;
-    uint8_t buf[BLOB_MAX];
+    uint8_t *buf;
+    size_t cap;
     size_t len;
     int dirty;
 } slot_t;
 
+static uint8_t s_buf_knobs[ACID_SYNTH_BLOB];
+static uint8_t s_buf_custom[ACID_CUSTOM_BLOB];
+static uint8_t s_buf_scenes[ACID_SCENE_BLOB];
+static uint8_t s_buf_seq[ACID_SEQ_BLOB];
+static uint8_t s_buf_mod[ACID_MOD_BLOB];
+static uint8_t s_buf_mode[16];
+static uint8_t s_buf_grids[PL_GRIDS_BLOB];
+
 // Ключ без слота store_save молча не пишет: каждый ключ store.h - здесь.
-static slot_t s_slots[] = {{.key = STORE_KNOBS}, {.key = STORE_CUSTOM}, {.key = STORE_SCENES}, {.key = STORE_SEQ},
-                           {.key = STORE_MOD},   {.key = STORE_MODE},   {.key = STORE_GRIDS}};
+static slot_t s_slots[] = {
+    {.key = STORE_KNOBS, .buf = s_buf_knobs, .cap = sizeof s_buf_knobs},
+    {.key = STORE_CUSTOM, .buf = s_buf_custom, .cap = sizeof s_buf_custom},
+    {.key = STORE_SCENES, .buf = s_buf_scenes, .cap = sizeof s_buf_scenes},
+    {.key = STORE_SEQ, .buf = s_buf_seq, .cap = sizeof s_buf_seq},
+    {.key = STORE_MOD, .buf = s_buf_mod, .cap = sizeof s_buf_mod},
+    {.key = STORE_MODE, .buf = s_buf_mode, .cap = sizeof s_buf_mode},
+    {.key = STORE_GRIDS, .buf = s_buf_grids, .cap = sizeof s_buf_grids},
+};
 #define NSLOTS ((int)(sizeof s_slots / sizeof s_slots[0]))
 
 static TaskHandle_t s_task;
@@ -118,7 +129,7 @@ size_t store_load(const char *key, void *buf, size_t cap)
 void store_save(const char *key, const void *buf, size_t len)
 {
     slot_t *sl = slot_of(key);
-    if (!sl || len > sizeof sl->buf) {
+    if (!sl || len > sl->cap) {
         return;
     }
     taskENTER_CRITICAL(&s_lock);
