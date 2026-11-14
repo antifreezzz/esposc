@@ -222,6 +222,37 @@ TEST(test_brush_retrig_cycles)
     CHECK(pat[5] == (3 | PL_SEQ_ACC));
 }
 
+TEST(test_page_nav_toolbar)
+{
+    int x, y, w, h, arg, row;
+    for (int p = 0; p < 8; p++) {
+        CHECK(pl_seq_rect(PL_SEQ_PATTERN, PL_ST_PAT, p, 0, &x, &y, &w, &h));
+        CHECK(w == 31 && h == 34);
+        CHECK(x == 4 + p * 35);
+    }
+    CHECK(pl_seq_rect(PL_SEQ_PATTERN, PL_ST_PAGE_PREV, 0, 0, &x, &y, &w, &h));
+    CHECK(x == 288 && y == 118 && w == 38 && h == 34);
+    CHECK(pl_seq_rect(PL_SEQ_PATTERN, PL_ST_PAGE_NEXT, 0, 0, &x, &y, &w, &h));
+    CHECK(x == 330 && y == 118 && w == 38 && h == 34);
+    CHECK(pl_seq_rect(PL_SEQ_PATTERN, PL_ST_FOLLOW, 0, 0, &x, &y, &w, &h));
+    CHECK(x == 372 && y == 118 && w == 52 && h == 34);
+    CHECK(pl_seq_rect(PL_SEQ_PATTERN, PL_ST_DUP, 0, 0, &x, &y, &w, &h));
+    CHECK(x == 428 && y == 118 && w == 48 && h == 34);
+
+    CHECK(!pl_seq_rect(PL_SEQ_SONG, PL_ST_PAGE_PREV, 0, 0, &x, &y, &w, &h));
+    CHECK(!pl_seq_rect(PL_SEQ_SONG, PL_ST_FOLLOW, 0, 0, &x, &y, &w, &h));
+    CHECK(!pl_seq_rect(PL_SEQ_SONG, PL_ST_DUP, 0, 0, &x, &y, &w, &h));
+
+    center(PL_SEQ_PATTERN, PL_ST_PAGE_PREV, 0, 0, &x, &y);
+    CHECK(pl_seq_at(PL_SEQ_PATTERN, x, y, &arg, &row) == PL_ST_PAGE_PREV);
+    center(PL_SEQ_PATTERN, PL_ST_PAGE_NEXT, 0, 0, &x, &y);
+    CHECK(pl_seq_at(PL_SEQ_PATTERN, x, y, &arg, &row) == PL_ST_PAGE_NEXT);
+    center(PL_SEQ_PATTERN, PL_ST_FOLLOW, 0, 0, &x, &y);
+    CHECK(pl_seq_at(PL_SEQ_PATTERN, x, y, &arg, &row) == PL_ST_FOLLOW);
+    center(PL_SEQ_PATTERN, PL_ST_DUP, 0, 0, &x, &y);
+    CHECK(pl_seq_at(PL_SEQ_PATTERN, x, y, &arg, &row) == PL_ST_DUP);
+}
+
 int main(void)
 {
     RUN(test_bars_tile);
@@ -235,5 +266,7 @@ int main(void)
     RUN(test_bpm_drag_horizontal);
     RUN(test_accent_cap_visible);
     RUN(test_brush_retrig_cycles);
+    RUN(test_page_nav_toolbar);
     TEST_MAIN_END();
 }
+

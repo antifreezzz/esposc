@@ -24,6 +24,10 @@ enum {
     PL_ST_SCALE,  // лад такта, тап - сетка выбора; только ТАКТ
     PL_ST_LEN,
     PL_ST_DIV,
+    PL_ST_PAGE_PREV,
+    PL_ST_PAGE_NEXT,
+    PL_ST_FOLLOW,
+    PL_ST_DUP,
     PL_ST_IDS
 };
 // Что под точкой: arg - такт, шаг или ячейка; row - строка песни.

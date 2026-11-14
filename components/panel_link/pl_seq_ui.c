@@ -6,7 +6,7 @@
 #define TOOL_H 36
 #define PAT_Y 118 // такты A-H (вид ТАКТ)
 #define PAT_H 34
-#define PAT_W 59
+#define PAT_W 35
 #define TIER_Y 158 // ярус шагов 1-8, следом 9-16
 #define TIER_H 132
 #define TIER_GAP 6
@@ -59,8 +59,12 @@ int pl_seq_rect(int view, int id, int idx, int row, int *x, int *y, int *w, int 
     }
     if (view == PL_SEQ_PATTERN) {
         if (id == PL_ST_PAT && idx >= 0 && idx < PL_SEQ_PATS) {
-            return set(x, y, w, h, 4 + idx * PAT_W, PAT_Y, PAT_W - 4, PAT_H);
+            return set(x, y, w, h, 4 + idx * 35, PAT_Y, 31, PAT_H);
         }
+        if (id == PL_ST_PAGE_PREV) return set(x, y, w, h, 288, PAT_Y, 38, PAT_H);
+        if (id == PL_ST_PAGE_NEXT) return set(x, y, w, h, 330, PAT_Y, 38, PAT_H);
+        if (id == PL_ST_FOLLOW) return set(x, y, w, h, 372, PAT_Y, 52, PAT_H);
+        if (id == PL_ST_DUP) return set(x, y, w, h, 428, PAT_Y, 48, PAT_H);
         if (id == PL_ST_BAR && idx >= 0 && idx < 16) {
             return set(x, y, w, h, (idx % 8) * BAR_W, tier_y(idx / 8), BAR_W, TIER_H);
         }
@@ -97,6 +101,12 @@ int pl_seq_at(int view, int px, int py, int *arg, int *row)
             if (pl_seq_rect(view, PL_ST_PAT, p, 0, &x, &y, &w, &h) && inside(px, py, x, y, w, h)) {
                 *arg = p;
                 return PL_ST_PAT;
+            }
+        }
+        static const int EXTRA_IDS[] = {PL_ST_PAGE_PREV, PL_ST_PAGE_NEXT, PL_ST_FOLLOW, PL_ST_DUP};
+        for (size_t i = 0; i < sizeof EXTRA_IDS / sizeof EXTRA_IDS[0]; i++) {
+            if (pl_seq_rect(view, EXTRA_IDS[i], 0, 0, &x, &y, &w, &h) && inside(px, py, x, y, w, h)) {
+                return EXTRA_IDS[i];
             }
         }
         for (int s = 0; s < 16; s++) {

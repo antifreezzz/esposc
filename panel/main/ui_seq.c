@@ -16,10 +16,14 @@
 
 enum { PICK_NONE, PICK_CELL, PICK_REP, PICK_SCALE, PICK_LEN, PICK_DIV };
 
+static const uint8_t LEN_CHOICES[] = {1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 24, 32, 48, 64, 96, 128};
+#define LEN_CHOICES_N (int)(sizeof LEN_CHOICES / sizeof LEN_CHOICES[0])
+
 static struct {
     lv_obj_t *box, *tool, *tier[2], *song, *mark, *cell_mark, *pick;
     int synth, view, brush;
     int touch, id, arg, row;
+    int page, follow;
     pl_seq_drag_t drag;
     int bpm0, bpm_drag; // темп в начале хода пальца; идёт ход
     int picking, pick_row, pick_cell;
@@ -27,7 +31,13 @@ static struct {
     // нарисовано
     uint8_t drawn_pat[2][9], drawn_song[PL_SEQ_ROWS * (PL_SEQ_CELLS + 1)];
     int drawn_tool, drawn_tier_ok, drawn_song_ok, drawn_mark, drawn_cell_mark, drawn_pick;
+    int drawn_page, drawn_follow;
 } g;
+
+static int cur_pages(const pl_seq_dump_t *d)
+{
+    return d ? (d->len[d->edit] - 1) / 16 + 1 : 1;
+}
 
 static const char *const BRUSH[PL_SEQ_BRUSHES] = {"NOTE", "ACC", "SLIDE", "OCT", "RTG"};
 // Лад такта: TONAL - со страницы 9, дальше лады её SCALE.
@@ -129,6 +139,19 @@ static void tool_draw(lv_event_t *e)
     button(layer, &a, buf, d && d->div[d->edit] != 0, sc);
     rect_area(PL_ST_BRUSH, 0, 0, &a);
     button(layer, &a, BRUSH[g.brush], g.brush != PL_SEQ_BRUSH_NOTE, C_ACCENT);
+
+    int pages = cur_pages(d);
+    if (g.page >= pages) g.page = pages - 1;
+    rect_area(PL_ST_PAGE_PREV, 0, 0, &a);
+    button(layer, &a, "<", g.page > 0, sc);
+    rect_area(PL_ST_PAGE_NEXT, 0, 0, &a);
+    button(layer, &a, ">", g.page + 1 < pages, sc);
+    rect_area(PL_ST_FOLLOW, 0, 0, &a);
+    snprintf(buf, sizeof buf, "%d/%d", g.page + 1, pages);
+    button(layer, &a, buf, g.follow, sc);
+    rect_area(PL_ST_DUP, 0, 0, &a);
+    button(layer, &a, "DUP", d && d->len[d->edit] < PL_SEQ_STEPS, sc);
+
     for (int p = 0; p < PL_SEQ_PATS; p++) {
         char name[2] = {(char)('A' + p), 0};
         rect_area(PL_ST_PAT, p, 0, &a);
@@ -139,7 +162,7 @@ static void tool_draw(lv_event_t *e)
 static int tool_key(const pl_model_t *m)
 {
     const pl_seq_dump_t *d = seq(m);
-    int k = g.synth | g.view << 1 | g.brush << 2 | g.bpm_drag << 5 | (d ? 1 : 0) << 6;
+    int k = g.synth | g.view << 1 | g.brush << 2 | g.bpm_drag << 5 | (d ? 1 : 0) << 6 | g.page << 8 | g.follow << 12;
     if (d) {
         k ^= d->edit ^ (d->oct[d->edit] << 4) ^ (d->scale[d->edit] << 8) ^ (d->len[d->edit] << 12) ^ (d->div[d->edit] << 16) ^ (shown_bpm(m) << 20);
     }
@@ -156,7 +179,7 @@ static void tier_draw(lv_event_t *e)
         return;
     }
     lv_layer_t *layer = lv_event_get_layer(e);
-    const uint8_t *pat = d->pat[d->edit];
+    const uint8_t *pat = d->pat[d->edit] + g.page * 16;
     uint32_t sc = synth_color();
     lv_draw_fill_dsc_t f;
     lv_draw_fill_dsc_init(&f);
@@ -166,7 +189,8 @@ static void tier_draw(lv_event_t *e)
         int top = y;
         lv_area_t col;
         area_of(lv_event_get_target_obj(e), x + 3, 0, w - 6, h, &col);
-        int active = d && s < d->len[d->edit];
+        int global_step = g.page * 16 + s;
+        int active = d && global_step < d->len[d->edit];
         f.radius = 6;
         f.color = lv_color_hex(!active ? ui_mix(C_BG, sc, 45) : (i / 4) % 2 ? C_TILE_EMPTY : C_TILE); // доли по 4 шага
         lv_draw_fill(layer, &f, &col);
@@ -209,7 +233,7 @@ static void tier_draw(lv_event_t *e)
             f.color = lv_color_hex(C_BG);
             lv_draw_fill(layer, &f, &cut);
         }
-        if (pl_seq_slides(pat[s]) && i < 7) {
+        if (pl_seq_slides(pat[s]) && i < 7 && global_step < PL_SEQ_STEPS - 1) {
             lv_area_t br;
             area_of(lv_event_get_target_obj(e), x + w - 8, yt + 2, 16, 4, &br);
             f.radius = 2;
@@ -254,7 +278,7 @@ static int pick_n(void)
 {
     return g.picking == PICK_CELL ? CELL_CHOICES
            : g.picking == PICK_SCALE ? PL_SEQ_SCALES
-           : g.picking == PICK_LEN ? PL_SEQ_STEPS
+           : g.picking == PICK_LEN ? LEN_CHOICES_N
            : g.picking == PICK_DIV ? PL_SEQ_DIVS
            : REP_CHOICES;
 }
@@ -268,12 +292,21 @@ static void pick_draw(lv_event_t *e)
     }
     lv_layer_t *layer = lv_event_get_layer(e);
     int n = pick_n();
-    int cur = g.picking == PICK_SCALE  ? d->scale[d->edit]
-              : g.picking == PICK_CELL ? (d->cell[g.pick_row][g.pick_cell] < PL_SEQ_PATS ? d->cell[g.pick_row][g.pick_cell]
-                                                                                        : PL_SEQ_PATS)
-              : g.picking == PICK_LEN  ? d->len[d->edit] - 1
-              : g.picking == PICK_DIV  ? d->div[d->edit]
-              : d->rep[g.pick_row] - 1;
+    int cur = 0;
+    if (g.picking == PICK_SCALE) {
+        cur = d->scale[d->edit];
+    } else if (g.picking == PICK_CELL) {
+        cur = d->cell[g.pick_row][g.pick_cell] < PL_SEQ_PATS ? d->cell[g.pick_row][g.pick_cell] : PL_SEQ_PATS;
+    } else if (g.picking == PICK_LEN) {
+        int target = d->len[d->edit];
+        for (int i = 0; i < LEN_CHOICES_N; i++) {
+            if (LEN_CHOICES[i] <= target) cur = i;
+        }
+    } else if (g.picking == PICK_DIV) {
+        cur = d->div[d->edit];
+    } else {
+        cur = d->rep[g.pick_row] - 1;
+    }
     char buf[12];
     for (int s = 0; s < n; s++) {
         int x, y, w, h;
@@ -285,7 +318,7 @@ static void pick_draw(lv_event_t *e)
         } else if (g.picking == PICK_CELL) {
             snprintf(buf, sizeof buf, "%c", s < PL_SEQ_PATS ? 'A' + s : '-');
         } else if (g.picking == PICK_LEN) {
-            snprintf(buf, sizeof buf, "%d ST", s + 1);
+            snprintf(buf, sizeof buf, "%d ST", LEN_CHOICES[s]);
         } else if (g.picking == PICK_DIV) {
             snprintf(buf, sizeof buf, "%s", DIV[s]);
         } else {
@@ -297,6 +330,8 @@ static void pick_draw(lv_event_t *e)
 
 void us_build(lv_obj_t *scr)
 {
+    g.follow = 1;
+    g.page = 0;
     g.box = ui_box(scr, 0, UI_WORK_Y, UI_W, UI_WORK_H, C_BG);
     g.tool = ui_box(g.box, 0, 0, UI_W, 154 - UI_WORK_Y, C_BG); // тулбар и такты A-H
     lv_obj_add_event_cb(g.tool, tool_draw, LV_EVENT_DRAW_MAIN, NULL);
@@ -355,6 +390,21 @@ void us_draw(const pl_model_t *m)
 {
     g.m = m;
     const pl_seq_dump_t *d = seq(m);
+    int pages = cur_pages(d);
+    if (g.page >= pages) {
+        g.page = pages - 1;
+        g.drawn_tier_ok = 0;
+    }
+    const pl_seq_pos_t *p = &m->seq_pos[g.synth];
+    int playing = d && d->run;
+    if (g.follow && playing && p->pat == d->edit && !g.touch) {
+        int target_page = p->step / 16;
+        if (target_page >= pages) target_page = pages - 1;
+        if (target_page != g.page) {
+            g.page = target_page;
+            g.drawn_tier_ok = 0;
+        }
+    }
     int pattern = g.view == PL_SEQ_PATTERN && !g.picking;
     ui_show(g.tier[0], pattern);
     ui_show(g.tier[1], pattern);
@@ -367,13 +417,14 @@ void us_draw(const pl_model_t *m)
         lv_obj_invalidate(g.tool);
     }
     if (d && pattern) {
-        const uint8_t *pat = d->pat[d->edit];
+        const uint8_t *pat = d->pat[d->edit] + g.page * 16;
         for (int t = 0; t < 2; t++) {
-            if (!g.drawn_tier_ok || memcmp(g.drawn_pat[t], pat + t * 8, 8) != 0) {
+            if (!g.drawn_tier_ok || g.drawn_page != g.page || memcmp(g.drawn_pat[t], pat + t * 8, 8) != 0) {
                 memcpy(g.drawn_pat[t], pat + t * 8, 8);
                 lv_obj_invalidate(g.tier[t]);
             }
         }
+        g.drawn_page = g.page;
         g.drawn_tier_ok = 1;
     } else if (!d) {
         g.drawn_tier_ok = 0;
@@ -391,18 +442,16 @@ void us_draw(const pl_model_t *m)
         }
     }
     int pick_key = g.picking ? (g.picking << 16 | g.pick_row << 8 | g.pick_cell) ^
-                                   (d ? (d->cell[g.pick_row][g.pick_cell] << 20 | d->rep[g.pick_row] << 28 |
-                                         d->scale[d->edit] << 12)
-                                      : 0)
-                             : 0;
+                                    (d ? (d->cell[g.pick_row][g.pick_cell] << 20 | d->rep[g.pick_row] << 28 |
+                                          d->scale[d->edit] << 12)
+                                       : 0)
+                              : 0;
     if (pick_key != g.drawn_pick) {
         g.drawn_pick = pick_key;
         lv_obj_invalidate(g.pick);
     }
     // Бегущий шаг: на виде такта, если играет такт экрана; на песне - рамка играющей ячейки.
-    const pl_seq_pos_t *p = &m->seq_pos[g.synth];
-    int playing = d && d->run;
-    int mark = pattern && playing && p->pat == d->edit ? p->step : -1;
+    int mark = pattern && playing && p->pat == d->edit && (p->step / 16) == g.page ? p->step % 16 : -1;
     if (mark != g.drawn_mark) {
         ui_show(g.mark, mark >= 0);
         if (mark >= 0) {
@@ -450,6 +499,11 @@ static void pick_input(pl_model_t *m, int x0, int y0)
     if (s >= 0 && g.picking == PICK_SCALE) {
         if (pl_model_seq_scale(m, g.synth, d->edit, s)) {
             link_seq_scale(g.synth, d->edit, s);
+        }
+    } else if (s >= 0 && g.picking == PICK_LEN) {
+        int len = LEN_CHOICES[s];
+        if (pl_model_seq_len(m, g.synth, d->edit, len)) {
+            link_seq_len(g.synth, d->edit, len);
         }
     } else if (s >= 0) {
         uint8_t cells[PL_SEQ_CELLS];
@@ -508,7 +562,30 @@ void us_input(pl_model_t *m, int down, int x, int y, int x0, int y0, uint32_t ms
                 link_seq_ctrl(g.synth, PL_SEQ_KEEP, g.arg); // ▶/■ не трогаем: только такт экрана
             }
         } else if (g.id == PL_ST_BAR) {
+            g.follow = 0;
             pl_seq_drag_begin(&g.drag, g.brush);
+        } else if (g.id == PL_ST_PAGE_PREV) {
+            g.follow = 0;
+            if (g.page > 0) {
+                g.page--;
+                g.drawn_tier_ok = 0;
+            }
+        } else if (g.id == PL_ST_PAGE_NEXT) {
+            g.follow = 0;
+            int pages = cur_pages(d);
+            if (g.page + 1 < pages) {
+                g.page++;
+                g.drawn_tier_ok = 0;
+            }
+        } else if (g.id == PL_ST_FOLLOW) {
+            g.follow = !g.follow;
+        } else if (g.id == PL_ST_DUP) {
+            if (pl_model_seq_dup(m, g.synth, d->edit)) {
+                link_seq_dup(g.synth, d->edit);
+                g.drawn_tier_ok = 0;
+            }
+        } else if (g.id == PL_ST_LEN) {
+            g.picking = PICK_LEN;
         } else if (g.id == PL_ST_BPM) {
             g.bpm0 = d->bpm;
         } else if (g.id == PL_ST_SCALE) {
@@ -523,9 +600,9 @@ void us_input(pl_model_t *m, int down, int x, int y, int x0, int y0, uint32_t ms
         return;
     }
     if (g.id == PL_ST_BAR) {
-        int s = pl_seq_drag(&g.drag, m->seq[g.synth].pat[d->edit], x, y);
+        int s = pl_seq_drag(&g.drag, m->seq[g.synth].pat[d->edit] + g.page * 16, x, y);
         if (s >= 0) {
-            send_step(m, s);
+            send_step(m, g.page * 16 + s);
         }
     } else if (g.id == PL_ST_BPM) {
         int bpm = pl_seq_bpm_drag(g.bpm0, x0, x); // вдоль кнопки: вверх пальцу некуда
