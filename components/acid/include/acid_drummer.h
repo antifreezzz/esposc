@@ -7,7 +7,7 @@
 // Чистый слой без зависимостей от синта: зовётся с тика клока, не из рендера.
 
 enum { DRM_ON = 1, DRM_X, DRM_Y, DRM_KICK, DRM_SNARE, DRM_HAT, DRM_CHAOS, DRM_HAT_MODE, DRM_TIME,
-       DRM_FILL_EVERY, DRM_FILL_LEN, DRM_FILL_NOW, DRM_SRC, DRM_SWING, DRM_ROLL }; // индексы enc страницы Grids
+       DRM_FILL_EVERY, DRM_FILL_LEN, DRM_FILL_NOW, DRM_SRC, DRM_SWING, DRM_ROLL, DRM_SPEED }; // индексы enc страницы Grids
 #define DRM_SWING_MAX 3 // нечётная шестнадцатая позже на 0..3 тика клока (50, 58, 67, 75 %)
 enum { DRM_HAT_CLOSED, DRM_HAT_OPEN, DRM_HAT_MIX };
 enum { DRM_TIME_HAT, DRM_TIME_RIDE };
@@ -20,7 +20,7 @@ typedef struct {
 } acid_hit_t;
 
 typedef struct {
-    uint8_t knob[16];       // ручки страницы Grids (сырые, как пришли)
+    uint8_t knob[17];       // ручки страницы Grids (сырые, как пришли)
     int fill_from, fill_to; // шаги сбивки в текущем такте [from, to), from == to - нет
     int fill_pending;       // «сейчас» нажата: начать с ближайшей доли
     int crash_next;         // сбивка кончилась: крэш на следующем шаге 0

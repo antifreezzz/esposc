@@ -320,7 +320,7 @@ TEST(test_list_ignore)
     CHECK(acid_drummer_set(&d, DRM_SWING, 3) == 1);
     CHECK(acid_drummer_set(&d, DRM_SWING, 4) == 0 && d.knob[DRM_SWING] == 3);
     CHECK(acid_drummer_set(&d, DRM_ROLL, 127) == 1 && d.knob[DRM_ROLL] == 127);
-    CHECK(acid_drummer_set(&d, DRM_ROLL, 128) == 0 && acid_drummer_set(&d, 16, 1) == 0);
+    CHECK(acid_drummer_set(&d, DRM_ROLL, 128) == 0 && acid_drummer_set(&d, DRM_SPEED + 1, 1) == 0);
 }
 
 TEST(test_defaults)
@@ -712,6 +712,16 @@ TEST(test_roll_cancel)
     }
 }
 
+TEST(test_drummer_speed)
+{
+    acid_drummer_t drummer;
+    acid_drummer_init(&drummer);
+    CHECK(acid_drummer_set(&drummer, DRM_SPEED, 0) == 1);
+    CHECK(acid_drummer_set(&drummer, DRM_SPEED, 1) == 1);
+    CHECK(acid_drummer_set(&drummer, DRM_SPEED, 2) == 1);
+    CHECK(acid_drummer_set(&drummer, DRM_SPEED, 3) == 0);
+}
+
 int main(void)
 {
     RUN(test_two_feet);
@@ -735,5 +745,6 @@ int main(void)
     RUN(test_roll_swing);
     RUN(test_roll_triplet);
     RUN(test_roll_cancel);
+    RUN(test_drummer_speed);
     TEST_MAIN_END();
 }

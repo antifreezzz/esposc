@@ -13,7 +13,7 @@ enum { VEL_ACCENT = 120, VEL_NORMAL = 90, VEL_GHOST = 45, VEL_PEDAL = 50, VEL_JI
 
 void acid_drummer_init(acid_drummer_t *d)
 {
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < 17; i++) {
         d->knob[i] = 0;
     }
     d->knob[DRM_X] = 64;
@@ -50,7 +50,7 @@ int acid_drummer_grid(const acid_drummer_t *d)
 
 int acid_drummer_set(acid_drummer_t *d, int enc, int v)
 {
-    if (enc < DRM_ON || enc > DRM_ROLL || v < 0 || v > KNOB_MAX) {
+    if (enc < DRM_ON || enc > DRM_SPEED || v < 0 || v > KNOB_MAX) {
         return 0;
     }
     switch (enc) {
@@ -81,6 +81,11 @@ int acid_drummer_set(acid_drummer_t *d, int enc, int v)
         break;
     case DRM_SWING:
         if (v > DRM_SWING_MAX) {
+            return 0;
+        }
+        break;
+    case DRM_SPEED:
+        if (v > 2) {
             return 0;
         }
         break;

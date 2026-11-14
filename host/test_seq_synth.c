@@ -218,6 +218,27 @@ TEST(test_slide_step_to_step)
     CHECK(fabsf(p_end - (p0 + 1.0f)) < 0.001f);
 }
 
+TEST(test_slide_ticks_speed)
+{
+    setup();
+    acid_seq_set_step(&q, 0, 0, 0, 0 | ACID_SEQ_SLIDE);
+    acid_seq_set_step(&q, 0, 0, 1, 2);
+    acid_seq_set_div(&q, 0, 0, ACID_SEQ_DIV_32); // x2 speed, 3 ticks per step
+    acid_synth_use_seq(&s, &q);
+    ev(ACID_MIDI_START, 0, 0, 0);
+    acid_synth_seq_run(&s, 0, 1);
+    acid_seq_ev_t sev[4];
+    int n = acid_seq_clock(&q, 0, &s.tonal, sev);
+    int found = 0;
+    for (int i = 0; i < n; i++) {
+        if (sev[i].slide_ticks > 0) {
+            CHECK(sev[i].slide_ticks == 3);
+            found = 1;
+        }
+    }
+    CHECK(found);
+}
+
 int main(void)
 {
     RUN(test_seq_plays_note);
@@ -231,5 +252,6 @@ int main(void)
     RUN(test_retrig_not_debounced);
     RUN(test_retrig_gate);
     RUN(test_slide_step_to_step);
+    RUN(test_slide_ticks_speed);
     TEST_MAIN_END();
 }

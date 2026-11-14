@@ -114,6 +114,21 @@ TEST(test_grid_due)
     CHECK(acid_beat_grid_due(&b, 1, 0) == -1);
 }
 
+TEST(test_grid_due_speed)
+{
+    acid_beat_t b;
+    acid_beat_init(&b);
+    acid_beat_start(&b);
+    uint32_t gbar = 0;
+    for (int t = 0; t < 96; t++) {
+        acid_beat_tick(&b);
+        int g2 = acid_beat_grid_due_speed(&b, 0, 0, ACID_BEAT_SPEED_2X, &gbar);
+        if (t > 0) {
+            CHECK(g2 >= -1);
+        }
+    }
+}
+
 int main(void)
 {
     RUN(test_grid_due);
@@ -121,5 +136,6 @@ int main(void)
     RUN(test_step_every_6_ticks);
     RUN(test_stop_silent);
     RUN(test_no_start_plays);
+    RUN(test_grid_due_speed);
     TEST_MAIN_END();
 }

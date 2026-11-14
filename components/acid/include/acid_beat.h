@@ -19,3 +19,6 @@ int acid_beat_tick(acid_beat_t *b);
 // Шаг Grids, начавшийся на последнем тике (звать после acid_beat_tick), или -1. grid 0 - шестнадцатые, нечётные
 // позже на swing тиков (0..3); grid 1 - триольная сетка: 12 шагов в такте по 8 тиков, свинг не действует.
 int acid_beat_grid_due(const acid_beat_t *b, int grid, int swing);
+enum { ACID_BEAT_SPEED_1X = 0, ACID_BEAT_SPEED_2X = 1, ACID_BEAT_SPEED_HALF = 2, ACID_BEAT_SPEEDS = 3 };
+int acid_beat_grid_due_speed(const acid_beat_t *b, int grid, int swing, int speed, uint32_t *out_bar);
+
