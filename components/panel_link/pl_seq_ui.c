@@ -24,14 +24,15 @@ typedef struct {
 } tool_t;
 
 static const tool_t TOOLS[] = {
-    {PL_ST_VIEW, 4, 68, 0},
-    {PL_ST_BPM, 72, 136, 0},
-    {PL_ST_OCT_DN, 140, 186, 1},
-    {PL_ST_OCT_UP, 190, 236, 1},
-    {PL_ST_SCALE, 240, 298, 1},
-    {PL_ST_LEN, 302, 350, 1},
-    {PL_ST_DIV, 354, 406, 1},
-    {PL_ST_BRUSH, 410, 476, 1},
+    {PL_ST_SYNTH,  4,   48,  0},
+    {PL_ST_VIEW,   52,  106, 0},
+    {PL_ST_BPM,    110, 168, 0},
+    {PL_ST_OCT_DN, 172, 216, 1},
+    {PL_ST_OCT_UP, 220, 264, 1},
+    {PL_ST_SCALE,  268, 322, 1},
+    {PL_ST_LEN,    326, 370, 1},
+    {PL_ST_DIV,    374, 418, 1},
+    {PL_ST_BRUSH,  422, 476, 1},
 };
 #define NTOOLS (int)(sizeof TOOLS / sizeof TOOLS[0])
 
@@ -56,6 +57,10 @@ int pl_seq_rect(int view, int id, int idx, int row, int *x, int *y, int *w, int 
             }
             return set(x, y, w, h, TOOLS[i].x0, TOOL_Y, TOOLS[i].x1 - TOOLS[i].x0, TOOL_H);
         }
+    }
+    if (view == PL_SEQ_SONG) {
+        if (id == PL_ST_ROUTE1) return set(x, y, w, h, 172, TOOL_Y, 150, TOOL_H);
+        if (id == PL_ST_ROUTE2) return set(x, y, w, h, 326, TOOL_Y, 150, TOOL_H);
     }
     if (view == PL_SEQ_PATTERN) {
         if (id == PL_ST_PAT && idx >= 0 && idx < PL_SEQ_PATS) {
@@ -95,6 +100,10 @@ int pl_seq_at(int view, int px, int py, int *arg, int *row)
         if (pl_seq_rect(view, TOOLS[i].id, 0, 0, &x, &y, &w, &h) && inside(px, py, x, y, w, h)) {
             return TOOLS[i].id;
         }
+    }
+    if (view == PL_SEQ_SONG) {
+        if (pl_seq_rect(view, PL_ST_ROUTE1, 0, 0, &x, &y, &w, &h) && inside(px, py, x, y, w, h)) return PL_ST_ROUTE1;
+        if (pl_seq_rect(view, PL_ST_ROUTE2, 0, 0, &x, &y, &w, &h) && inside(px, py, x, y, w, h)) return PL_ST_ROUTE2;
     }
     if (view == PL_SEQ_PATTERN) {
         for (int p = 0; p < PL_SEQ_PATS; p++) {

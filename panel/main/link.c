@@ -183,3 +183,12 @@ void link_grids_pat(int slot, const pl_grids_pat_t *pat)
     pl_grids_pat_frame_t fr = {.slot = (uint8_t)slot, .pat = *pat};
     send(PL_GRIDS_PAT, &fr, sizeof fr);
 }
+
+void link_layer_route(int layer_idx, int route)
+{
+    uint8_t buf[2];
+    if (pl_pack_layer_route(buf, layer_idx, route) == 2) {
+        send(PL_LAYER_ROUTE, buf, 2);
+    }
+}
+

@@ -77,7 +77,11 @@ enum {
     PL_SEQ_DIV = 33,    // 3 байта: synth (0..1), pat (0..7), div (0..PL_SEQ_DIVS-1)
     PL_SEQ_PAT_CHUNK = 34, // синт <-> панель: кусок шагов takta (pl_seq_chunk_t)
     PL_SEQ_DUP = 35,    // панель -> синт: удвоение такта {synth, pat}
+    PL_LAYER_ROUTE = 36, // 2 байта: layer_idx (0..1), route (0..PL_ROUTES-1)
 };
+
+#define PL_ROUTES 5
+
 
 // Свой рисунок Grids в кадре: слот U1..U4 и рисунок (сетка и 96 уровней).
 typedef struct {
@@ -225,6 +229,8 @@ int pl_page_bsp(int page);
 
 int pl_pack_seq_len(uint8_t *out, int synth, int pat, int len);
 int pl_pack_seq_div(uint8_t *out, int synth, int pat, int div);
+int pl_pack_layer_route(uint8_t *out, int layer_idx, int route);
+
 
 size_t pl_encode(uint8_t type, const void *payload, size_t len, uint8_t *out);
 

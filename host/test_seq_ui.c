@@ -164,7 +164,7 @@ TEST(test_toolbar)
     CHECK(pl_seq_at(PL_SEQ_PATTERN, 240, 20, &arg, &row) == PL_ST_NONE);  // шапка
     CHECK(pl_seq_at(PL_SEQ_PATTERN, 240, 60, &arg, &row) == PL_ST_NONE);  // вкладки
     CHECK(pl_seq_at(PL_SEQ_PATTERN, 240, 450, &arg, &row) == PL_ST_NONE); // док
-    CHECK(!pl_seq_rect(PL_SEQ_PATTERN, PL_ST_SYNTH, 0, 0, &cx, &cy, &arg, &row)); // S1/S2 задаёт группа дока
+    CHECK(pl_seq_rect(PL_SEQ_PATTERN, PL_ST_SYNTH, 0, 0, &cx, &cy, &arg, &row));
 }
 
 TEST(test_bpm_drag_horizontal)
@@ -253,6 +253,20 @@ TEST(test_page_nav_toolbar)
     CHECK(pl_seq_at(PL_SEQ_PATTERN, x, y, &arg, &row) == PL_ST_DUP);
 }
 
+TEST(test_synth_and_route_toolbar)
+{
+    int x, y, w, h;
+    CHECK(pl_seq_rect(PL_SEQ_PATTERN, PL_ST_SYNTH, 0, 0, &x, &y, &w, &h));
+    CHECK(x == 4 && w == 44 && h == 36);
+    CHECK(pl_seq_rect(PL_SEQ_SONG, PL_ST_ROUTE1, 0, 0, &x, &y, &w, &h));
+    CHECK(x == 172 && w == 150 && h == 36);
+    CHECK(pl_seq_rect(PL_SEQ_SONG, PL_ST_ROUTE2, 0, 0, &x, &y, &w, &h));
+    CHECK(x == 326 && w == 150 && h == 36);
+    CHECK(!pl_seq_rect(PL_SEQ_PATTERN, PL_ST_ROUTE1, 0, 0, &x, &y, &w, &h));
+}
+
+
+
 int main(void)
 {
     RUN(test_bars_tile);
@@ -267,6 +281,9 @@ int main(void)
     RUN(test_accent_cap_visible);
     RUN(test_brush_retrig_cycles);
     RUN(test_page_nav_toolbar);
+    RUN(test_synth_and_route_toolbar);
     TEST_MAIN_END();
 }
+
+
 

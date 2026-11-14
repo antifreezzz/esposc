@@ -21,6 +21,8 @@ void pl_model_init(pl_model_t *m)
             m->seq[s].len[p] = PL_SEQ_STEPS;
         }
     }
+    m->layer_route[0] = 0;
+    m->layer_route[1] = 1;
 }
 
 static int is_user(int page)
@@ -191,6 +193,8 @@ void pl_model_apply(pl_model_t *m, uint8_t type, const uint8_t *payload, size_t 
         memcpy(&m->load, payload, sizeof m->load);
         m->load_ms = ms;
         m->have_load = 1;
+    } else if (type == PL_LAYER_ROUTE && len == 2 && payload[0] < 2 && payload[1] < PL_ROUTES) {
+        m->layer_route[payload[0]] = payload[1];
     } else if (type == PL_GRIDS_STEP && len == 1) {
         m->grids_step = payload[0] < 32 ? payload[0] : -1;
     } else if (type == PL_GRIDS_PAT && len == sizeof(pl_grids_pat_frame_t)) {
@@ -460,3 +464,13 @@ int pl_model_grids_pat(pl_model_t *m, int slot, const pl_grids_pat_t *pat)
 {
     return gpat_ok(m, slot) && pl_grids_user_set(m->gpat, slot, pat);
 }
+
+int pl_model_layer_route(pl_model_t *m, int layer_idx, int route)
+{
+    if (layer_idx < 0 || layer_idx > 1 || route < 0 || route >= PL_ROUTES) {
+        return -1;
+    }
+    m->layer_route[layer_idx] = (uint8_t)route;
+    return route;
+}
+

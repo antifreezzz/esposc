@@ -307,6 +307,24 @@ TEST(test_grids_pat_frames)
     }
 }
 
+TEST(test_layer_route_proto)
+{
+    uint8_t buf[2];
+    CHECK(pl_pack_layer_route(buf, 0, 3) == 2);
+    CHECK(buf[0] == 0 && buf[1] == 3);
+    CHECK(pl_pack_layer_route(buf, 2, 0) < 0);
+    CHECK(pl_pack_layer_route(buf, 0, PL_ROUTES) < 0);
+
+    static uint8_t f[PL_FRAME_MAX];
+    size_t n = pl_encode(PL_LAYER_ROUTE, buf, 2, f);
+    CHECK(n == 6);
+    start();
+    feed(f, n);
+    CHECK(frames == 1 && got_type == PL_LAYER_ROUTE && got_len == 2);
+    CHECK(got_pl[0] == 0 && got_pl[1] == 3);
+}
+
+
 int main(void)
 {
     RUN(test_grids_pat_frames);
@@ -325,5 +343,8 @@ int main(void)
     RUN(test_grids_step_frame);
     RUN(test_seq_frames);
     RUN(test_mod_frames);
+    RUN(test_layer_route_proto);
     TEST_MAIN_END();
 }
+
+

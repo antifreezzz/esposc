@@ -52,8 +52,9 @@ static const pl_seq_dump_t *seq(const pl_model_t *m)
 
 static uint32_t synth_color(void)
 {
-    return pl_page_color(PL_PAGE_SYNTH1 + g.synth);
+    return g.synth < 2 ? pl_page_color(PL_PAGE_SYNTH1 + g.synth) : pl_page_color(PL_PAGE_LAYER1 + (g.synth - 2));
 }
+
 
 static int shown_bpm(const pl_model_t *m)
 {
@@ -116,12 +117,22 @@ static void tool_draw(lv_event_t *e)
     lv_area_t a;
     char buf[16];
     uint32_t sc = synth_color();
+    static const char *const SYNTH_NAMES[] = {"S1", "S2", "L1", "L2"};
+    rect_area(PL_ST_SYNTH, 0, 0, &a);
+    button(layer, &a, SYNTH_NAMES[g.synth % PL_SEQ_SYNTHS], 1, sc);
     rect_area(PL_ST_VIEW, 0, 0, &a);
     button(layer, &a, g.view == PL_SEQ_PATTERN ? "PATTERN" : "SONG", 0, 0);
     snprintf(buf, sizeof buf, d ? "%d BPM" : "-", shown_bpm(m));
     rect_area(PL_ST_BPM, 0, 0, &a);
     button(layer, &a, buf, g.bpm_drag, C_ACCENT);
-    if (g.view != PL_SEQ_PATTERN) {
+    if (g.view == PL_SEQ_SONG) {
+        static const char *const ROUTE_NAMES[] = {"LAYER S1", "LAYER S2", "DUO S1", "DUO S2", "OWN TRACK"};
+        rect_area(PL_ST_ROUTE1, 0, 0, &a);
+        snprintf(buf, sizeof buf, "L1: %s", ROUTE_NAMES[m ? m->layer_route[0] % PL_ROUTES : 0]);
+        button(layer, &a, buf, m && m->layer_route[0] != 0, sc);
+        rect_area(PL_ST_ROUTE2, 0, 0, &a);
+        snprintf(buf, sizeof buf, "L2: %s", ROUTE_NAMES[m ? m->layer_route[1] % PL_ROUTES : 1]);
+        button(layer, &a, buf, m && m->layer_route[1] != 1, sc);
         return;
     }
     int oct = d ? d->oct[d->edit] - 2 : 0;
@@ -162,12 +173,13 @@ static void tool_draw(lv_event_t *e)
 static int tool_key(const pl_model_t *m)
 {
     const pl_seq_dump_t *d = seq(m);
-    int k = g.synth | g.view << 1 | g.brush << 2 | g.bpm_drag << 5 | (d ? 1 : 0) << 6 | g.page << 8 | g.follow << 12;
+    int k = g.synth | g.view << 2 | (m ? m->layer_route[0] : 0) << 3 | (m ? m->layer_route[1] : 0) << 6 | g.brush << 9 | g.bpm_drag << 12 | (d ? 1 : 0) << 13 | g.page << 15 | g.follow << 19;
     if (d) {
         k ^= d->edit ^ (d->oct[d->edit] << 4) ^ (d->scale[d->edit] << 8) ^ (d->len[d->edit] << 12) ^ (d->div[d->edit] << 16) ^ (shown_bpm(m) << 20);
     }
     return k;
 }
+
 
 // Ярус шагов: полоса до своей ступени, яркая шапка - акцент, перемычка к соседу - слайд, точка внизу - пауза,
 // разрезы полосы - ретриггер.
@@ -369,12 +381,13 @@ void us_show(int on)
 
 void us_set_synth(int synth)
 {
-    int s = synth ? 1 : 0;
+    int s = (synth >= 0 && synth < PL_SEQ_SYNTHS) ? synth : 0;
     if (s != g.synth) {
         g.synth = s;
         g.drawn_tier_ok = g.drawn_song_ok = 0;
     }
 }
+
 
 int us_picking(void)
 {
@@ -551,6 +564,16 @@ void us_input(pl_model_t *m, int down, int x, int y, int x0, int y0, uint32_t ms
         if (g.id == PL_ST_VIEW) {
             g.view = g.view == PL_SEQ_PATTERN ? PL_SEQ_SONG : PL_SEQ_PATTERN;
             g.drawn_tier_ok = g.drawn_song_ok = 0;
+        } else if (g.id == PL_ST_SYNTH) {
+            g.synth = (g.synth + 1) % PL_SEQ_SYNTHS;
+            g.drawn_tier_ok = g.drawn_song_ok = 0;
+        } else if (g.id == PL_ST_ROUTE1 || g.id == PL_ST_ROUTE2) {
+            int k = g.id == PL_ST_ROUTE1 ? 0 : 1;
+            int r = (m->layer_route[k] + 1) % PL_ROUTES;
+            if (pl_model_layer_route(m, k, r) >= 0) {
+                link_layer_route(k, r);
+                g.drawn_song_ok = 0;
+            }
         } else if (!d) {
             g.id = PL_ST_NONE; // дампа синта ещё нет: значения не настоящие
         } else if (g.id == PL_ST_BRUSH) {

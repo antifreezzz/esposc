@@ -28,6 +28,8 @@ enum {
     PL_ST_PAGE_NEXT,
     PL_ST_FOLLOW,
     PL_ST_DUP,
+    PL_ST_ROUTE1,
+    PL_ST_ROUTE2,
     PL_ST_IDS
 };
 // Что под точкой: arg - такт, шаг или ячейка; row - строка песни.

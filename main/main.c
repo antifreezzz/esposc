@@ -233,6 +233,11 @@ static void seq_frames(void)
             break;
         case PL_SEQ_BPM: acid_seq_set_bpm(&s_seq, p[0]); break;
         case PL_SEQ_DUP: acid_seq_dup_pat(&s_seq, p[0], p[1]); break;
+        case PL_LAYER_ROUTE:
+            if (p[0] < 2 && p[1] < ACID_ROUTES) {
+                acid_synth_set_route(&s_synth, p[0], p[1]);
+            }
+            break;
         default: break;
         }
         s_seq_save = 1;

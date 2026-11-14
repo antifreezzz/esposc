@@ -41,6 +41,8 @@ _Static_assert(ACID_PAGE_MOD1 == PL_PAGE_MOD1 && ACID_BSP_MOD_FIRST == PL_BSP_MO
                    ACID_MODS == PL_MOD_PAGES && ACID_MOD_TARGETS == PL_MOD_TARGETS && ACID_MOD_NONE == PL_NONE &&
                    ACID_SHAPE_ENV == PL_MOD_SHAPE_ENV,
                "modulator numbers shared by synth and panel");
+_Static_assert((int)PL_ROUTES == (int)ACID_ROUTES, "routes");
+
 
 _Static_assert(sizeof(pl_grids_pat_frame_t) == 2 + PL_GRIDS_PARTS * PL_GRIDS_STEPS && ACID_BEAT_STEPS * 2 == PL_GRIDS_STEPS,
                "grids pattern frame is bytes only, two bars of sixteenths");
@@ -361,7 +363,7 @@ static void link_task(void *arg)
                         xQueueOverwrite(s_petri_q, &pf); // синту нужна только последняя
                         s_petri_count++;
                     }
-                } else if (((type >= PL_SEQ_STEP && type <= PL_SEQ_BPM) || type == PL_SEQ_SCALE || type == PL_SEQ_LEN || type == PL_SEQ_DIV || type == PL_SEQ_DUP) && len <= PANEL_SEQ_MAX) {
+                } else if (((type >= PL_SEQ_STEP && type <= PL_SEQ_BPM) || type == PL_SEQ_SCALE || type == PL_SEQ_LEN || type == PL_SEQ_DIV || type == PL_SEQ_DUP || type == PL_LAYER_ROUTE) && len <= PANEL_SEQ_MAX) {
                     seq_frame_t f = {.type = type};
                     memcpy(f.p, p, len);
                     xQueueSend(s_seq_q, &f, 0);
@@ -392,6 +394,12 @@ static void link_task(void *arg)
             s_scene_due = 1;
             for (int k = 0; k < ACID_SEQ_SYNTHS; k++) {
                 send_seq_meta(k);
+            }
+            for (int k = 0; k < 2; k++) {
+                uint8_t route_buf[2];
+                if (pl_pack_layer_route(route_buf, k, acid_synth_route(s_synth, k)) == 2) {
+                    send(PL_LAYER_ROUTE, route_buf, 2);
+                }
             }
             s_chunk_synth = 0;
             s_chunk_pat = 0;

@@ -70,6 +70,7 @@ static int payload_len(uint8_t type)
     case PL_MOD: return (int)sizeof(pl_mod_t);
     case PL_MOD_EDIT: return (int)sizeof(pl_mod_edit_t);
     case PL_MOD_POS: return PL_MOD_POS_LEN;
+    case PL_LAYER_ROUTE: return 2;
     default: return -1;
     }
 }
@@ -89,6 +90,17 @@ int pl_pack_seq_div(uint8_t *out, int synth, int pat, int div)
     out[2] = (uint8_t)div;
     return 3;
 }
+
+int pl_pack_layer_route(uint8_t *out, int layer_idx, int route)
+{
+    if (layer_idx < 0 || layer_idx > 1 || route < 0 || route >= PL_ROUTES) {
+        return -1;
+    }
+    out[0] = (uint8_t)layer_idx;
+    out[1] = (uint8_t)route;
+    return 2;
+}
+
 
 int pl_pack_seq_dup(uint8_t *out, int synth, int pat)
 {

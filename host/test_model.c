@@ -527,6 +527,19 @@ TEST(test_pitch_local_set)
     CHECK(pl_model_local_set(&m, PL_PAGE_PITCH, 0, 1) == 0 && pl_model_local_set(&m, PL_PAGE_PITCH, 6, 1) == 0);
 }
 
+TEST(test_model_layer_route)
+{
+    pl_model_t m;
+    pl_model_init(&m);
+    CHECK(m.layer_route[0] == 0);
+    CHECK(m.layer_route[1] == 1);
+    CHECK(pl_model_layer_route(&m, 0, 2) == 2);
+    CHECK(m.layer_route[0] == 2);
+    uint8_t payload[2] = {1, 4};
+    pl_model_apply(&m, PL_LAYER_ROUTE, payload, 2, 100);
+    CHECK(m.layer_route[1] == 4);
+}
+
 int main(void)
 {
     RUN(test_mod_frame_applied);
@@ -559,5 +572,8 @@ int main(void)
     RUN(test_scene_state_applied);
     RUN(test_seq_dump_pos_and_local_edits);
     RUN(test_pitch_local_set);
+    RUN(test_model_layer_route);
     TEST_MAIN_END();
 }
+
+

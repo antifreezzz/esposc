@@ -49,6 +49,7 @@ typedef struct {
     uint8_t mod_phase[PL_MOD_PAGES]; // место в периоде из PL_MOD_POS: фаза 0..255, у огибающей стадия
     int mod_have;         // бит модулятора: кадр PL_MOD пришёл
     uint32_t mod_pos_ms;  // когда пришёл последний PL_MOD_POS
+    uint8_t layer_route[2];
 } pl_model_t;
 
 void pl_model_init(pl_model_t *m);
@@ -85,3 +86,5 @@ int pl_model_seq_dup(pl_model_t *m, int synth, int pat);
 // Свои рисунки Grids: правка своей копии сразу, не дожидаясь синта. 0 - рисунок ещё не пришёл или вне границ.
 int pl_model_grids_cell(pl_model_t *m, int slot, int part, int step, int lv);
 int pl_model_grids_pat(pl_model_t *m, int slot, const pl_grids_pat_t *pat);
+int pl_model_layer_route(pl_model_t *m, int layer_idx, int route);
+
