@@ -9,7 +9,7 @@
 
 #define ACID_SEQ_SYNTHS 2
 #define ACID_SEQ_PATS 8
-#define ACID_SEQ_STEPS 16
+#define ACID_SEQ_STEPS 128
 #define ACID_SEQ_ROWS 8
 #define ACID_SEQ_CELLS 8
 #define ACID_SEQ_REST 0x0F  // ступень паузы
@@ -69,6 +69,7 @@ void acid_seq_set_step(acid_seq_t *q, int synth, int pat, int step, uint8_t v);
 void acid_seq_set_oct(acid_seq_t *q, int synth, int pat, int oct); // -2..+2, вне - игнор
 void acid_seq_set_scale(acid_seq_t *q, int synth, int pat, int scale); // 0..ACID_SEQ_SCALES-1, вне - игнор
 void acid_seq_set_len(acid_seq_t *q, int synth, int pat, int len);
+void acid_seq_dup_pat(acid_seq_t *q, int synth, int pat);
 void acid_seq_set_div(acid_seq_t *q, int synth, int pat, int div);
 int acid_seq_div_ticks(int div);
 void acid_seq_set_row(acid_seq_t *q, int synth, int row, const uint8_t cells[ACID_SEQ_CELLS], int rep); // rep 1..16

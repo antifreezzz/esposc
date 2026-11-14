@@ -571,6 +571,70 @@ TEST(test_blob_v3_roundtrip)
     CHECK(q2.t[0].div[2] == ACID_SEQ_DIV_16T);
 }
 
+TEST(test_seq_long_patterns_128)
+{
+    setup();
+    acid_seq_set_len(&q, 0, 0, 128);
+    CHECK(q.t[0].len[0] == 128);
+    acid_seq_set_step(&q, 0, 0, 0, 0);
+    acid_seq_set_step(&q, 0, 0, 127, 4);
+    run(0);
+    for (int t = 0; t < 128 * 6; t++) {
+        tick(-1);
+    }
+    CHECK(q.t[0].step == 0);
+}
+
+TEST(test_acid_seq_dup_pat)
+{
+    setup();
+    acid_seq_set_step(&q, 0, 0, 0, 1);
+    acid_seq_set_step(&q, 0, 0, 1, 3);
+    CHECK(q.t[0].len[0] == 16);
+    acid_seq_dup_pat(&q, 0, 0); // 16 -> 32
+    CHECK(q.t[0].len[0] == 32);
+    CHECK(q.t[0].pat[0][16] == 1);
+    CHECK(q.t[0].pat[0][17] == 3);
+
+    acid_seq_dup_pat(&q, 0, 0); // 32 -> 64
+    CHECK(q.t[0].len[0] == 64);
+    CHECK(q.t[0].pat[0][32] == 1);
+
+    acid_seq_dup_pat(&q, 0, 0); // 64 -> 128
+    CHECK(q.t[0].len[0] == 128);
+    CHECK(q.t[0].pat[0][64] == 1);
+
+    acid_seq_dup_pat(&q, 0, 0); // 128 -> idempotent
+    CHECK(q.t[0].len[0] == 128);
+}
+
+TEST(test_slide_lookahead_limit_64)
+{
+    setup();
+    acid_seq_set_len(&q, 0, 0, 128);
+    acid_seq_set_step(&q, 0, 0, 0, 0 | ACID_SEQ_SLIDE);
+    acid_seq_set_step(&q, 0, 0, 70, 5);
+    run(0);
+    tick(-1);
+    CHECK(ev[0].slide_ticks == 0);
+}
+
+TEST(test_blob_v3_backward_compat)
+{
+    #define TRACK_BLOB_V3 (16 * ACID_SEQ_PATS + 4 * ACID_SEQ_PATS + ACID_SEQ_ROWS * ACID_SEQ_CELLS + ACID_SEQ_ROWS + 2)
+    #define BLOB_V3_LEN_TEST (4 + ACID_SEQ_SYNTHS * TRACK_BLOB_V3 + 1)
+    static uint8_t v3_blob[BLOB_V3_LEN_TEST];
+    memset(v3_blob, 0, sizeof v3_blob);
+    v3_blob[0] = 'S';
+    v3_blob[1] = 'Q';
+    v3_blob[2] = '1';
+    v3_blob[3] = 3;
+    acid_seq_t q2;
+    acid_seq_init(&q2);
+    CHECK(acid_seq_import(&q2, v3_blob, BLOB_V3_LEN_TEST) == 1);
+    CHECK(q2.t[0].len[0] == 16);
+}
+
 int main(void)
 {
     RUN(test_song_walk);
@@ -604,6 +668,10 @@ int main(void)
     RUN(test_div_rates);
     RUN(test_slide_ticks_calc);
     RUN(test_blob_v3_roundtrip);
+    RUN(test_seq_long_patterns_128);
+    RUN(test_acid_seq_dup_pat);
+    RUN(test_slide_lookahead_limit_64);
+    RUN(test_blob_v3_backward_compat);
     TEST_MAIN_END();
 }
 
