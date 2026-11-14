@@ -235,7 +235,7 @@ TEST(test_slide_ticks_speed)
     CHECK(fabsf(p_end - (p0 + 1.0f)) < 0.001f);
 
     acid_seq_rewind(&q);
-    acid_seq_ev_t sev[4];
+    acid_seq_ev_t sev[8];
     int n = acid_seq_clock(&q, 0, &s.tonal, sev);
     int found = 0;
     for (int i = 0; i < n; i++) {

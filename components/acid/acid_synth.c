@@ -1475,6 +1475,9 @@ static void seq_slide_to(acid_synth_t *s, acid_slot_t *v, int slide_note, int sl
 static void seq_notes(acid_synth_t *s, const acid_seq_ev_t *ev, int n)
 {
     for (int i = 0; i < n; i++) {
+        if (ev[i].synth >= ACID_SLOTS) {
+            continue;
+        }
         int note = ev[i].note;
         if (!ev[i].on && (s->bsp_held[ev[i].synth][note >> 5] >> (note & 31) & 1)) {
             continue; // ту же ноту держит BSP: отпустит он
@@ -1587,7 +1590,7 @@ void acid_synth_midi(acid_synth_t *s, const acid_midi_event_t *ev)
             s->grids_hits += (uint32_t)n;
         }
         if (s->seq) {
-            acid_seq_ev_t sev[4];
+            acid_seq_ev_t sev[8];
             seq_notes(s, sev, acid_seq_clock(s->seq, beat_step, &s->tonal, sev));
         }
         break;

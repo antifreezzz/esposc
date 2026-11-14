@@ -238,7 +238,7 @@ void acid_seq_rewind(acid_seq_t *q)
 static int step_note(const acid_seq_track_t *t, int synth, const acid_tonal_t *tonal, int pat, uint8_t v)
 {
     int deg = v & ACID_SEQ_DEG;
-    int base = (synth == 0 ? 36 : 48) + tonal->tonic + 12 * t->oct[pat] + (v & ACID_SEQ_UP ? 12 : 0);
+    int base = ((synth & 1) ? 48 : 36) + tonal->tonic + 12 * t->oct[pat] + (v & ACID_SEQ_UP ? 12 : 0);
     int sc = t->scale[pat];
     int note = sc ? acid_tonal_scale_note(sc - 1, base, deg) : acid_tonal_degree_note(tonal, base, deg);
     return note < 0 ? 0 : (note > 127 ? 127 : note);
@@ -369,7 +369,7 @@ static int track_clock(acid_seq_track_t *t, int synth, int beat_step, const acid
     return k;
 }
 
-int acid_seq_clock(acid_seq_t *q, int beat_step, const acid_tonal_t *tonal, acid_seq_ev_t out[4])
+int acid_seq_clock(acid_seq_t *q, int beat_step, const acid_tonal_t *tonal, acid_seq_ev_t out[8])
 {
     int k = 0;
     for (int s = 0; s < ACID_SEQ_SYNTHS; s++) {
@@ -378,11 +378,14 @@ int acid_seq_clock(acid_seq_t *q, int beat_step, const acid_tonal_t *tonal, acid
     return k;
 }
 
-static const uint8_t SEQ_MAGIC[4] = {'S', 'Q', '1', 4};
+static const uint8_t SEQ_MAGIC[4] = {'S', 'Q', '1', 5};
+#define TRACK_BLOB_V1 (16 * ACID_SEQ_PATS + ACID_SEQ_PATS + ACID_SEQ_ROWS * ACID_SEQ_CELLS + ACID_SEQ_ROWS + 2)
+#define TRACK_BLOB_V2 (16 * ACID_SEQ_PATS + 2 * ACID_SEQ_PATS + ACID_SEQ_ROWS * ACID_SEQ_CELLS + ACID_SEQ_ROWS + 2)
 #define TRACK_BLOB_V3 (16 * ACID_SEQ_PATS + 4 * ACID_SEQ_PATS + ACID_SEQ_ROWS * ACID_SEQ_CELLS + ACID_SEQ_ROWS + 2)
-#define BLOB_V1_LEN (4 + ACID_SEQ_SYNTHS * (16 * ACID_SEQ_PATS + ACID_SEQ_PATS + ACID_SEQ_ROWS * ACID_SEQ_CELLS + ACID_SEQ_ROWS + 2) + 1)
-#define BLOB_V2_LEN (4 + ACID_SEQ_SYNTHS * (16 * ACID_SEQ_PATS + 2 * ACID_SEQ_PATS + ACID_SEQ_ROWS * ACID_SEQ_CELLS + ACID_SEQ_ROWS + 2) + 1)
-#define BLOB_V3_LEN (4 + ACID_SEQ_SYNTHS * TRACK_BLOB_V3 + 1)
+#define BLOB_V1_LEN (4 + 2 * TRACK_BLOB_V1 + 1)
+#define BLOB_V2_LEN (4 + 2 * TRACK_BLOB_V2 + 1)
+#define BLOB_V3_LEN (4 + 2 * TRACK_BLOB_V3 + 1)
+#define BLOB_V4_LEN (4 + 2 * ACID_SEQ_TRACK_BLOB + 1)
 
 size_t acid_seq_export(const acid_seq_t *q, void *buf, size_t cap)
 {
@@ -412,21 +415,24 @@ int acid_seq_import(acid_seq_t *q, const void *buf, size_t len)
 {
     const uint8_t *p = buf;
     int ver = 0;
+    int stored_synths = 0;
     if (len == BLOB_V1_LEN && memcmp(p, "SQ1", 3) == 0 && p[3] == 1) {
-        ver = 1;
+        ver = 1; stored_synths = 2;
     } else if (len == BLOB_V2_LEN && memcmp(p, "SQ1", 3) == 0 && p[3] == 2) {
-        ver = 2;
+        ver = 2; stored_synths = 2;
     } else if (len == BLOB_V3_LEN && memcmp(p, "SQ1", 3) == 0 && p[3] == 3) {
-        ver = 3;
+        ver = 3; stored_synths = 2;
+    } else if (len == BLOB_V4_LEN && memcmp(p, "SQ1", 3) == 0 && p[3] == 4) {
+        ver = 4; stored_synths = 2;
     } else if (len == ACID_SEQ_BLOB && memcmp(p, SEQ_MAGIC, 4) == 0) {
-        ver = 4;
+        ver = 5; stored_synths = ACID_SEQ_SYNTHS;
     }
     if (!ver) {
         return 0;
     }
     p += 4;
     acid_seq_init(q);
-    for (int s = 0; s < ACID_SEQ_SYNTHS; s++) {
+    for (int s = 0; s < stored_synths; s++) {
         acid_seq_track_t *t = &q->t[s];
         int steps_to_read = (ver <= 3) ? 16 : ACID_SEQ_STEPS;
         for (int pat = 0; pat < ACID_SEQ_PATS; pat++) {

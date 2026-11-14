@@ -7,8 +7,8 @@
 static acid_seq_t q;
 static acid_tonal_t tonal;
 
-// События одного тика (не больше 4) и общий журнал.
-static acid_seq_ev_t ev[4];
+// События одного тика (не больше 8) и общий журнал.
+static acid_seq_ev_t ev[8];
 static int nev;
 
 static void setup(void)
@@ -622,7 +622,7 @@ TEST(test_slide_lookahead_limit_64)
 TEST(test_blob_v3_backward_compat)
 {
     #define TRACK_BLOB_V3 (16 * ACID_SEQ_PATS + 4 * ACID_SEQ_PATS + ACID_SEQ_ROWS * ACID_SEQ_CELLS + ACID_SEQ_ROWS + 2)
-    #define BLOB_V3_LEN_TEST (4 + ACID_SEQ_SYNTHS * TRACK_BLOB_V3 + 1)
+    #define BLOB_V3_LEN_TEST (4 + 2 * TRACK_BLOB_V3 + 1)
     static uint8_t v3_blob[BLOB_V3_LEN_TEST];
     memset(v3_blob, 0, sizeof v3_blob);
     v3_blob[0] = 'S';
@@ -633,6 +633,31 @@ TEST(test_blob_v3_backward_compat)
     acid_seq_init(&q2);
     CHECK(acid_seq_import(&q2, v3_blob, BLOB_V3_LEN_TEST) == 1);
     CHECK(q2.t[0].len[0] == 16);
+}
+
+TEST(test_four_tracks_and_bases)
+{
+    setup();
+    acid_seq_set_step(&q, 0, 0, 0, 0);
+    acid_seq_set_step(&q, 1, 0, 0, 0);
+    acid_seq_set_step(&q, 2, 0, 0, 0);
+    acid_seq_set_step(&q, 3, 0, 0, 0);
+
+    acid_seq_ev_t off[2];
+    for (int s = 0; s < 4; s++) {
+        acid_seq_run(&q, s, 1, 0, off);
+    }
+
+    int n = tick(-1);
+    CHECK(n == 4);
+    int notes[4] = {0};
+    for (int i = 0; i < n; i++) {
+        notes[ev[i].synth] = ev[i].note;
+    }
+    CHECK(notes[0] == 36);
+    CHECK(notes[1] == 48);
+    CHECK(notes[2] == 36);
+    CHECK(notes[3] == 48);
 }
 
 int main(void)
@@ -672,6 +697,7 @@ int main(void)
     RUN(test_acid_seq_dup_pat);
     RUN(test_slide_lookahead_limit_64);
     RUN(test_blob_v3_backward_compat);
+    RUN(test_four_tracks_and_bases);
     TEST_MAIN_END();
 }
 

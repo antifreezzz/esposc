@@ -86,7 +86,7 @@ typedef struct {
 } pl_grids_pat_frame_t;
 
 // Секвенсер: байт шага - ступень 0..14 (PL_SEQ_REST - пауза) и флаги; совпадает с ACID_SEQ_* синта.
-#define PL_SEQ_SYNTHS 2
+#define PL_SEQ_SYNTHS 4
 #define PL_SEQ_PATS 8
 #define PL_SEQ_STEPS 128
 #define PL_SEQ_CHUNK_STEPS 64

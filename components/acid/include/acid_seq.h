@@ -7,7 +7,7 @@
 // Встроенный секвенсер синтов 1 и 2: 8 тактов по 16 шагов и песня из строк тактов с повтором.
 // Живёт вне acid_synth_t (переживает смену режима), синт зовёт его на тике клока в фазе событий.
 
-#define ACID_SEQ_SYNTHS 2
+#define ACID_SEQ_SYNTHS 4
 #define ACID_SEQ_PATS 8
 #define ACID_SEQ_STEPS 128
 #define ACID_SEQ_ROWS 8
@@ -78,8 +78,8 @@ void acid_seq_set_bpm(acid_seq_t *q, int bpm); // 60..200, вне - игнор
 // ▶/■. Пуск: песня в начало; beat_running - ждать шага 0 общего такта. Стоп - note off звучащей в out.
 int acid_seq_run(acid_seq_t *q, int synth, int on, int beat_running, acid_seq_ev_t out[2]);
 // Тик клока. beat_step - шаг общего такта, начавшийся на этом тике (0..15), иначе -1.
-// Возвращает число событий в out (не больше 4: по on и off на синт).
-int acid_seq_clock(acid_seq_t *q, int beat_step, const acid_tonal_t *tonal, acid_seq_ev_t out[4]);
+// Возвращает число событий в out (не больше 8: по on и off на 4 дорожки).
+int acid_seq_clock(acid_seq_t *q, int beat_step, const acid_tonal_t *tonal, acid_seq_ev_t out[8]);
 void acid_seq_rewind(acid_seq_t *q); // START BSP и смена режима: позиции в начало (run не трогает)
 
 // Blob во flash: магия {'S','Q','1',3}, такты, окна, лады, len, div, песня, run и edit обоих синтов, темп. Позиция не
