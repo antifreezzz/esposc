@@ -39,6 +39,17 @@
 // Ручки 1-2: слайд гладко, лесенкой, полулесенкой или лесенкой с артикуляцией фильтра на ступенях.
 enum { ACID_GLIDE_SMOOTH, ACID_GLIDE_SEMI, ACID_GLIDE_QUARTER, ACID_GLIDE_SEMI_RAMP, ACID_GLIDE_QUARTER_RAMP,
        ACID_GLIDE_SEMI_ART, ACID_GLIDE_QUARTER_ART, ACID_GLIDES };
+
+// Режимы маршрутизации дополнительных голосов layer[0] и layer[1]
+enum {
+    ACID_ROUTE_LAYER_S1 = 0, // унисон с slot[0] (дорожка 0 / MIDI к. 5)
+    ACID_ROUTE_LAYER_S2,     // унисон с slot[1] (дорожка 1 / MIDI к. 6)
+    ACID_ROUTE_DUO_S1,       // дуофония (чередование) с slot[0]
+    ACID_ROUTE_DUO_S2,       // дуофония (чередование) с slot[1]
+    ACID_ROUTE_OWN_TRACK,    // своя дорожка секвенсера (2 или 3) и MIDI к. 7 / к. 8
+    ACID_ROUTES
+};
+
 // Ручка 3: строй от тоники страницы 9 (ROOT). Равномерный - прежняя высота бит в бит.
 enum { ACID_TUNING_EQUAL, ACID_TUNING_JUST, ACID_TUNING_PYTHAG, ACID_TUNING_MEANTONE, ACID_TUNING_RAST,
        ACID_TUNING_BAYATI, ACID_TUNINGS };
@@ -192,7 +203,10 @@ typedef struct acid_synth {
     uint32_t grids_hits; // нот от Grids с init
     int grids_swing;     // свинг текущего шага: ручку SWING берём на границе шага, иначе шаг сыграл бы дважды или пропал
     acid_seq_t *seq;     // встроенный секвенсер (живёт вне синта), NULL - нет (демо, дрон)
-    uint32_t bsp_held[2][4]; // ноты, зажатые BSP на синте 1 и 2 (бит ноты): общую ноту отпускает последний
+    uint32_t bsp_held[ACID_SEQ_SYNTHS][4]; // ноты, зажатые BSP на синтах 0..3 (бит ноты): общую ноту отпускает последний
+    uint8_t layer_route[ACID_SLOTS];      // режим маршрутизации голосов layer[0] и layer[1]
+    uint8_t duo_rr[ACID_SLOTS];           // счётчик round-robin для DUO S1 / S2
+    int8_t duo_last_voice[ACID_SLOTS];    // последний сработавший голос (0=slot, 1=layer0, 2=layer1)
     int page; // 0 микс, 1 ударка, 2 ударка 2, 3 томы, 4 рим, 5 ковбелл, 6 синт 1, 7 синт 2, 8 эффекты, 9 тональность
     int drone; // режим дрона: оба синта непрерывно тянут ноту, её высоту ведёт страница 9 TONAL
     uint8_t mod_base[ACID_PAGES][ACID_KNOBS]; // 0xFF - ручка не под модуляцией; иначе её база
@@ -213,7 +227,9 @@ typedef struct acid_synth {
 #define ACID_SYNTH_BLOB_V7 (ACID_SYNTH_BLOB_V5 + 5) // версии 6-7: пять ручек реверба, без ширины
 #define ACID_SYNTH_BLOB_V8 (ACID_SYNTH_BLOB_V5 + ACID_REVERB_KNOBS)
 #define ACID_SYNTH_BLOB_V9 (ACID_SYNTH_BLOB_V8 + 3)
-#define ACID_SYNTH_BLOB (ACID_SYNTH_BLOB_V8 + ACID_PITCH_KNOBS)
+#define ACID_SYNTH_BLOB_V10 (ACID_SYNTH_BLOB_V8 + ACID_PITCH_KNOBS)
+#define ACID_SYNTH_BLOB (ACID_SYNTH_BLOB_V10 + ACID_SLOTS)
+
 
 // Умолчания всех ручек, тишина до первой ноты.
 void acid_synth_init(acid_synth_t *s, float sr);
@@ -256,16 +272,19 @@ typedef struct {
 } acid_synth_src_t;
 void acid_synth_render_side(acid_synth_t *s, acid_synth_side_t *side, size_t n);
 void acid_synth_render_src(acid_synth_t *s, acid_synth_src_t *src, size_t n);
-// layer0 - слой синта 1 (acid_synth_render_layer), NULL - нет. rv_send принимает посыл текущего куска,
+// layer0, layer1 - слои синтов (acid_synth_render_layer), NULL - нет. rv_send принимает посыл текущего куска,
 // rv_wl/rv_wr - wet прошлого куска от acid_synth_render_reverb.
 void acid_synth_render_mix_lr(acid_synth_t *s, float *l, float *r, size_t n, const float *slot1, const float *layer0,
-                              const acid_synth_src_t *src, const acid_synth_side_t *side, float *rv_send,
+                              const float *layer1, const acid_synth_src_t *src, const acid_synth_side_t *side, float *rv_send,
                               const float *rv_wl, const float *rv_wr);
 void acid_synth_render_reverb(acid_synth_t *s, const float *send, float *wl, float *wr, size_t n);
 // Слой синта k отдельно, уже с громкостью (k = 0: слой синта 1 на ядре 0 рядом с синтом 2).
 void acid_synth_render_layer(acid_synth_t *s, int k, float *out, size_t n);
 float acid_synth_pitch_hz(const acid_synth_t *s);
 float acid_slot_pitch(const acid_slot_t *v); // звучащая высота голоса, log2 Гц (со ступенями слайда) // высота слота 0
+void acid_synth_set_route(acid_synth_t *s, int layer_idx, int route);
+int acid_synth_route(const acid_synth_t *s, int layer_idx);
+
 // 1 и сброс флага, если с прошлого вызова ручка или тип синтеза поменялись (пора записать память во flash).
 int acid_synth_take_save(acid_synth_t *s);
 // Память ручек в blob размера ACID_SYNTH_BLOB и обратно. import: 1 - применено, 0 - чужой blob.

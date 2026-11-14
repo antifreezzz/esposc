@@ -452,24 +452,30 @@ TEST(test_blob)
     acid_synth_set_knob(&s, P, 4, 50);
     acid_synth_set_knob(&s, P, 5, 90);
     CHECK(acid_synth_export(&s, blob, sizeof blob) == ACID_SYNTH_BLOB);
-    CHECK(blob[3] == 10);
+    CHECK(blob[3] == 11);
     acid_synth_init(&b, SR);
     CHECK(acid_synth_import(&b, blob, sizeof blob) == 1);
     CHECK(acid_synth_knob(&b, P, 1) == 2 && acid_synth_knob(&b, P, 2) == 1);
     CHECK(acid_synth_knob(&b, P, 3) == ACID_TUNING_RAST);
     CHECK(acid_synth_knob(&b, P, 4) == 50 && acid_synth_knob(&b, P, 5) == 90);
+    // Версия 10 (без layer_route) читается.
+    blob[3] = 10;
+    acid_synth_init(&b, SR);
+    CHECK(acid_synth_import(&b, blob, ACID_SYNTH_BLOB_V10) == 1);
+    CHECK(acid_synth_knob(&b, P, 1) == 2 && acid_synth_knob(&b, P, 3) == ACID_TUNING_RAST);
     // Версия 9 (3 ручки PITCH) читается, GATE - по умолчанию 127.
     blob[3] = 9;
     acid_synth_init(&b, SR);
-    CHECK(acid_synth_import(&b, blob, ACID_SYNTH_BLOB - 2) == 1);
+    CHECK(acid_synth_import(&b, blob, ACID_SYNTH_BLOB_V9) == 1);
     CHECK(acid_synth_knob(&b, P, 1) == 2 && acid_synth_knob(&b, P, 3) == ACID_TUNING_RAST);
     CHECK(acid_synth_knob(&b, P, 4) == 127 && acid_synth_knob(&b, P, 5) == 127);
     // Версия 8 (без PITCH) читается, строй и слайд - 0, GATE - 127.
     blob[3] = 8;
     acid_synth_init(&b, SR);
-    CHECK(acid_synth_import(&b, blob, ACID_SYNTH_BLOB - ACID_PITCH_KNOBS) == 1);
+    CHECK(acid_synth_import(&b, blob, ACID_SYNTH_BLOB_V8) == 1);
     CHECK(acid_synth_knob(&b, P, 1) == 0 && acid_synth_knob(&b, P, 3) == 0);
     CHECK(acid_synth_knob(&b, P, 4) == 127 && acid_synth_knob(&b, P, 5) == 127);
+
 }
 
 int main(void)

@@ -69,19 +69,20 @@ TEST(test_layer_plays_parent_notes)
     CHECK(max_diff() < 1e-3f);
 }
 
-TEST(test_layer2_on_slot_render)
+TEST(test_layer2_rendered_apart)
 {
     init2();
     acid_synth_set_knob(&b, ACID_PAGE_LAYER1 + 1, 1, 0);
     both_note(5, 1, 57);
-    static float sa[N], sb[N];
-    acid_synth_render_slot(&a, 1, sa, N);
-    acid_synth_render_slot(&b, 1, sb, N);
-    float d = 0.0f;
-    for (int i = 0; i < N; i++) {
-        d += fabsf(sb[i] - sa[i]);
+    static float ly[ACID_SPLIT_MAX];
+    float e = 0.0f;
+    for (int k = 0; k < 100; k++) {
+        acid_synth_render_layer(&b, 1, ly, ACID_SPLIT_MAX);
+        for (int i = 0; i < ACID_SPLIT_MAX; i++) {
+            e += fabsf(ly[i]);
+        }
     }
-    CHECK(d > 1.0f); // слой 2 считается вместе с синтом 2 (ядро 0)
+    CHECK(e > 1.0f); // слой 2 считается отдельно (ядро 0)
 }
 
 // Оба слоя - на ядре 0: слой синта 1 отдельным буфером (сводится в шину синта 1), в render_src его нет.
@@ -354,9 +355,49 @@ TEST(test_layer_on_mid_note)
     CHECK(max_diff() < 1e-3f);
 }
 
+TEST(test_flexible_routing_api)
+{
+    init2();
+    CHECK(acid_synth_route(&b, 0) == ACID_ROUTE_LAYER_S1);
+    CHECK(acid_synth_route(&b, 1) == ACID_ROUTE_LAYER_S2);
+    acid_synth_set_route(&b, 0, ACID_ROUTE_OWN_TRACK);
+    CHECK(acid_synth_route(&b, 0) == ACID_ROUTE_OWN_TRACK);
+    acid_synth_set_route(&b, 1, ACID_ROUTE_DUO_S1);
+    CHECK(acid_synth_route(&b, 1) == ACID_ROUTE_DUO_S1);
+}
+
+TEST(test_route_own_track)
+{
+    init2();
+    acid_synth_set_route(&b, 0, ACID_ROUTE_OWN_TRACK);
+    acid_synth_set_knob(&b, ACID_PAGE_LAYER1, 1, 0);
+    acid_midi_event_t e = {ACID_MIDI_NOTE_ON, 6, 60, 90};
+    acid_synth_midi(&b, &e);
+    CHECK(b.layer[0].nheld == 1 && b.slot[0].nheld == 0);
+    acid_midi_event_t off = {ACID_MIDI_NOTE_OFF, 6, 60, 0};
+    acid_synth_midi(&b, &off);
+}
+
+TEST(test_route_duo)
+{
+    init2();
+    acid_synth_set_route(&b, 0, ACID_ROUTE_DUO_S1);
+    acid_synth_set_knob(&b, ACID_PAGE_LAYER1, 1, 0);
+    acid_midi_event_t e1 = {ACID_MIDI_NOTE_ON, 4, 36, 90};
+    acid_synth_midi(&b, &e1);
+    acid_midi_event_t e2 = {ACID_MIDI_NOTE_ON, 4, 48, 90};
+    acid_synth_midi(&b, &e2);
+    CHECK(b.slot[0].nheld == 1 && b.layer[0].nheld == 1);
+}
+
 int main(void)
 {
+    RUN(test_flexible_routing_api);
+    RUN(test_route_own_track);
+    RUN(test_route_duo);
     RUN(test_layer1_rendered_apart);
+    RUN(test_layer2_rendered_apart);
+
     RUN(test_guard_no_layers_stays_step1);
     RUN(test_guard_jumps_on_overrun);
     RUN(test_guard_skips_half_when_knob_on);
@@ -367,7 +408,6 @@ int main(void)
     RUN(test_guard_ducks_layers);
     RUN(test_layer_off_by_default);
     RUN(test_layer_plays_parent_notes);
-    RUN(test_layer2_on_slot_render);
     RUN(test_layer_type_switch_no_click);
     RUN(test_layer_gain_fx13);
     RUN(test_layer_follows_tonal);
@@ -376,3 +416,4 @@ int main(void)
     RUN(test_blob_v3_roundtrip);
     TEST_MAIN_END();
 }
+

@@ -30,6 +30,8 @@ uint32_t acid_prof[ACID_PROF_N];
 #define ACCENT_VEL 100 // velocity выше этого - акцент (у шагов BSP по умолчанию 100)
 #define BASS_CH 4      // MIDI канал 5: SEQ1, синт 1
 #define SEQ2_CH 5      // MIDI канал 6: SEQ2, синт 2
+#define SEQ3_CH 6      // MIDI канал 7: SEQ3, слой 0 OWN TRACK
+#define SEQ4_CH 7      // MIDI канал 8: SEQ4, слой 1 OWN TRACK
 #define DRUM_CH 1      // MIDI канал 2: барабаны и пэды Control mode
 #define HELD_MAX 8
 #define BOUNCE_S 0.025f    // нота короче этого - возможно дребезг пэда BSP
@@ -66,7 +68,7 @@ static const uint8_t PAN_DEFAULT[ACID_PANS] = {64, 64, 80, 48, 64};
 // 2: + ручки слоя тональности, 3: + слои синтов, 4: + PETRI, 5: + страницы микса, ударки, эффектов, Grids, чашки,
 // 6: + пять ручек реверба (wet на FX 15 вместо LYR HALF), 7: LYR HALF на FX 15, wet на FX 16,
 // 8: + ширина реверба, 9: + PITCH (шаг слайда S1/S2, строй), 10: + GATE S1/S2 на PITCH.
-static const uint8_t BLOB_MAGIC[4] = {'A', 'S', '5', 10};
+static const uint8_t BLOB_MAGIC[4] = {'A', 'S', '5', 11};
 static const uint8_t RV_DEFAULT[ACID_REVERB_KNOBS] = {64, 64, 64, 64, 50, 127};
 // Строи: отклонение ступени (полутонов от тоники страницы 9) от равномерного, в центах. Чистый - 5-предельный,
 // пифагоров и среднетоновый (1/4 коммы) - цепью квинт от Eb до G#; RAST и BAYATI - четвертьтона макамов.
@@ -169,6 +171,28 @@ static void slot_init(acid_slot_t *v, float sr, int type)
     v->pend_note = -1;
 }
 
+void acid_synth_set_route(acid_synth_t *s, int layer_idx, int route)
+{
+    if (layer_idx < 0 || layer_idx >= ACID_SLOTS || route < 0 || route >= ACID_ROUTES) {
+        return;
+    }
+    if (s->layer_route[layer_idx] != route) {
+        s->layer_route[layer_idx] = (uint8_t)route;
+        acid_slot_t *lv = &s->layer[layer_idx];
+        lv->nheld = 0;
+        lv->pend_note = -1;
+        lv->gliding = 0;
+    }
+}
+
+int acid_synth_route(const acid_synth_t *s, int layer_idx)
+{
+    if (layer_idx < 0 || layer_idx >= ACID_SLOTS) {
+        return ACID_ROUTE_LAYER_S1;
+    }
+    return s->layer_route[layer_idx];
+}
+
 void acid_synth_init(acid_synth_t *s, float sr)
 {
     s->sr = sr;
@@ -187,7 +211,11 @@ void acid_synth_init(acid_synth_t *s, float sr)
         s->layer[k].pet = NULL;
         type_defaults(s, &s->layer[k]);
         s->layer_gain[k] = (float)LAYER_GAIN_RAW / 127.0f;
+        s->layer_route[k] = (uint8_t)(k == 0 ? ACID_ROUTE_LAYER_S1 : ACID_ROUTE_LAYER_S2);
+        s->duo_rr[k] = 0;
+        s->duo_last_voice[k] = -1;
     }
+
     s->layer_half = 0;
     s->petri_depth[0] = -0.6f;
     s->petri_depth[1] = 0.7f;
@@ -1414,15 +1442,69 @@ static void tonal_boundary(acid_synth_t *s)
     }
 }
 
-// Нота синта idx (0 или 1): слот и слой с одним стеком нот. Путь общий у BSP и секвенсера.
-static void synth_note(acid_synth_t *s, int idx, int on, int note, int vel)
+// Нота синта/дорожки (0..3): слот и слои с учетом layer_route.
+static void synth_note(acid_synth_t *s, int synth, int on, int note, int vel)
 {
-    if (on) {
-        note_on(s, &s->slot[idx], note, vel);
-        note_on(s, &s->layer[idx], note, vel); // тот же стек нот, что у синта
-    } else if (!s->drone) {
-        note_off(s, &s->slot[idx], note);
-        note_off(s, &s->layer[idx], note);
+    if (synth == 2) {
+        if (s->layer_route[0] == ACID_ROUTE_OWN_TRACK) {
+            if (on) note_on(s, &s->layer[0], note, vel);
+            else if (!s->drone) note_off(s, &s->layer[0], note);
+        }
+        return;
+    }
+    if (synth == 3) {
+        if (s->layer_route[1] == ACID_ROUTE_OWN_TRACK) {
+            if (on) note_on(s, &s->layer[1], note, vel);
+            else if (!s->drone) note_off(s, &s->layer[1], note);
+        }
+        return;
+    }
+    if (synth == 0 || synth == 1) {
+        int idx = synth;
+        int duo = (s->layer_route[0] == (idx == 0 ? ACID_ROUTE_DUO_S1 : ACID_ROUTE_DUO_S2)) ||
+                  (s->layer_route[1] == (idx == 0 ? ACID_ROUTE_DUO_S1 : ACID_ROUTE_DUO_S2));
+        if (on) {
+            if (duo) {
+                acid_slot_t *pool[3];
+                int pool_n = 0;
+                pool[pool_n++] = &s->slot[idx];
+                for (int k = 0; k < ACID_SLOTS; k++) {
+                    if (s->layer_route[k] == (idx == 0 ? ACID_ROUTE_DUO_S1 : ACID_ROUTE_DUO_S2)) {
+                        pool[pool_n++] = &s->layer[k];
+                    }
+                }
+                int chosen = -1;
+                for (int i = 0; i < pool_n; i++) {
+                    int cand = (s->duo_rr[idx] + i) % pool_n;
+                    if (pool[cand]->nheld == 0) {
+                        chosen = cand;
+                        break;
+                    }
+                }
+                if (chosen < 0) {
+                    chosen = s->duo_rr[idx] % pool_n;
+                }
+                s->duo_rr[idx] = (uint8_t)((chosen + 1) % pool_n);
+                acid_slot_t *v = pool[chosen];
+                s->duo_last_voice[idx] = (int8_t)(v == &s->slot[idx] ? 0 : (v == &s->layer[0] ? 1 : 2));
+                note_on(s, v, note, vel);
+            } else {
+                note_on(s, &s->slot[idx], note, vel);
+                for (int k = 0; k < ACID_SLOTS; k++) {
+                    if (s->layer_route[k] == (idx == 0 ? ACID_ROUTE_LAYER_S1 : ACID_ROUTE_LAYER_S2)) {
+                        note_on(s, &s->layer[k], note, vel);
+                    }
+                }
+            }
+        } else if (!s->drone) {
+            note_off(s, &s->slot[idx], note);
+            for (int k = 0; k < ACID_SLOTS; k++) {
+                if (s->layer_route[k] == (idx == 0 ? ACID_ROUTE_LAYER_S1 : ACID_ROUTE_LAYER_S2) ||
+                    s->layer_route[k] == (idx == 0 ? ACID_ROUTE_DUO_S1 : ACID_ROUTE_DUO_S2)) {
+                    note_off(s, &s->layer[k], note);
+                }
+            }
+        }
     }
 }
 
@@ -1475,33 +1557,88 @@ static void seq_slide_to(acid_synth_t *s, acid_slot_t *v, int slide_note, int sl
 static void seq_notes(acid_synth_t *s, const acid_seq_ev_t *ev, int n)
 {
     for (int i = 0; i < n; i++) {
-        if (ev[i].synth >= ACID_SLOTS) {
+        int synth = ev[i].synth;
+        if (synth >= ACID_SEQ_SYNTHS) {
             continue;
         }
         int note = ev[i].note;
-        if (!ev[i].on && (s->bsp_held[ev[i].synth][note >> 5] >> (note & 31) & 1)) {
+        if (!ev[i].on && (s->bsp_held[synth][note >> 5] >> (note & 31) & 1)) {
             continue; // ту же ноту держит BSP: отпустит он
         }
+        if (synth == 2 || synth == 3) {
+            int l_idx = synth - 2;
+            if (s->layer_route[l_idx] == ACID_ROUTE_OWN_TRACK) {
+                acid_slot_t *lv = &s->layer[l_idx];
+                if (ev[i].on == 2) {
+                    seq_slide_to(s, lv, ev[i].slide_note, ev[i].slide_ticks);
+                    continue;
+                }
+                if (ev[i].on || s->drone) {
+                    synth_note(s, synth, ev[i].on, note, ev[i].vel);
+                    if (ev[i].on) {
+                        seq_rtg_gate(s, lv, ev[i].rtg_ticks);
+                        if (ev[i].slide_ticks > 0) {
+                            seq_slide_to(s, lv, ev[i].slide_note, ev[i].slide_ticks);
+                        }
+                    }
+                } else {
+                    exact_off(s, lv, note);
+                    lv->rtg_gate_left = -1;
+                }
+            }
+            continue;
+        }
+        int idx = synth;
+        int duo = (s->layer_route[0] == (idx == 0 ? ACID_ROUTE_DUO_S1 : ACID_ROUTE_DUO_S2)) ||
+                  (s->layer_route[1] == (idx == 0 ? ACID_ROUTE_DUO_S1 : ACID_ROUTE_DUO_S2));
         if (ev[i].on == 2) {
-            seq_slide_to(s, &s->slot[ev[i].synth], ev[i].slide_note, ev[i].slide_ticks);
-            seq_slide_to(s, &s->layer[ev[i].synth], ev[i].slide_note, ev[i].slide_ticks);
+            seq_slide_to(s, &s->slot[idx], ev[i].slide_note, ev[i].slide_ticks);
+            if (duo && s->duo_last_voice[idx] >= 0) {
+                acid_slot_t *v = s->duo_last_voice[idx] == 0 ? &s->slot[idx] : (s->duo_last_voice[idx] == 1 ? &s->layer[0] : &s->layer[1]);
+                seq_slide_to(s, v, ev[i].slide_note, ev[i].slide_ticks);
+            } else {
+                for (int k = 0; k < ACID_SLOTS; k++) {
+                    if (s->layer_route[k] == (idx == 0 ? ACID_ROUTE_LAYER_S1 : ACID_ROUTE_LAYER_S2)) {
+                        seq_slide_to(s, &s->layer[k], ev[i].slide_note, ev[i].slide_ticks);
+                    }
+                }
+            }
             continue;
         }
         if (ev[i].on || s->drone) {
-            synth_note(s, ev[i].synth, ev[i].on, note, ev[i].vel);
+            synth_note(s, idx, ev[i].on, note, ev[i].vel);
             if (ev[i].on) {
-                seq_rtg_gate(s, &s->slot[ev[i].synth], ev[i].rtg_ticks);
-                seq_rtg_gate(s, &s->layer[ev[i].synth], ev[i].rtg_ticks);
+                seq_rtg_gate(s, &s->slot[idx], ev[i].rtg_ticks);
                 if (ev[i].slide_ticks > 0) {
-                    seq_slide_to(s, &s->slot[ev[i].synth], ev[i].slide_note, ev[i].slide_ticks);
-                    seq_slide_to(s, &s->layer[ev[i].synth], ev[i].slide_note, ev[i].slide_ticks);
+                    seq_slide_to(s, &s->slot[idx], ev[i].slide_note, ev[i].slide_ticks);
+                }
+                if (duo && s->duo_last_voice[idx] >= 0) {
+                    acid_slot_t *v = s->duo_last_voice[idx] == 0 ? &s->slot[idx] : (s->duo_last_voice[idx] == 1 ? &s->layer[0] : &s->layer[1]);
+                    seq_rtg_gate(s, v, ev[i].rtg_ticks);
+                    if (ev[i].slide_ticks > 0) {
+                        seq_slide_to(s, v, ev[i].slide_note, ev[i].slide_ticks);
+                    }
+                } else {
+                    for (int k = 0; k < ACID_SLOTS; k++) {
+                        if (s->layer_route[k] == (idx == 0 ? ACID_ROUTE_LAYER_S1 : ACID_ROUTE_LAYER_S2)) {
+                            seq_rtg_gate(s, &s->layer[k], ev[i].rtg_ticks);
+                            if (ev[i].slide_ticks > 0) {
+                                seq_slide_to(s, &s->layer[k], ev[i].slide_note, ev[i].slide_ticks);
+                            }
+                        }
+                    }
                 }
             }
         } else {
-            exact_off(s, &s->slot[ev[i].synth], note);
-            exact_off(s, &s->layer[ev[i].synth], note);
-            s->slot[ev[i].synth].rtg_gate_left = -1;
-            s->layer[ev[i].synth].rtg_gate_left = -1;
+            exact_off(s, &s->slot[idx], note);
+            s->slot[idx].rtg_gate_left = -1;
+            for (int k = 0; k < ACID_SLOTS; k++) {
+                if (s->layer_route[k] == (idx == 0 ? ACID_ROUTE_LAYER_S1 : ACID_ROUTE_LAYER_S2) ||
+                    s->layer_route[k] == (idx == 0 ? ACID_ROUTE_DUO_S1 : ACID_ROUTE_DUO_S2)) {
+                    exact_off(s, &s->layer[k], note);
+                    s->layer[k].rtg_gate_left = -1;
+                }
+            }
         }
     }
 }
@@ -1532,22 +1669,24 @@ void acid_synth_midi(acid_synth_t *s, const acid_midi_event_t *ev)
 {
     switch (ev->type) {
     case ACID_MIDI_NOTE_ON:
-        if (ev->ch == BASS_CH || ev->ch == SEQ2_CH) {
-            s->bsp_held[ev->ch == SEQ2_CH][(ev->d1 >> 5) & 3] |= 1u << (ev->d1 & 31);
-            synth_note(s, ev->ch == SEQ2_CH, 1, ev->d1, ev->d2);
+        if (ev->ch == BASS_CH || ev->ch == SEQ2_CH || ev->ch == SEQ3_CH || ev->ch == SEQ4_CH) {
+            int synth = ev->ch == BASS_CH ? 0 : ev->ch == SEQ2_CH ? 1 : ev->ch == SEQ3_CH ? 2 : 3;
+            s->bsp_held[synth][(ev->d1 >> 5) & 3] |= 1u << (ev->d1 & 31);
+            synth_note(s, synth, 1, ev->d1, ev->d2);
         } else if (ev->ch == DRUM_CH) {
             drum_on(s, ev->d1, ev->d2);
         }
         break;
     case ACID_MIDI_NOTE_OFF:
-        if (ev->ch == BASS_CH || ev->ch == SEQ2_CH) {
-            int idx = ev->ch == SEQ2_CH;
-            s->bsp_held[idx][(ev->d1 >> 5) & 3] &= ~(1u << (ev->d1 & 31));
-            if (!s->seq || s->seq->t[idx].sounding != ev->d1) { // ту же ноту держит секвенсер: отпустит он
-                synth_note(s, idx, 0, ev->d1, 0);
+        if (ev->ch == BASS_CH || ev->ch == SEQ2_CH || ev->ch == SEQ3_CH || ev->ch == SEQ4_CH) {
+            int synth = ev->ch == BASS_CH ? 0 : ev->ch == SEQ2_CH ? 1 : ev->ch == SEQ3_CH ? 2 : 3;
+            s->bsp_held[synth][(ev->d1 >> 5) & 3] &= ~(1u << (ev->d1 & 31));
+            if (!s->seq || s->seq->t[synth].sounding != ev->d1) { // ту же ноту держит секвенсер: отпустит он
+                synth_note(s, synth, 0, ev->d1, 0);
             }
         }
         break;
+
     case ACID_MIDI_CC:
         control_change(s, ev->d1, ev->d2);
         break;
@@ -2016,7 +2155,6 @@ static void layer_mix(acid_synth_t *s, int k, float *out, size_t n)
 void acid_synth_render_slot(acid_synth_t *s, int k, float *out, size_t n)
 {
     slot_run(s, &s->slot[k], out, (int)n);
-    layer_mix(s, k, out, n);
 }
 
 void acid_synth_render_layer(acid_synth_t *s, int k, float *out, size_t n)
@@ -2062,7 +2200,7 @@ void acid_synth_render_reverb(acid_synth_t *s, const float *send, float *wl, flo
 }
 
 void acid_synth_render_mix_lr(acid_synth_t *s, float *l, float *r, size_t n, const float *slot1, const float *layer0,
-                              const acid_synth_src_t *src, const acid_synth_side_t *side, float *rv_send,
+                              const float *layer1, const acid_synth_src_t *src, const acid_synth_side_t *side, float *rv_send,
                               const float *rv_wl, const float *rv_wr)
 {
     ACID_PROF_T(t);
@@ -2072,8 +2210,25 @@ void acid_synth_render_mix_lr(acid_synth_t *s, float *l, float *r, size_t n, con
     float send[MIX_CHUNK], pump[MIX_CHUNK];
     acid_pump_run(&s->pump, pump, (int)n);
     for (size_t i = 0; i < n; i++) {
-        float y = layer0 ? src->y[i] + layer0[i] : src->y[i], kick = src->kick[i], hat = src->hat[i], clap = src->clap[i], snare = src->snare[i];
+        float y = src->y[i];
         float s1 = slot1[i];
+        if (layer0) {
+            int r0 = s->layer_route[0];
+            if (r0 == ACID_ROUTE_LAYER_S2 || r0 == ACID_ROUTE_DUO_S2) {
+                s1 += layer0[i];
+            } else {
+                y += layer0[i];
+            }
+        }
+        if (layer1) {
+            int r1 = s->layer_route[1];
+            if (r1 == ACID_ROUTE_LAYER_S1 || r1 == ACID_ROUTE_DUO_S1) {
+                y += layer1[i];
+            } else {
+                s1 += layer1[i];
+            }
+        }
+        float kick = src->kick[i], hat = src->hat[i], clap = src->clap[i], snare = src->snare[i];
         float cl = side->cyl[i], cr = side->cyr[i]; // уже стерео с балансом
         float ql = side->pcl[i], qr = side->pcr[i]; // перкуссия, уже с панорамой
         // Посылы до пампинга и панорамы: повторы не качаются вместе с сухим звуком. Бочка в ревёрб не идёт.
@@ -2114,14 +2269,15 @@ void acid_synth_render_with_lr(acid_synth_t *s, float *l, float *r, size_t n, co
 {
     acid_synth_side_t side;
     acid_synth_src_t src;
-    float layer0[ACID_SPLIT_MAX], rv_wl[ACID_SPLIT_MAX], rv_wr[ACID_SPLIT_MAX];
+    float layer0[ACID_SPLIT_MAX], layer1[ACID_SPLIT_MAX], rv_wl[ACID_SPLIT_MAX], rv_wr[ACID_SPLIT_MAX];
     for (size_t off = 0; off < n; off += ACID_SPLIT_MAX) {
         size_t m = n - off < ACID_SPLIT_MAX ? n - off : ACID_SPLIT_MAX;
         acid_synth_render_layer(s, 0, layer0, m);
+        acid_synth_render_layer(s, 1, layer1, m);
         acid_synth_render_src(s, &src, m);
         acid_synth_render_side(s, &side, m);
         acid_synth_render_reverb(s, s->rv_prev, rv_wl, rv_wr, m);
-        acid_synth_render_mix_lr(s, l + off, r + off, m, slot1 + off, layer0, &src, &side, s->rv_prev, rv_wl, rv_wr);
+        acid_synth_render_mix_lr(s, l + off, r + off, m, slot1 + off, layer0, layer1, &src, &side, s->rv_prev, rv_wl, rv_wr);
     }
 }
 
@@ -2199,6 +2355,9 @@ size_t acid_synth_export(const acid_synth_t *s, void *buf, size_t cap)
     memcpy(b, s->rv_raw, sizeof s->rv_raw);
     b += sizeof s->rv_raw;
     memcpy(b, s->pitch_raw, sizeof s->pitch_raw);
+    b += sizeof s->pitch_raw;
+    *b++ = s->layer_route[0];
+    *b++ = s->layer_route[1];
     return ACID_SYNTH_BLOB;
 }
 
@@ -2206,7 +2365,8 @@ int acid_synth_import(acid_synth_t *s, const void *buf, size_t len)
 {
     const uint8_t *b = buf;
     // Версия 2 (до слоёв) - только синты; 2-3 - по 25 типов (без PETRI), у слоя «выкл» = 25.
-    int ver = len == ACID_SYNTH_BLOB && memcmp(b, BLOB_MAGIC, sizeof BLOB_MAGIC) == 0       ? 10
+    int ver = len == ACID_SYNTH_BLOB && memcmp(b, BLOB_MAGIC, sizeof BLOB_MAGIC) == 0       ? 11
+              : len == ACID_SYNTH_BLOB_V10 && memcmp(b, "AS5\x0A", 4) == 0               ? 10
               : len == ACID_SYNTH_BLOB_V9 && memcmp(b, "AS5\x09", 4) == 0               ? 9
               : len == ACID_SYNTH_BLOB_V8 && memcmp(b, "AS5\x08", 4) == 0               ? 8
               : len == ACID_SYNTH_BLOB_V7 && memcmp(b, "AS5\x07", 4) == 0               ? 7
@@ -2267,8 +2427,17 @@ int acid_synth_import(acid_synth_t *s, const void *buf, size_t len)
         int val = e < n_pitch ? b[e] : (e >= 3 ? 127 : 0);
         apply_page(s, ACID_PAGE_PITCH, e + 1, val);
     }
+    b += ACID_PITCH_KNOBS;
+    if (ver >= 11) {
+        s->layer_route[0] = *b++;
+        s->layer_route[1] = *b++;
+    } else {
+        s->layer_route[0] = ACID_ROUTE_LAYER_S1;
+        s->layer_route[1] = ACID_ROUTE_LAYER_S2;
+    }
     if (s->drone) {
         drone_retune(s);
     }
     return 1;
 }
+

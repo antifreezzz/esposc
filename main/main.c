@@ -87,6 +87,7 @@ static const acid_bank_t *s_bank; // тарелки из флэша, NULL - мо
 // позже (0.67 мс). Тарелки и перкуссия - тот же кусок: звучат вместе с остальной ударкой.
 static float s_slot1[2][CHUNK];
 static float s_layer0[2][CHUNK]; // слой синта 1: тоже на ядре 0 и на кусок вперёд (на ядре 1 запаса нет)
+static float s_layer1[2][CHUNK]; // слой синта 2
 static float s_rv_send[2][CHUNK];
 static float s_rv_wet_l[2][CHUNK], s_rv_wet_r[2][CHUNK];
 static int s_slot1_next; // какой буфер считает ядро 0
@@ -145,6 +146,7 @@ static void slot1_task(void *arg)
         xTaskNotifyGive(s_synth_task);
         acid_synth_render_slot(&s_synth, 1, s_slot1[s_slot1_next], CHUNK);
         acid_synth_render_layer(&s_synth, 0, s_layer0[s_slot1_next], CHUNK);
+        acid_synth_render_layer(&s_synth, 1, s_layer1[s_slot1_next], CHUNK);
         int64_t dt = esp_timer_get_time() - t0;
         s_slot1_worst_us = dt > s_slot1_worst_us ? dt : s_slot1_worst_us;
         s_slot1_sum_us += dt;
@@ -318,7 +320,7 @@ static void render_block(float *l, float *r)
         xTaskNotifyGive(s_slot1_task);
         acid_synth_render_src(&s_synth, &src, CHUNK);
         ulTaskNotifyTake(pdFALSE, portMAX_DELAY); // тарелки и перкуссия готовы
-        acid_synth_render_mix_lr(&s_synth, l + off, r + off, CHUNK, s_slot1[ready], s_layer0[ready], &src, &s_side,
+        acid_synth_render_mix_lr(&s_synth, l + off, r + off, CHUNK, s_slot1[ready], s_layer0[ready], s_layer1[ready], &src, &s_side,
                                  s_rv_send[ready], s_rv_wet_l[ready], s_rv_wet_r[ready]);
         ulTaskNotifyTake(pdFALSE, portMAX_DELAY); // синт 2 следующего куска готов, ядро 0 свободно
     }
