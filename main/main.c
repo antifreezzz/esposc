@@ -219,6 +219,8 @@ static void seq_frames(void)
         case PL_SEQ_STEP: acid_seq_set_step(&s_seq, p[0], p[1], p[2], p[3]); break;
         case PL_SEQ_OCT: acid_seq_set_oct(&s_seq, p[0], p[1], p[2] - 2); break;
         case PL_SEQ_SCALE: acid_seq_set_scale(&s_seq, p[0], p[1], p[2]); break;
+        case PL_SEQ_LEN: acid_seq_set_len(&s_seq, p[0], p[1], p[2]); break;
+        case PL_SEQ_DIV: acid_seq_set_div(&s_seq, p[0], p[1], p[2]); break;
         case PL_SEQ_ROW: acid_seq_set_row(&s_seq, p[0], p[1], p + 2, p[2 + ACID_SEQ_CELLS]); break;
         case PL_SEQ_CTRL:
             acid_seq_set_edit(&s_seq, p[0], p[2]);

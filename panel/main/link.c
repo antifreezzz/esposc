@@ -129,6 +129,20 @@ void link_seq_scale(int synth, int pat, int scale)
     send(PL_SEQ_SCALE, p, sizeof p);
 }
 
+void link_seq_len(int synth, int pat, int len)
+{
+    uint8_t p[3];
+    size_t n = (size_t)pl_pack_seq_len(p, synth, pat, len);
+    send(PL_SEQ_LEN, p, n);
+}
+
+void link_seq_div(int synth, int pat, int div)
+{
+    uint8_t p[3];
+    size_t n = (size_t)pl_pack_seq_div(p, synth, pat, div);
+    send(PL_SEQ_DIV, p, n);
+}
+
 void link_seq_row(int synth, int row, const uint8_t cells[PL_SEQ_CELLS], int rep)
 {
     uint8_t p[3 + PL_SEQ_CELLS];

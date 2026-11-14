@@ -141,7 +141,7 @@ TEST(test_song_cells)
 
 TEST(test_toolbar)
 {
-    static const int IDS[] = {PL_ST_VIEW, PL_ST_BPM, PL_ST_OCT_DN, PL_ST_OCT_UP, PL_ST_SCALE, PL_ST_BRUSH};
+    static const int IDS[] = {PL_ST_VIEW, PL_ST_BPM, PL_ST_OCT_DN, PL_ST_OCT_UP, PL_ST_SCALE, PL_ST_LEN, PL_ST_DIV, PL_ST_BRUSH};
     for (int view = 0; view < 2; view++) {
         for (size_t i = 0; i < sizeof IDS / sizeof IDS[0]; i++) {
             int x, y, w, h, arg, row;

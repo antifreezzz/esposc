@@ -16,6 +16,11 @@ void pl_model_init(pl_model_t *m)
     m->scene.cur = PL_NONE;
     m->grids_step = -1;
     memset(m->mod_t, PL_NONE, sizeof m->mod_t);
+    for (int s = 0; s < PL_SEQ_SYNTHS; s++) {
+        for (int p = 0; p < PL_SEQ_PATS; p++) {
+            m->seq[s].len[p] = PL_SEQ_STEPS;
+        }
+    }
 }
 
 static int is_user(int page)
@@ -195,8 +200,25 @@ void pl_model_apply(pl_model_t *m, uint8_t type, const uint8_t *payload, size_t 
             m->gpat_have |= 1 << fr.slot;
         }
     } else if (type == PL_SEQ_DUMP && len == sizeof(pl_seq_dump_t) && payload[0] < PL_SEQ_SYNTHS) {
-        memcpy(&m->seq[payload[0]], payload, len);
-        m->seq_have |= 1 << payload[0];
+        pl_seq_dump_t d;
+        memcpy(&d, payload, len);
+        for (int i = 0; i < PL_SEQ_PATS; i++) {
+            if (d.len[i] == 0) {
+                d.len[i] = PL_SEQ_STEPS;
+            } else if (d.len[i] > PL_SEQ_STEPS || d.div[i] >= PL_SEQ_DIVS) {
+                return;
+            }
+        }
+        memcpy(&m->seq[d.synth], &d, sizeof d);
+        m->seq_have |= 1 << d.synth;
+    } else if (type == PL_SEQ_LEN && len == 3 && payload[0] < PL_SEQ_SYNTHS && payload[1] < PL_SEQ_PATS) {
+        if (payload[2] >= 1 && payload[2] <= PL_SEQ_STEPS) {
+            m->seq[payload[0]].len[payload[1]] = payload[2];
+        }
+    } else if (type == PL_SEQ_DIV && len == 3 && payload[0] < PL_SEQ_SYNTHS && payload[1] < PL_SEQ_PATS) {
+        if (payload[2] < PL_SEQ_DIVS) {
+            m->seq[payload[0]].div[payload[1]] = payload[2];
+        }
     } else if (type == PL_SEQ_POS && len == sizeof(pl_seq_pos_t) && payload[0] < PL_SEQ_SYNTHS) {
         pl_seq_pos_t *p = &m->seq_pos[payload[0]];
         memcpy(p, payload, len);
@@ -325,6 +347,24 @@ int pl_model_seq_scale(pl_model_t *m, int synth, int pat, int scale)
         return 0;
     }
     m->seq[synth].scale[pat] = (uint8_t)scale;
+    return 1;
+}
+
+int pl_model_seq_len(pl_model_t *m, int synth, int pat, int len)
+{
+    if (!seq_ok(m, synth) || pat < 0 || pat >= PL_SEQ_PATS || len < 1 || len > PL_SEQ_STEPS) {
+        return 0;
+    }
+    m->seq[synth].len[pat] = (uint8_t)len;
+    return 1;
+}
+
+int pl_model_seq_div(pl_model_t *m, int synth, int pat, int div)
+{
+    if (!seq_ok(m, synth) || pat < 0 || pat >= PL_SEQ_PATS || div < 0 || div >= PL_SEQ_DIVS) {
+        return 0;
+    }
+    m->seq[synth].div[pat] = (uint8_t)div;
     return 1;
 }
 

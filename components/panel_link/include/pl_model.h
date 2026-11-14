@@ -76,6 +76,8 @@ int pl_model_local_set(pl_model_t *m, int page, int enc, int v);
 int pl_model_seq_step(pl_model_t *m, int synth, int pat, int step, uint8_t v);
 int pl_model_seq_oct(pl_model_t *m, int synth, int pat, int oct); // -2..+2
 int pl_model_seq_scale(pl_model_t *m, int synth, int pat, int scale); // 0..PL_SEQ_SCALES-1
+int pl_model_seq_len(pl_model_t *m, int synth, int pat, int len);   // 1..PL_SEQ_STEPS
+int pl_model_seq_div(pl_model_t *m, int synth, int pat, int div);   // 0..PL_SEQ_DIVS-1
 int pl_model_seq_row(pl_model_t *m, int synth, int row, const uint8_t cell[PL_SEQ_CELLS], int rep);
 int pl_model_seq_ctrl(pl_model_t *m, int synth, int run, int edit); // run PL_SEQ_KEEP - как есть
 int pl_model_seq_bpm(pl_model_t *m, int bpm); // общий у обоих синтов, 60..200

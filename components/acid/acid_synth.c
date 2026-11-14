@@ -1093,15 +1093,15 @@ static void apply_page(acid_synth_t *s, int page, int slot, int v)
 }
 
 // Шаг автобарабанов: ноты барабанщика в ударку, как пэды BSP.
-static void grids_play(acid_synth_t *s, int step)
+static void grids_play(acid_synth_t *s, int step, uint32_t bar)
 {
     acid_hit_t hit[ACID_DRUMMER_MAX];
-    int n = acid_drummer_step(&s->drummer, step, s->beat.bar, hit);
+    int n = acid_drummer_step(&s->drummer, step, bar, hit);
     for (int i = 0; i < n; i++) {
         drum_on(s, hit[i].note, hit[i].vel);
     }
     s->grids_hits += (uint32_t)n;
-    s->grids_step = s->drummer.knob[DRM_ON] ? (int)(s->beat.bar & 1) * ACID_BEAT_STEPS + step : -1;
+    s->grids_step = s->drummer.knob[DRM_ON] ? (int)(bar & 1) * ACID_BEAT_STEPS + step : -1;
 }
 
 // Индекс слота синта или слоя (0..3) по странице, -1 - не синт и не слой.
@@ -1445,9 +1445,9 @@ static void seq_rtg_gate(acid_synth_t *s, acid_slot_t *v, int rtg_ticks)
     }
 }
 
-static void seq_slide_to(acid_synth_t *s, acid_slot_t *v, int slide_note, int slide_steps)
+static void seq_slide_to(acid_synth_t *s, acid_slot_t *v, int slide_note, int slide_ticks)
 {
-    if (slide_steps <= 0) {
+    if (slide_ticks <= 0) {
         return;
     }
     float target = note_log2(s, slot_note(s, v, slide_note));
@@ -1455,7 +1455,7 @@ static void seq_slide_to(acid_synth_t *s, acid_slot_t *v, int slide_note, int sl
     if (fabsf(diff) < 1e-6f) {
         return;
     }
-    float dur = (float)slide_steps * 0.25f * acid_clock_spb(&s->clock);
+    float dur = (float)slide_ticks * (1.0f / 24.0f) * acid_clock_spb(&s->clock);
     if (dur < 1.0f) {
         dur = 1.0f;
     }
@@ -1480,8 +1480,8 @@ static void seq_notes(acid_synth_t *s, const acid_seq_ev_t *ev, int n)
             continue; // ту же ноту держит BSP: отпустит он
         }
         if (ev[i].on == 2) {
-            seq_slide_to(s, &s->slot[ev[i].synth], ev[i].slide_note, ev[i].slide_steps);
-            seq_slide_to(s, &s->layer[ev[i].synth], ev[i].slide_note, ev[i].slide_steps);
+            seq_slide_to(s, &s->slot[ev[i].synth], ev[i].slide_note, ev[i].slide_ticks);
+            seq_slide_to(s, &s->layer[ev[i].synth], ev[i].slide_note, ev[i].slide_ticks);
             continue;
         }
         if (ev[i].on || s->drone) {
@@ -1489,9 +1489,9 @@ static void seq_notes(acid_synth_t *s, const acid_seq_ev_t *ev, int n)
             if (ev[i].on) {
                 seq_rtg_gate(s, &s->slot[ev[i].synth], ev[i].rtg_ticks);
                 seq_rtg_gate(s, &s->layer[ev[i].synth], ev[i].rtg_ticks);
-                if (ev[i].slide_steps > 0) {
-                    seq_slide_to(s, &s->slot[ev[i].synth], ev[i].slide_note, ev[i].slide_steps);
-                    seq_slide_to(s, &s->layer[ev[i].synth], ev[i].slide_note, ev[i].slide_steps);
+                if (ev[i].slide_ticks > 0) {
+                    seq_slide_to(s, &s->slot[ev[i].synth], ev[i].slide_note, ev[i].slide_ticks);
+                    seq_slide_to(s, &s->layer[ev[i].synth], ev[i].slide_note, ev[i].slide_ticks);
                 }
             }
         } else {
@@ -1573,10 +1573,11 @@ void acid_synth_midi(acid_synth_t *s, const acid_midi_event_t *ev)
                 s->trig |= ACID_TRIG_BAR | ((s->beat.bar & 3) == 0 ? ACID_TRIG_BAR4 : 0);
             }
         }
-        // Шаг Grids - свой: свинг задерживает нечётные шестнадцатые, триольный рисунок идёт 12 шагами в такте.
-        int grid_step = acid_beat_grid_due(&s->beat, acid_drummer_grid(&s->drummer), s->grids_swing);
+        uint32_t grid_bar = s->beat.bar;
+        int grid_step = acid_beat_grid_due_speed(&s->beat, acid_drummer_grid(&s->drummer),
+                                                 s->grids_swing, s->drummer.knob[DRM_SPEED], &grid_bar);
         if (grid_step >= 0) {
-            grids_play(s, grid_step);
+            grids_play(s, grid_step, grid_bar);
         } else if (!s->beat.stopped) {
             acid_hit_t hit[ACID_DRUMMER_ROLLS]; // между шагами - повторы дроби
             int n = acid_drummer_tick(&s->drummer, hit);

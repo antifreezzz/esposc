@@ -73,6 +73,8 @@ enum {
     PL_MOD = 29,        // синт -> панель: ручки, цели и подхват одного модулятора (pl_mod_t)
     PL_MOD_EDIT = 30,   // панель -> синт: поставить или убрать цель модулятора (pl_mod_edit_t)
     PL_MOD_POS = 31,    // синт -> панель: 4 байта out (int8, -127..127) и 4 байта места в периоде (PL_MOD_POS_LEN)
+    PL_SEQ_LEN = 32,    // 3 байта: synth (0..1), pat (0..7), len (1..PL_SEQ_STEPS)
+    PL_SEQ_DIV = 33,    // 3 байта: synth (0..1), pat (0..7), div (0..PL_SEQ_DIVS-1)
 };
 
 // Свой рисунок Grids в кадре: слот U1..U4 и рисунок (сетка и 96 уровней).
@@ -94,6 +96,7 @@ typedef struct {
 #define PL_SEQ_UP 0x40 // нота на октаву выше
 #define PL_SEQ_RTG 0x80 // ретриггер: два удара на шаг, вместе со SLIDE - три (слайда у такого шага нет)
 #define PL_SEQ_SCALES 9
+#define PL_SEQ_DIVS 6
 #define PL_SEQ_EMPTY 0xFF
 #define PL_SEQ_KEEP 0xFF // run в PL_SEQ_CTRL: только такт экрана, ▶/■ как есть
 typedef struct {
@@ -101,6 +104,8 @@ typedef struct {
     uint8_t pat[PL_SEQ_PATS][PL_SEQ_STEPS];
     uint8_t oct[PL_SEQ_PATS]; // окно + 2 (0..4)
     uint8_t scale[PL_SEQ_PATS];
+    uint8_t len[PL_SEQ_PATS];   // длина такта 1..PL_SEQ_STEPS
+    uint8_t div[PL_SEQ_PATS];   // делитель шага 0..PL_SEQ_DIVS-1
     uint8_t cell[PL_SEQ_ROWS][PL_SEQ_CELLS], rep[PL_SEQ_ROWS];
     uint8_t run, edit, bpm;
 } pl_seq_dump_t;
@@ -201,6 +206,9 @@ typedef struct {
 // Номер страницы, как на экране BSP: свои 10-15, слои 16-17, чашка 18, у Grids нет (-1); номера страниц в кадрах -
 // внутренние.
 int pl_page_bsp(int page);
+
+int pl_pack_seq_len(uint8_t *out, int synth, int pat, int len);
+int pl_pack_seq_div(uint8_t *out, int synth, int pat, int div);
 
 size_t pl_encode(uint8_t type, const void *payload, size_t len, uint8_t *out);
 

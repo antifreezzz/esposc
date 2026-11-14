@@ -24,8 +24,14 @@ typedef struct {
 } tool_t;
 
 static const tool_t TOOLS[] = {
-    {PL_ST_VIEW, 4, 94, 0},     {PL_ST_BPM, 100, 190, 0},    {PL_ST_OCT_DN, 196, 256, 1},
-    {PL_ST_OCT_UP, 262, 322, 1}, {PL_ST_SCALE, 328, 400, 1}, {PL_ST_BRUSH, 406, 476, 1},
+    {PL_ST_VIEW, 4, 68, 0},
+    {PL_ST_BPM, 72, 136, 0},
+    {PL_ST_OCT_DN, 140, 186, 1},
+    {PL_ST_OCT_UP, 190, 236, 1},
+    {PL_ST_SCALE, 240, 298, 1},
+    {PL_ST_LEN, 302, 350, 1},
+    {PL_ST_DIV, 354, 406, 1},
+    {PL_ST_BRUSH, 410, 476, 1},
 };
 #define NTOOLS (int)(sizeof TOOLS / sizeof TOOLS[0])
 

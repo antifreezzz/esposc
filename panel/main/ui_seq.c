@@ -14,7 +14,7 @@
 #define CELL_CHOICES (PL_SEQ_PATS + 1) // A-H и «пусто»
 #define REP_CHOICES 16
 
-enum { PICK_NONE, PICK_CELL, PICK_REP, PICK_SCALE };
+enum { PICK_NONE, PICK_CELL, PICK_REP, PICK_SCALE, PICK_LEN, PICK_DIV };
 
 static struct {
     lv_obj_t *box, *tool, *tier[2], *song, *mark, *cell_mark, *pick;
@@ -25,7 +25,7 @@ static struct {
     int picking, pick_row, pick_cell;
     const pl_model_t *m; // для отрисовки: задаётся в us_draw под локом
     // нарисовано
-    uint8_t drawn_pat[2][8], drawn_song[PL_SEQ_ROWS * (PL_SEQ_CELLS + 1)];
+    uint8_t drawn_pat[2][9], drawn_song[PL_SEQ_ROWS * (PL_SEQ_CELLS + 1)];
     int drawn_tool, drawn_tier_ok, drawn_song_ok, drawn_mark, drawn_cell_mark, drawn_pick;
 } g;
 
@@ -33,6 +33,7 @@ static const char *const BRUSH[PL_SEQ_BRUSHES] = {"NOTE", "ACC", "SLIDE", "OCT",
 // Лад такта: TONAL - со страницы 9, дальше лады её SCALE.
 static const char *const SCALE[PL_SEQ_SCALES] = {"TONAL", "CHROM", "MAJOR", "MINOR", "DORIAN",
                                                  "PHRYG", "MIXO",  "HMIN",  "PENTA"};
+static const char *const DIV[PL_SEQ_DIVS] = {"1/16", "1/32", "1/8", "1/4", "1/16T", "1/8T"};
 
 static const pl_seq_dump_t *seq(const pl_model_t *m)
 {
@@ -120,6 +121,12 @@ static void tool_draw(lv_event_t *e)
     button(layer, &a, "OCT+", oct > 0, sc);
     rect_area(PL_ST_SCALE, 0, 0, &a);
     button(layer, &a, d ? SCALE[d->scale[d->edit] % PL_SEQ_SCALES] : "-", d && d->scale[d->edit], sc);
+    snprintf(buf, sizeof buf, "%d ST", d ? d->len[d->edit] : PL_SEQ_STEPS);
+    rect_area(PL_ST_LEN, 0, 0, &a);
+    button(layer, &a, buf, d && d->len[d->edit] < PL_SEQ_STEPS, sc);
+    snprintf(buf, sizeof buf, "%s", d ? DIV[d->div[d->edit] % PL_SEQ_DIVS] : "-");
+    rect_area(PL_ST_DIV, 0, 0, &a);
+    button(layer, &a, buf, d && d->div[d->edit] != 0, sc);
     rect_area(PL_ST_BRUSH, 0, 0, &a);
     button(layer, &a, BRUSH[g.brush], g.brush != PL_SEQ_BRUSH_NOTE, C_ACCENT);
     for (int p = 0; p < PL_SEQ_PATS; p++) {
@@ -134,7 +141,7 @@ static int tool_key(const pl_model_t *m)
     const pl_seq_dump_t *d = seq(m);
     int k = g.synth | g.view << 1 | g.brush << 2 | g.bpm_drag << 5 | (d ? 1 : 0) << 6;
     if (d) {
-        k |= d->edit << 7 | d->oct[d->edit] << 10 | shown_bpm(m) << 13 | d->scale[d->edit] << 21;
+        k ^= d->edit ^ (d->oct[d->edit] << 4) ^ (d->scale[d->edit] << 8) ^ (d->len[d->edit] << 12) ^ (d->div[d->edit] << 16) ^ (shown_bpm(m) << 20);
     }
     return k;
 }
@@ -159,16 +166,19 @@ static void tier_draw(lv_event_t *e)
         int top = y;
         lv_area_t col;
         area_of(lv_event_get_target_obj(e), x + 3, 0, w - 6, h, &col);
+        int active = d && s < d->len[d->edit];
         f.radius = 6;
-        f.color = lv_color_hex((i / 4) % 2 ? C_TILE_EMPTY : C_TILE); // доли по 4 шага
+        f.color = lv_color_hex(!active ? ui_mix(C_BG, sc, 45) : (i / 4) % 2 ? C_TILE_EMPTY : C_TILE); // доли по 4 шага
         lv_draw_fill(layer, &f, &col);
         int deg = pat[s] & PL_SEQ_DEG;
-        if (deg == PL_SEQ_REST) {
-            lv_area_t dot;
-            area_of(lv_event_get_target_obj(e), x + w / 2 - 4, h - 13, 8, 8, &dot);
-            f.radius = 4;
-            f.color = lv_color_hex(C_REST);
-            lv_draw_fill(layer, &f, &dot);
+        if (!active || deg == PL_SEQ_REST) {
+            if (active) {
+                lv_area_t dot;
+                area_of(lv_event_get_target_obj(e), x + w / 2 - 4, h - 13, 8, 8, &dot);
+                f.radius = 4;
+                f.color = lv_color_hex(C_REST);
+                lv_draw_fill(layer, &f, &dot);
+            }
             continue;
         }
         // Верх полосы - верх клетки её уровня.
@@ -242,7 +252,11 @@ static void song_draw(lv_event_t *e)
 
 static int pick_n(void)
 {
-    return g.picking == PICK_CELL ? CELL_CHOICES : g.picking == PICK_SCALE ? PL_SEQ_SCALES : REP_CHOICES;
+    return g.picking == PICK_CELL ? CELL_CHOICES
+           : g.picking == PICK_SCALE ? PL_SEQ_SCALES
+           : g.picking == PICK_LEN ? PL_SEQ_STEPS
+           : g.picking == PICK_DIV ? PL_SEQ_DIVS
+           : REP_CHOICES;
 }
 
 // Сетка выбора: такт ячейки (A-H и «-»), повтор строки (x1..x16) или лад такта, как выбор из списка на страницах.
@@ -257,7 +271,9 @@ static void pick_draw(lv_event_t *e)
     int cur = g.picking == PICK_SCALE  ? d->scale[d->edit]
               : g.picking == PICK_CELL ? (d->cell[g.pick_row][g.pick_cell] < PL_SEQ_PATS ? d->cell[g.pick_row][g.pick_cell]
                                                                                         : PL_SEQ_PATS)
-                                     : d->rep[g.pick_row] - 1;
+              : g.picking == PICK_LEN  ? d->len[d->edit] - 1
+              : g.picking == PICK_DIV  ? d->div[d->edit]
+              : d->rep[g.pick_row] - 1;
     char buf[12];
     for (int s = 0; s < n; s++) {
         int x, y, w, h;
@@ -268,6 +284,10 @@ static void pick_draw(lv_event_t *e)
             snprintf(buf, sizeof buf, "%s", SCALE[s]);
         } else if (g.picking == PICK_CELL) {
             snprintf(buf, sizeof buf, "%c", s < PL_SEQ_PATS ? 'A' + s : '-');
+        } else if (g.picking == PICK_LEN) {
+            snprintf(buf, sizeof buf, "%d ST", s + 1);
+        } else if (g.picking == PICK_DIV) {
+            snprintf(buf, sizeof buf, "%s", DIV[s]);
         } else {
             snprintf(buf, sizeof buf, "x%d", s + 1);
         }
