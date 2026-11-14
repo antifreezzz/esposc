@@ -199,18 +199,42 @@ void pl_model_apply(pl_model_t *m, uint8_t type, const uint8_t *payload, size_t 
         if (pl_grids_user_set(m->gpat, fr.slot, &fr.pat)) {
             m->gpat_have |= 1 << fr.slot;
         }
-    } else if (type == PL_SEQ_DUMP && len == sizeof(pl_seq_dump_t) && payload[0] < PL_SEQ_SYNTHS) {
-        pl_seq_dump_t d;
-        memcpy(&d, payload, len);
+    } else if (type == PL_SEQ_META && len == sizeof(pl_seq_meta_t) && payload[0] < PL_SEQ_SYNTHS) {
+        pl_seq_meta_t meta;
+        memcpy(&meta, payload, sizeof meta);
+        int s = meta.synth;
         for (int i = 0; i < PL_SEQ_PATS; i++) {
-            if (d.len[i] == 0) {
-                d.len[i] = PL_SEQ_STEPS;
-            } else if (d.len[i] > PL_SEQ_STEPS || d.div[i] >= PL_SEQ_DIVS) {
+            if (meta.len[i] == 0) {
+                meta.len[i] = PL_SEQ_STEPS;
+            }
+            if (meta.oct[i] > 4 || meta.scale[i] >= PL_SEQ_SCALES || meta.len[i] < 1 || meta.len[i] > PL_SEQ_STEPS || meta.div[i] >= PL_SEQ_DIVS) {
                 return;
             }
         }
-        memcpy(&m->seq[d.synth], &d, sizeof d);
-        m->seq_have |= 1 << d.synth;
+        if (meta.edit >= PL_SEQ_PATS) {
+            return;
+        }
+        m->seq[s].synth = meta.synth;
+        memcpy(m->seq[s].oct, meta.oct, sizeof meta.oct);
+        memcpy(m->seq[s].scale, meta.scale, sizeof meta.scale);
+        memcpy(m->seq[s].len, meta.len, sizeof meta.len);
+        memcpy(m->seq[s].div, meta.div, sizeof meta.div);
+        memcpy(m->seq[s].cell, meta.cell, sizeof meta.cell);
+        memcpy(m->seq[s].rep, meta.rep, sizeof meta.rep);
+        m->seq[s].run = meta.run;
+        m->seq[s].edit = meta.edit;
+        m->seq[s].bpm = meta.bpm;
+        memset(m->seq[s].pat, PL_SEQ_REST, sizeof m->seq[s].pat);
+        m->seq_have |= 1 << s;
+    } else if (type == PL_SEQ_PAT_CHUNK && len == sizeof(pl_seq_chunk_t)) {
+        pl_seq_chunk_t chunk;
+        memcpy(&chunk, payload, sizeof chunk);
+        if (chunk.synth >= PL_SEQ_SYNTHS || chunk.pat >= PL_SEQ_PATS || chunk.offset + PL_SEQ_CHUNK_STEPS > PL_SEQ_STEPS) {
+            return;
+        }
+        memcpy(m->seq[chunk.synth].pat[chunk.pat] + chunk.offset, chunk.steps, PL_SEQ_CHUNK_STEPS);
+    } else if (type == PL_SEQ_DUP && len == 2 && payload[0] < PL_SEQ_SYNTHS && payload[1] < PL_SEQ_PATS) {
+        pl_model_seq_dup(m, payload[0], payload[1]);
     } else if (type == PL_SEQ_LEN && len == 3 && payload[0] < PL_SEQ_SYNTHS && payload[1] < PL_SEQ_PATS) {
         if (payload[2] >= 1 && payload[2] <= PL_SEQ_STEPS) {
             m->seq[payload[0]].len[payload[1]] = payload[2];
@@ -398,6 +422,27 @@ int pl_model_seq_bpm(pl_model_t *m, int bpm)
     for (int k = 0; k < PL_SEQ_SYNTHS; k++) {
         m->seq[k].bpm = (uint8_t)bpm;
     }
+    return 1;
+}
+
+int pl_model_seq_dup(pl_model_t *m, int synth, int pat)
+{
+    if (!seq_ok(m, synth) || pat < 0 || pat >= PL_SEQ_PATS) {
+        return 0;
+    }
+    int old_len = m->seq[synth].len[pat];
+    if (old_len <= 0 || old_len >= PL_SEQ_STEPS) {
+        return 0;
+    }
+    int new_len = old_len * 2;
+    if (new_len > PL_SEQ_STEPS) {
+        new_len = PL_SEQ_STEPS;
+    }
+    int copy_n = new_len - old_len;
+    for (int i = 0; i < copy_n; i++) {
+        m->seq[synth].pat[pat][old_len + i] = m->seq[synth].pat[pat][i % old_len];
+    }
+    m->seq[synth].len[pat] = (uint8_t)new_len;
     return 1;
 }
 

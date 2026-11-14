@@ -291,24 +291,23 @@ static void send_scene_state(void)
 }
 
 // Всё секвенсера синта k: ядро 1 может править посреди копии - старое значение до следующего HELLO, звук не трогает.
-static void send_seq_dump(int k)
+static void send_seq_meta(int k)
 {
-    static pl_seq_dump_t d;
+    pl_seq_meta_t meta;
     const acid_seq_track_t *t = &s_seq->t[k];
-    d.synth = (uint8_t)k;
-    memcpy(d.pat, t->pat, sizeof d.pat);
+    meta.synth = (uint8_t)k;
     for (int i = 0; i < PL_SEQ_PATS; i++) {
-        d.oct[i] = (uint8_t)(t->oct[i] + 2);
+        meta.oct[i] = (uint8_t)(t->oct[i] + 2);
     }
-    memcpy(d.scale, t->scale, sizeof d.scale);
-    memcpy(d.len, t->len, sizeof d.len);
-    memcpy(d.div, t->div, sizeof d.div);
-    memcpy(d.cell, t->cell, sizeof d.cell);
-    memcpy(d.rep, t->rep, sizeof d.rep);
-    d.run = t->run;
-    d.edit = t->edit;
-    d.bpm = s_seq->bpm;
-    send(PL_SEQ_DUMP, &d, sizeof d);
+    memcpy(meta.scale, t->scale, sizeof meta.scale);
+    memcpy(meta.len, t->len, sizeof meta.len);
+    memcpy(meta.div, t->div, sizeof meta.div);
+    memcpy(meta.cell, t->cell, sizeof meta.cell);
+    memcpy(meta.rep, t->rep, sizeof meta.rep);
+    meta.run = t->run;
+    meta.edit = t->edit;
+    meta.bpm = s_seq->bpm;
+    send(PL_SEQ_META, &meta, sizeof meta);
 }
 
 static void seq_pos(int k, pl_seq_pos_t *p)
@@ -362,7 +361,7 @@ static void link_task(void *arg)
                         xQueueOverwrite(s_petri_q, &pf); // синту нужна только последняя
                         s_petri_count++;
                     }
-                } else if (((type >= PL_SEQ_STEP && type <= PL_SEQ_BPM) || type == PL_SEQ_SCALE || type == PL_SEQ_LEN || type == PL_SEQ_DIV) && len <= PANEL_SEQ_MAX) {
+                } else if (((type >= PL_SEQ_STEP && type <= PL_SEQ_BPM) || type == PL_SEQ_SCALE || type == PL_SEQ_LEN || type == PL_SEQ_DIV || type == PL_SEQ_DUP) && len <= PANEL_SEQ_MAX) {
                     seq_frame_t f = {.type = type};
                     memcpy(f.p, p, len);
                     xQueueSend(s_seq_q, &f, 0);
@@ -382,6 +381,9 @@ static void link_task(void *arg)
         }
         unsigned due = __atomic_exchange_n(&s_custom_due, 0, __ATOMIC_RELAXED);
         unsigned mdue = __atomic_exchange_n(&s_mod_due, 0, __ATOMIC_RELAXED);
+        static int s_chunk_synth = -1;
+        static int s_chunk_pat = 0;
+        static int s_chunk_offset = 0;
         if (s_snapshot_due) {
             s_snapshot_due = 0;
             send_snapshot();
@@ -389,11 +391,49 @@ static void link_task(void *arg)
             mdue = (1u << ACID_MODS) - 1;
             s_scene_due = 1;
             for (int k = 0; k < ACID_SEQ_SYNTHS; k++) {
-                send_seq_dump(k);
+                send_seq_meta(k);
             }
+            s_chunk_synth = 0;
+            s_chunk_pat = 0;
+            s_chunk_offset = 0;
             for (int k = 0; s_gpat && k < PL_GRIDS_USER; k++) {
                 pl_grids_pat_frame_t fr = {.slot = (uint8_t)k, .pat = s_gpat[k]};
                 send(PL_GRIDS_PAT, &fr, sizeof fr);
+            }
+        }
+        if (s_chunk_synth >= 0) {
+            int sent = 0;
+            while (sent < 4 && s_chunk_synth < ACID_SEQ_SYNTHS) {
+                const acid_seq_track_t *t = &s_seq->t[s_chunk_synth];
+                int empty = 1;
+                for (int i = 0; i < PL_SEQ_CHUNK_STEPS; i++) {
+                    if (t->pat[s_chunk_pat][s_chunk_offset + i] != ACID_SEQ_REST) {
+                        empty = 0;
+                        break;
+                    }
+                }
+                if (!empty) {
+                    pl_seq_chunk_t chunk;
+                    chunk.synth = (uint8_t)s_chunk_synth;
+                    chunk.pat = (uint8_t)s_chunk_pat;
+                    chunk.offset = (uint8_t)s_chunk_offset;
+                    memcpy(chunk.steps, &t->pat[s_chunk_pat][s_chunk_offset], PL_SEQ_CHUNK_STEPS);
+                    send(PL_SEQ_PAT_CHUNK, &chunk, sizeof chunk);
+                    sent++;
+                }
+                s_chunk_offset += PL_SEQ_CHUNK_STEPS;
+                if (s_chunk_offset >= PL_SEQ_STEPS) {
+                    s_chunk_offset = 0;
+                    s_chunk_pat++;
+                    if (s_chunk_pat >= PL_SEQ_PATS) {
+                        s_chunk_pat = 0;
+                        s_chunk_synth++;
+                        if (s_chunk_synth >= ACID_SEQ_SYNTHS) {
+                            s_chunk_synth = -1;
+                            break;
+                        }
+                    }
+                }
             }
         }
         for (int up = 0; up < ACID_USER_PAGES; up++) {

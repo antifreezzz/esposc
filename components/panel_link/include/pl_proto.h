@@ -64,7 +64,7 @@ enum {
     PL_SEQ_ROW = 20,  // панель -> синт: строка песни {synth, row, cell[8], rep}
     PL_SEQ_CTRL = 21, // панель -> синт: ▶/■ и такт экрана {synth, run, edit}; run PL_SEQ_KEEP - не трогать
     PL_SEQ_BPM = 22,  // панель -> синт: темп внутреннего клока {bpm}
-    PL_SEQ_DUMP = 23, // синт -> панель: всё одного синта (pl_seq_dump_t), после PL_HELLO
+    PL_SEQ_META = 23, // синт -> панель: метаданные дорожки (pl_seq_meta_t), после PL_HELLO
     PL_SEQ_POS = 24,  // синт -> панель: позиция игры и темп (pl_seq_pos_t), при изменении
     PL_SEQ_SCALE = 25, // панель -> синт: лад такта {synth, pat, scale} (0 - со страницы 9, 1 + k - лад k)
     PL_MODE = 26,      // панель -> синт: поставить режим (1 байт: PL_DEMO_* без BSP, с BSP - PL_MODE_LIVE или PL_DEMO_DRONE)
@@ -75,6 +75,8 @@ enum {
     PL_MOD_POS = 31,    // синт -> панель: 4 байта out (int8, -127..127) и 4 байта места в периоде (PL_MOD_POS_LEN)
     PL_SEQ_LEN = 32,    // 3 байта: synth (0..1), pat (0..7), len (1..PL_SEQ_STEPS)
     PL_SEQ_DIV = 33,    // 3 байта: synth (0..1), pat (0..7), div (0..PL_SEQ_DIVS-1)
+    PL_SEQ_PAT_CHUNK = 34, // синт <-> панель: кусок шагов takta (pl_seq_chunk_t)
+    PL_SEQ_DUP = 35,    // панель -> синт: удвоение такта {synth, pat}
 };
 
 // Свой рисунок Grids в кадре: слот U1..U4 и рисунок (сетка и 96 уровней).
@@ -86,7 +88,8 @@ typedef struct {
 // Секвенсер: байт шага - ступень 0..14 (PL_SEQ_REST - пауза) и флаги; совпадает с ACID_SEQ_* синта.
 #define PL_SEQ_SYNTHS 2
 #define PL_SEQ_PATS 8
-#define PL_SEQ_STEPS 16
+#define PL_SEQ_STEPS 128
+#define PL_SEQ_CHUNK_STEPS 64
 #define PL_SEQ_ROWS 8
 #define PL_SEQ_CELLS 8
 #define PL_SEQ_REST 0x0F
@@ -99,6 +102,19 @@ typedef struct {
 #define PL_SEQ_DIVS 6
 #define PL_SEQ_EMPTY 0xFF
 #define PL_SEQ_KEEP 0xFF // run в PL_SEQ_CTRL: только такт экрана, ▶/■ как есть
+typedef struct {
+    uint8_t synth;
+    uint8_t oct[PL_SEQ_PATS]; // окно + 2 (0..4)
+    uint8_t scale[PL_SEQ_PATS];
+    uint8_t len[PL_SEQ_PATS];   // длина такта 1..PL_SEQ_STEPS
+    uint8_t div[PL_SEQ_PATS];   // делитель шага 0..PL_SEQ_DIVS-1
+    uint8_t cell[PL_SEQ_ROWS][PL_SEQ_CELLS], rep[PL_SEQ_ROWS];
+    uint8_t run, edit, bpm;
+} pl_seq_meta_t;
+typedef struct {
+    uint8_t synth, pat, offset;
+    uint8_t steps[PL_SEQ_CHUNK_STEPS];
+} pl_seq_chunk_t;
 typedef struct {
     uint8_t synth;
     uint8_t pat[PL_SEQ_PATS][PL_SEQ_STEPS];

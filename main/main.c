@@ -230,6 +230,7 @@ static void seq_frames(void)
             panel_uart_seq_pos_due(); // ▶ в демо синт не взял: панель должна увидеть настоящий run
             break;
         case PL_SEQ_BPM: acid_seq_set_bpm(&s_seq, p[0]); break;
+        case PL_SEQ_DUP: acid_seq_dup_pat(&s_seq, p[0], p[1]); break;
         default: break;
         }
         s_seq_save = 1;

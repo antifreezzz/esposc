@@ -81,6 +81,7 @@ int pl_model_seq_div(pl_model_t *m, int synth, int pat, int div);   // 0..PL_SEQ
 int pl_model_seq_row(pl_model_t *m, int synth, int row, const uint8_t cell[PL_SEQ_CELLS], int rep);
 int pl_model_seq_ctrl(pl_model_t *m, int synth, int run, int edit); // run PL_SEQ_KEEP - как есть
 int pl_model_seq_bpm(pl_model_t *m, int bpm); // общий у обоих синтов, 60..200
+int pl_model_seq_dup(pl_model_t *m, int synth, int pat);
 // Свои рисунки Grids: правка своей копии сразу, не дожидаясь синта. 0 - рисунок ещё не пришёл или вне границ.
 int pl_model_grids_cell(pl_model_t *m, int slot, int part, int step, int lv);
 int pl_model_grids_pat(pl_model_t *m, int slot, const pl_grids_pat_t *pat);

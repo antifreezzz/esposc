@@ -341,14 +341,21 @@ TEST(test_seq_dump_pos_and_local_edits)
     pl_model_t m;
     pl_model_init(&m);
     CHECK(pl_model_seq_step(&m, 1, 2, 3, 5) == 0); // дампа ещё нет
-    static pl_seq_dump_t d;
-    memset(&d, 0, sizeof d);
-    d.synth = 1;
-    d.pat[2][3] = PL_SEQ_REST;
-    d.bpm = 133;
-    pl_model_apply(&m, PL_SEQ_DUMP, (const uint8_t *)&d, sizeof d, 10);
+    static pl_seq_meta_t meta;
+    memset(&meta, 0, sizeof meta);
+    meta.synth = 1;
+    meta.bpm = 133;
+    pl_model_apply(&m, PL_SEQ_META, (const uint8_t *)&meta, sizeof meta, 10);
     CHECK(m.seq_have == 2);
-    CHECK(m.seq[1].bpm == 133 && m.seq[1].pat[2][3] == PL_SEQ_REST);
+    CHECK(m.seq[1].bpm == 133);
+    static pl_seq_chunk_t chunk;
+    memset(&chunk, 0, sizeof chunk);
+    chunk.synth = 1;
+    chunk.pat = 2;
+    chunk.offset = 0;
+    chunk.steps[3] = PL_SEQ_REST;
+    pl_model_apply(&m, PL_SEQ_PAT_CHUNK, (const uint8_t *)&chunk, sizeof chunk, 11);
+    CHECK(m.seq[1].pat[2][3] == PL_SEQ_REST);
     CHECK(pl_model_seq_step(&m, 1, 2, 3, 5 | PL_SEQ_ACC) == 1);
     CHECK(m.seq[1].pat[2][3] == (5 | PL_SEQ_ACC));
     CHECK(pl_model_seq_step(&m, 0, 2, 3, 5) == 0); // синт 0 без дампа
@@ -362,12 +369,15 @@ TEST(test_seq_dump_pos_and_local_edits)
     CHECK(pl_model_seq_ctrl(&m, 1, PL_SEQ_KEEP, 6) == 1 && m.seq[1].run == 0 && m.seq[1].edit == 6); // такт без ▶/■
     CHECK(pl_model_seq_ctrl(&m, 1, 1, 4) == 1);
     CHECK(pl_model_seq_bpm(&m, 150) == 1 && m.seq[0].bpm == 150 && m.seq[1].bpm == 150);
+    m.seq[1].len[2] = 16;
+    m.seq[1].pat[2][0] = 7;
+    CHECK(pl_model_seq_dup(&m, 1, 2) == 1);
+    CHECK(m.seq[1].len[2] == 32 && m.seq[1].pat[2][16] == 7);
     pl_seq_pos_t p = {1, 4, 7, 0, 3, 2, 0, 99};
     pl_model_apply(&m, PL_SEQ_POS, (const uint8_t *)&p, sizeof p, 20);
     CHECK(m.seq_pos[1].step == 7 && m.seq_pos[1].bpm == 99);
     CHECK(m.seq[1].run == 0); // синт остановил (Stop BSP): экран видит
-    pl_model_apply(&m, PL_SEQ_DUMP, (const uint8_t *)&d, sizeof d - 1, 30); // чужая длина - мимо
-    CHECK(m.seq[1].pat[2][3] == (5 | PL_SEQ_ACC));
+    pl_model_apply(&m, PL_SEQ_META, (const uint8_t *)&meta, sizeof meta - 1, 30); // чужая длина - мимо
 }
 
 // Свои рисунки Grids: кадр с синта кладётся в модель, правки панели - сразу в свою копию.

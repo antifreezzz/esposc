@@ -165,6 +165,13 @@ void link_seq_bpm(int bpm)
     send(PL_SEQ_BPM, &b, 1);
 }
 
+void link_seq_dup(int synth, int pat)
+{
+    uint8_t p[2];
+    size_t n = (size_t)pl_pack_seq_dup(p, synth, pat);
+    send(PL_SEQ_DUP, p, n);
+}
+
 void link_grids_cell(int slot, int part, int step, int lv)
 {
     uint8_t p[4] = {(uint8_t)slot, (uint8_t)part, (uint8_t)step, (uint8_t)lv};

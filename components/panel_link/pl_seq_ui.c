@@ -61,7 +61,7 @@ int pl_seq_rect(int view, int id, int idx, int row, int *x, int *y, int *w, int 
         if (id == PL_ST_PAT && idx >= 0 && idx < PL_SEQ_PATS) {
             return set(x, y, w, h, 4 + idx * PAT_W, PAT_Y, PAT_W - 4, PAT_H);
         }
-        if (id == PL_ST_BAR && idx >= 0 && idx < PL_SEQ_STEPS) {
+        if (id == PL_ST_BAR && idx >= 0 && idx < 16) {
             return set(x, y, w, h, (idx % 8) * BAR_W, tier_y(idx / 8), BAR_W, TIER_H);
         }
         return 0;
@@ -99,7 +99,7 @@ int pl_seq_at(int view, int px, int py, int *arg, int *row)
                 return PL_ST_PAT;
             }
         }
-        for (int s = 0; s < PL_SEQ_STEPS; s++) {
+        for (int s = 0; s < 16; s++) {
             if (pl_seq_rect(view, PL_ST_BAR, s, 0, &x, &y, &w, &h) && inside(px, py, x, y, w, h)) {
                 *arg = s;
                 return PL_ST_BAR;

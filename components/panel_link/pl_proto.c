@@ -57,11 +57,13 @@ static int payload_len(uint8_t type)
     case PL_SEQ_ROW: return 3 + PL_SEQ_CELLS;
     case PL_SEQ_CTRL: return 3;
     case PL_SEQ_BPM: return 1;
-    case PL_SEQ_DUMP: return (int)sizeof(pl_seq_dump_t);
     case PL_SEQ_POS: return (int)sizeof(pl_seq_pos_t);
     case PL_SEQ_SCALE: return 3;
     case PL_SEQ_LEN: return 3;
     case PL_SEQ_DIV: return 3;
+    case PL_SEQ_META: return (int)sizeof(pl_seq_meta_t);
+    case PL_SEQ_PAT_CHUNK: return (int)sizeof(pl_seq_chunk_t);
+    case PL_SEQ_DUP: return 2;
     case PL_MODE: return 1;
     case PL_GRIDS_PAT: return (int)sizeof(pl_grids_pat_frame_t);
     case PL_GRIDS_CELL: return 4;
@@ -86,6 +88,13 @@ int pl_pack_seq_div(uint8_t *out, int synth, int pat, int div)
     out[1] = (uint8_t)pat;
     out[2] = (uint8_t)div;
     return 3;
+}
+
+int pl_pack_seq_dup(uint8_t *out, int synth, int pat)
+{
+    out[0] = (uint8_t)synth;
+    out[1] = (uint8_t)pat;
+    return 2;
 }
 
 void pl_rx_init(pl_rx_t *r)
