@@ -25,10 +25,22 @@
 #define ACID_SEQ_OCT_MAX 2
 #define ACID_SEQ_SCALES 9 // лад такта: 0 - со страницы 9 TONAL, 1 + k - лад k (0 хроматика ... 7 пентатоника)
 
+enum {
+    ACID_SEQ_DIV_16 = 0,  // 1/16 (x1): 6 ticks
+    ACID_SEQ_DIV_32,      // 1/32 (x2): 3 ticks
+    ACID_SEQ_DIV_8,       // 1/8 (x0.5): 12 ticks
+    ACID_SEQ_DIV_4,       // 1/4 (x0.25): 24 ticks
+    ACID_SEQ_DIV_16T,     // 1/16T (x1.5, triplets): 4 ticks
+    ACID_SEQ_DIV_8T,      // 1/8T (x0.75, eighth triplets): 8 ticks
+    ACID_SEQ_DIVS
+};
+
 typedef struct {
     uint8_t pat[ACID_SEQ_PATS][ACID_SEQ_STEPS];
     int8_t oct[ACID_SEQ_PATS];
     uint8_t scale[ACID_SEQ_PATS];
+    uint8_t len[ACID_SEQ_PATS];
+    uint8_t div[ACID_SEQ_PATS];
     uint8_t cell[ACID_SEQ_ROWS][ACID_SEQ_CELLS], rep[ACID_SEQ_ROWS];
     uint8_t run, edit; // edit - такт на экране, играет при пустой песне
     // Позиция: строка, проход строки (0..rep-1), ячейка, шаг, тик в шаге, играющий такт.
@@ -48,6 +60,7 @@ typedef struct {
     uint8_t synth, on, note, vel; // on: 0 = off, 1 = on, 2 = старт слайда без перезапуска ноты
     uint8_t rtg_ticks; // 0 = обычная нота, >0 = удар ретриггера с периодом в тиках клока (2 или 3)
     uint8_t slide_note, slide_steps; // при slide_steps > 0: цель слайда и число шагов до неё
+    uint16_t slide_ticks;
 } acid_seq_ev_t;
 
 int acid_seq_hits(uint8_t v); // ударов на шаг по байту шага: 1, 2 или 3
@@ -55,6 +68,9 @@ void acid_seq_init(acid_seq_t *q); // всё пусто (пауза), rep = 1, �
 void acid_seq_set_step(acid_seq_t *q, int synth, int pat, int step, uint8_t v);
 void acid_seq_set_oct(acid_seq_t *q, int synth, int pat, int oct); // -2..+2, вне - игнор
 void acid_seq_set_scale(acid_seq_t *q, int synth, int pat, int scale); // 0..ACID_SEQ_SCALES-1, вне - игнор
+void acid_seq_set_len(acid_seq_t *q, int synth, int pat, int len);
+void acid_seq_set_div(acid_seq_t *q, int synth, int pat, int div);
+int acid_seq_div_ticks(int div);
 void acid_seq_set_row(acid_seq_t *q, int synth, int row, const uint8_t cells[ACID_SEQ_CELLS], int rep); // rep 1..16
 void acid_seq_set_edit(acid_seq_t *q, int synth, int pat);
 void acid_seq_set_bpm(acid_seq_t *q, int bpm); // 60..200, вне - игнор
@@ -65,10 +81,10 @@ int acid_seq_run(acid_seq_t *q, int synth, int on, int beat_running, acid_seq_ev
 int acid_seq_clock(acid_seq_t *q, int beat_step, const acid_tonal_t *tonal, acid_seq_ev_t out[4]);
 void acid_seq_rewind(acid_seq_t *q); // START BSP и смена режима: позиции в начало (run не трогает)
 
-// Blob во flash: магия {'S','Q','1',2}, такты, окна, лады, песня, run и edit обоих синтов, темп. Позиция не
-// хранится. Версия 1 (без ладов) читается, лады - TONAL.
+// Blob во flash: магия {'S','Q','1',3}, такты, окна, лады, len, div, песня, run и edit обоих синтов, темп. Позиция не
+// хранится. Версия 1/2 читается с дефолтами.
 #define ACID_SEQ_TRACK_BLOB \
-    (ACID_SEQ_PATS * ACID_SEQ_STEPS + 2 * ACID_SEQ_PATS + ACID_SEQ_ROWS * ACID_SEQ_CELLS + ACID_SEQ_ROWS + 2)
+    (ACID_SEQ_PATS * ACID_SEQ_STEPS + 4 * ACID_SEQ_PATS + ACID_SEQ_ROWS * ACID_SEQ_CELLS + ACID_SEQ_ROWS + 2)
 #define ACID_SEQ_BLOB (4 + ACID_SEQ_SYNTHS * ACID_SEQ_TRACK_BLOB + 1)
 size_t acid_seq_export(const acid_seq_t *q, void *buf, size_t cap); // 0 - не влезло
 int acid_seq_import(acid_seq_t *q, const void *buf, size_t len);    // 0 - чужая магия или длина, q не тронут

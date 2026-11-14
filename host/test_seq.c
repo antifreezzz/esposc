@@ -505,6 +505,72 @@ TEST(test_slide_through_rests_song)
     CHECK(tick(-1) == 1 && !ev[0].on && ev[0].note == 36); // и гаснет на GATE_TICK шага 2
 }
 
+TEST(test_polymetry_len)
+{
+    setup();
+    acid_seq_set_len(&q, 0, 0, 5);
+    CHECK(q.t[0].len[0] == 5);
+    acid_seq_set_len(&q, 0, 0, 0); // out of range - ignore
+    CHECK(q.t[0].len[0] == 5);
+    one_note(0, 0, 0);
+    one_note(0, 0, 4);
+    run(0);
+    // 5 steps * 6 ticks = 30 ticks per loop
+    for (int t = 0; t < 30; t++) {
+        tick(-1);
+    }
+    // Should loop back to step 0
+    CHECK(q.t[0].step == 0);
+}
+
+TEST(test_div_rates)
+{
+    setup();
+    CHECK(acid_seq_div_ticks(ACID_SEQ_DIV_16) == 6);
+    CHECK(acid_seq_div_ticks(ACID_SEQ_DIV_32) == 3);
+    CHECK(acid_seq_div_ticks(ACID_SEQ_DIV_8) == 12);
+    CHECK(acid_seq_div_ticks(ACID_SEQ_DIV_4) == 24);
+    CHECK(acid_seq_div_ticks(ACID_SEQ_DIV_16T) == 4);
+    CHECK(acid_seq_div_ticks(ACID_SEQ_DIV_8T) == 8);
+    CHECK(acid_seq_div_ticks(99) == 6); // out of range default
+
+    acid_seq_set_div(&q, 0, 0, ACID_SEQ_DIV_32);
+    CHECK(q.t[0].div[0] == ACID_SEQ_DIV_32);
+    one_note(0, 0, 0);
+    run(0);
+    // Step ticks should be 3
+    CHECK(tick(-1) == 1);
+    CHECK(tick(-1) == 0);
+    CHECK(tick(-1) == 1); // gate close at tick 2 (3rd tick)
+    CHECK(q.t[0].step == 1);
+}
+
+TEST(test_slide_ticks_calc)
+{
+    setup();
+    acid_seq_set_step(&q, 0, 0, 0, 0 | ACID_SEQ_SLIDE);
+    acid_seq_set_step(&q, 0, 0, 1, 2);
+    acid_seq_set_div(&q, 0, 0, ACID_SEQ_DIV_32); // 3 ticks per step
+    run(0);
+    tick(-1); // step 0, slide active, next note at step 1 (3 ticks away)
+    CHECK(ev[0].slide_ticks == 3);
+}
+
+TEST(test_blob_v3_roundtrip)
+{
+    setup();
+    acid_seq_set_len(&q, 0, 2, 7);
+    acid_seq_set_div(&q, 0, 2, ACID_SEQ_DIV_16T);
+    run(0);
+    static uint8_t blob[ACID_SEQ_BLOB];
+    CHECK(acid_seq_export(&q, blob, sizeof blob) == ACID_SEQ_BLOB);
+    acid_seq_t q2;
+    acid_seq_init(&q2);
+    CHECK(acid_seq_import(&q2, blob, ACID_SEQ_BLOB) == 1);
+    CHECK(q2.t[0].len[2] == 7);
+    CHECK(q2.t[0].div[2] == ACID_SEQ_DIV_16T);
+}
+
 int main(void)
 {
     RUN(test_song_walk);
@@ -534,5 +600,11 @@ int main(void)
     RUN(test_retrig_blob);
     RUN(test_slide_through_rests);
     RUN(test_slide_through_rests_song);
+    RUN(test_polymetry_len);
+    RUN(test_div_rates);
+    RUN(test_slide_ticks_calc);
+    RUN(test_blob_v3_roundtrip);
     TEST_MAIN_END();
 }
+
+

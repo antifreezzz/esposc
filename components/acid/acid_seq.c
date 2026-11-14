@@ -2,11 +2,22 @@
 
 #include <string.h>
 
-#define TICKS 6     // тиков на шаг (шестнадцатая при 24 PPQN)
-#define GATE_TICK 5 // без слайда нота гаснет за тик до следующего шага: короткая не даёт услышать decay
 #define VEL 90
 #define VEL_ACC 110 // выше ACCENT_VEL синта
 #define BPM_DEFAULT 120
+
+int acid_seq_div_ticks(int div)
+{
+    switch (div) {
+        case ACID_SEQ_DIV_16:  return 6;
+        case ACID_SEQ_DIV_32:  return 3;
+        case ACID_SEQ_DIV_8:   return 12;
+        case ACID_SEQ_DIV_4:   return 24;
+        case ACID_SEQ_DIV_16T: return 4;
+        case ACID_SEQ_DIV_8T:  return 8;
+        default:               return 6;
+    }
+}
 
 void acid_seq_init(acid_seq_t *q)
 {
@@ -14,6 +25,9 @@ void acid_seq_init(acid_seq_t *q)
     for (int s = 0; s < ACID_SEQ_SYNTHS; s++) {
         acid_seq_track_t *t = &q->t[s];
         memset(t->pat, ACID_SEQ_REST, sizeof t->pat);
+        for (int p = 0; p < ACID_SEQ_PATS; p++) {
+            t->len[p] = ACID_SEQ_STEPS;
+        }
         memset(t->cell, ACID_SEQ_EMPTY, sizeof t->cell);
         memset(t->rep, 1, sizeof t->rep);
         t->sounding = -1;
@@ -50,6 +64,20 @@ void acid_seq_set_scale(acid_seq_t *q, int synth, int pat, int scale)
 {
     if (in(synth, 0, ACID_SEQ_SYNTHS - 1) && in(pat, 0, ACID_SEQ_PATS - 1) && in(scale, 0, ACID_SEQ_SCALES - 1)) {
         q->t[synth].scale[pat] = (uint8_t)scale;
+    }
+}
+
+void acid_seq_set_len(acid_seq_t *q, int synth, int pat, int len)
+{
+    if (in(synth, 0, ACID_SEQ_SYNTHS - 1) && in(pat, 0, ACID_SEQ_PATS - 1) && in(len, 1, ACID_SEQ_STEPS)) {
+        q->t[synth].len[pat] = (uint8_t)len;
+    }
+}
+
+void acid_seq_set_div(acid_seq_t *q, int synth, int pat, int div)
+{
+    if (in(synth, 0, ACID_SEQ_SYNTHS - 1) && in(pat, 0, ACID_SEQ_PATS - 1) && in(div, 0, ACID_SEQ_DIVS - 1)) {
+        q->t[synth].div[pat] = (uint8_t)div;
     }
 }
 
@@ -153,6 +181,7 @@ static int emit(acid_seq_ev_t *out, int k, int synth, int on, int note, int vel)
     out[k].rtg_ticks = 0;
     out[k].slide_note = 0;
     out[k].slide_steps = 0;
+    out[k].slide_ticks = 0;
     return k + 1;
 }
 
@@ -195,15 +224,17 @@ static int step_note(const acid_seq_track_t *t, int synth, const acid_tonal_t *t
 }
 
 static int next_real_note(const acid_seq_track_t *t, int synth, const acid_tonal_t *tonal,
-                          uint8_t *out_note, uint8_t *out_steps)
+                          uint8_t *out_note, uint8_t *out_steps, uint16_t *out_ticks)
 {
     acid_seq_track_t p = *t;
     int max_steps = ACID_SEQ_ROWS * ACID_SEQ_CELLS * ACID_SEQ_REP_MAX * ACID_SEQ_STEPS;
     if (max_steps > 255) {
         max_steps = 255;
     }
+    uint16_t ticks = 0;
     for (int d = 1; d <= max_steps; d++) {
-        if (++p.step == ACID_SEQ_STEPS) {
+        ticks += acid_seq_div_ticks(p.div[p.cur_pat]);
+        if (++p.step >= p.len[p.cur_pat]) {
             p.step = 0;
             song_next(&p);
         }
@@ -211,6 +242,7 @@ static int next_real_note(const acid_seq_track_t *t, int synth, const acid_tonal
         if ((v & ACID_SEQ_DEG) != ACID_SEQ_REST) {
             *out_note = (uint8_t)step_note(&p, synth, tonal, p.cur_pat, v);
             *out_steps = (uint8_t)d;
+            *out_ticks = ticks;
             return 1;
         }
     }
@@ -232,6 +264,14 @@ static int track_clock(acid_seq_track_t *t, int synth, int beat_step, const acid
     if (t->tick == 0 && t->step == 0) {
         latch(t); // песню или такт экрана правили посреди хода
     }
+    if (t->step >= t->len[t->cur_pat]) {
+        t->step = 0;
+        if (t->tick == 0) {
+            song_next(t);
+        }
+    }
+    int step_ticks = acid_seq_div_ticks(t->div[t->cur_pat]);
+    int gate_tick = step_ticks - 1;
     uint8_t v = t->pat[t->cur_pat][t->step];
     if (t->tick == 0) {
         int deg = v & ACID_SEQ_DEG;
@@ -263,8 +303,7 @@ static int track_clock(acid_seq_track_t *t, int synth, int beat_step, const acid
                 on_idx = k;
                 k = emit(out, k, synth, 1, note, vel);
             }
-            // Период повторов: шаг из 6 тиков делится на 2 удара по 3 тика или 3 по 2.
-            t->rtg = (uint8_t)(hits > 1 ? TICKS / hits : 0);
+            t->rtg = (uint8_t)(hits > 1 ? (step_ticks == 3 && hits == 2 ? 2 : step_ticks / hits) : 0);
             if (t->rtg && on_idx >= 0) {
                 out[on_idx].rtg_ticks = t->rtg;
             }
@@ -273,33 +312,38 @@ static int track_clock(acid_seq_track_t *t, int synth, int beat_step, const acid
             t->slid = (v & ACID_SEQ_SLIDE) && hits == 1 && t->sounding >= 0;
             if (t->slid) {
                 uint8_t sn = 0, ss = 0;
-                if (next_real_note(t, synth, tonal, &sn, &ss) && sn != note) {
+                uint16_t st = 0;
+                if (next_real_note(t, synth, tonal, &sn, &ss, &st) && sn != note) {
                     if (on_idx < 0) {
                         on_idx = k;
                         k = emit(out, k, synth, 2, note, vel); // та же нота, но дальше слайд к новой
                     }
                     out[on_idx].slide_note = sn;
                     out[on_idx].slide_steps = ss;
+                    out[on_idx].slide_ticks = st;
                 }
             }
         }
     } else if (t->rtg) {
         // Повторы идут по защёлкнутому на тике 0: правка шага посреди хода их не ломает.
         if (t->tick % t->rtg == 0) {
+            if (t->sounding >= 0 && t->rtg == 1) {
+                k = emit(out, k, synth, 0, t->sounding, 0);
+            }
             k = emit(out, k, synth, 1, t->rtg_note, t->rtg_vel);
             out[k - 1].rtg_ticks = t->rtg;
             t->sounding = (int8_t)t->rtg_note;
-        } else if (t->tick % t->rtg == t->rtg - 1 && t->sounding >= 0) {
+        } else if (t->tick % t->rtg == t->rtg - 1 && t->sounding >= 0 && t->rtg > 1) {
             k = emit(out, k, synth, 0, t->sounding, 0);
             t->sounding = -1;
         }
-    } else if (t->tick == GATE_TICK && t->sounding >= 0 && !t->slid) {
+    } else if (t->tick == gate_tick && t->sounding >= 0 && !t->slid) {
         k = emit(out, k, synth, 0, t->sounding, 0);
         t->sounding = -1;
     }
-    if (++t->tick == TICKS) {
+    if (++t->tick >= step_ticks) {
         t->tick = 0;
-        if (++t->step == ACID_SEQ_STEPS) {
+        if (++t->step >= t->len[t->cur_pat]) {
             t->step = 0;
             song_next(t);
         }
@@ -316,8 +360,9 @@ int acid_seq_clock(acid_seq_t *q, int beat_step, const acid_tonal_t *tonal, acid
     return k;
 }
 
-static const uint8_t SEQ_MAGIC[4] = {'S', 'Q', '1', 2};
-#define BLOB_V1 (ACID_SEQ_BLOB - ACID_SEQ_SYNTHS * ACID_SEQ_PATS) // без ладов
+static const uint8_t SEQ_MAGIC[4] = {'S', 'Q', '1', 3};
+#define BLOB_V1_LEN (4 + ACID_SEQ_SYNTHS * (ACID_SEQ_PATS * ACID_SEQ_STEPS + ACID_SEQ_PATS + ACID_SEQ_ROWS * ACID_SEQ_CELLS + ACID_SEQ_ROWS + 2) + 1)
+#define BLOB_V2_LEN (4 + ACID_SEQ_SYNTHS * (ACID_SEQ_PATS * ACID_SEQ_STEPS + 2 * ACID_SEQ_PATS + ACID_SEQ_ROWS * ACID_SEQ_CELLS + ACID_SEQ_ROWS + 2) + 1)
 
 size_t acid_seq_export(const acid_seq_t *q, void *buf, size_t cap)
 {
@@ -332,6 +377,8 @@ size_t acid_seq_export(const acid_seq_t *q, void *buf, size_t cap)
         memcpy(p, t->pat, sizeof t->pat), p += sizeof t->pat;
         memcpy(p, t->oct, sizeof t->oct), p += sizeof t->oct;
         memcpy(p, t->scale, sizeof t->scale), p += sizeof t->scale;
+        memcpy(p, t->len, sizeof t->len), p += sizeof t->len;
+        memcpy(p, t->div, sizeof t->div), p += sizeof t->div;
         memcpy(p, t->cell, sizeof t->cell), p += sizeof t->cell;
         memcpy(p, t->rep, sizeof t->rep), p += sizeof t->rep;
         *p++ = t->run;
@@ -344,8 +391,15 @@ size_t acid_seq_export(const acid_seq_t *q, void *buf, size_t cap)
 int acid_seq_import(acid_seq_t *q, const void *buf, size_t len)
 {
     const uint8_t *p = buf;
-    int v1 = len == BLOB_V1 && memcmp(p, SEQ_MAGIC, 3) == 0 && p[3] == 1;
-    if (!v1 && (len != ACID_SEQ_BLOB || memcmp(p, SEQ_MAGIC, 4) != 0)) {
+    int ver = 0;
+    if (len == BLOB_V1_LEN && memcmp(p, "SQ1", 3) == 0 && p[3] == 1) {
+        ver = 1;
+    } else if (len == BLOB_V2_LEN && memcmp(p, "SQ1", 3) == 0 && p[3] == 2) {
+        ver = 2;
+    } else if (len == ACID_SEQ_BLOB && memcmp(p, SEQ_MAGIC, 4) == 0) {
+        ver = 3;
+    }
+    if (!ver) {
         return 0;
     }
     p += 4;
@@ -360,8 +414,14 @@ int acid_seq_import(acid_seq_t *q, const void *buf, size_t len)
         for (int pat = 0; pat < ACID_SEQ_PATS; pat++) {
             acid_seq_set_oct(q, s, pat, (int8_t)*p++);
         }
-        for (int pat = 0; !v1 && pat < ACID_SEQ_PATS; pat++) {
-            acid_seq_set_scale(q, s, pat, *p++);
+        for (int pat = 0; pat < ACID_SEQ_PATS; pat++) {
+            if (ver >= 2) {
+                acid_seq_set_scale(q, s, pat, *p++);
+            }
+        }
+        if (ver >= 3) {
+            memcpy(t->len, p, sizeof t->len), p += sizeof t->len;
+            memcpy(t->div, p, sizeof t->div), p += sizeof t->div;
         }
         for (int r = 0; r < ACID_SEQ_ROWS; r++) {
             acid_seq_set_row(q, s, r, p + r * ACID_SEQ_CELLS, p[ACID_SEQ_ROWS * ACID_SEQ_CELLS + r]);
