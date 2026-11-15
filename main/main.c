@@ -500,8 +500,8 @@ static void stress_seq(void)
     s_seq_mode = 1;
     acid_synth_set_drone(&s_synth, 0);
     acid_synth_use_seq(&s_synth, &s_seq);
-    acid_synth_set_route(&s_synth, 0, ACID_ROUTE_OWN_TRACK);
-    acid_synth_set_route(&s_synth, 1, ACID_ROUTE_OWN_TRACK);
+    acid_synth_set_route(&s_synth, 0, ACID_ROUTE_LAYER_S1);
+    acid_synth_set_route(&s_synth, 1, ACID_ROUTE_LAYER_S2);
     for (int k = 0; k < 4; k++) {
         int page = k < 2 ? 6 + k : 10 + k - 2;
         acid_synth_set_knob(&s_synth, page, 1, ESPOSC_SEQ_BENCH_TYPE);
@@ -517,8 +517,11 @@ static void stress_seq(void)
             acid_seq_set_lock(&s_seq, k, 0, step, 14, st & 1 ? 90 : 40);
             acid_seq_set_lock(&s_seq, k, 0, step, 15, st & 1 ? 110 : 50);
         }
-        acid_synth_seq_run(&s_synth, k, 1);
+        if (k < 2) acid_synth_seq_run(&s_synth, k, 1);
     }
+    // Как в старом проекте: запущены только S1/S2, затем выбираем ALL OWN.
+    acid_synth_set_route(&s_synth, 0, ACID_ROUTE_OWN_TRACK);
+    acid_synth_set_route(&s_synth, 1, ACID_ROUTE_OWN_TRACK);
     acid_synth_set_knob(&s_synth, 8, 12, 100);
     acid_synth_set_knob(&s_synth, 8, 13, 100);
     acid_synth_set_knob(&s_synth, 8, 15, 80);
@@ -529,6 +532,13 @@ static void stress_seq(void)
     acid_synth_set_knob(&s_synth, ACID_PAGE_GRIDS, DRM_SPEED, 2);
     acid_seq_clk_init(&s_seq_clk);
     acid_midi_event_t start = {.type = ACID_MIDI_START};
+    acid_synth_midi(&s_synth, &start);
+    acid_midi_event_t clock = {.type = ACID_MIDI_CLOCK};
+    acid_synth_midi(&s_synth, &clock);
+    ESP_LOGI(TAG, "OWN JOIN %s: run=%d%d%d%d held V3=%d V4=%d",
+             seq_run_mask(&s_seq) == 15 && s_synth.layer[0].nheld && s_synth.layer[1].nheld ? "PASS" : "FAIL",
+             s_seq.t[0].run, s_seq.t[1].run, s_seq.t[2].run, s_seq.t[3].run,
+             s_synth.layer[0].nheld, s_synth.layer[1].nheld);
     acid_synth_midi(&s_synth, &start);
     panel_uart_snapshot_due();
     ESP_LOGW(TAG, "SEQ BENCH: 4 voices type %d, 256 steps x2, 200 BPM, 4 locks/step (including 255), 4 MOD, Grids x2; no NVS writes", ESPOSC_SEQ_BENCH_TYPE);

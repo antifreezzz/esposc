@@ -182,6 +182,17 @@ void acid_synth_set_route(acid_synth_t *s, int layer_idx, int route)
         lv->nheld = 0;
         lv->pend_note = -1;
         lv->gliding = 0;
+        // Новая собственная дорожка подключается к уже запущенному секвенсеру.
+        // Старые проекты содержат run только у S1/S2; выбор маршрута не должен
+        // требовать незаметного пользователю повторного Stop/Play.
+        if (route == ACID_ROUTE_OWN_TRACK && s->seq && !s->seq->t[layer_idx + 2].run) {
+            for (int k = 0; k < ACID_SEQ_SYNTHS; k++) {
+                if (s->seq->t[k].run) {
+                    acid_synth_seq_run(s, layer_idx + 2, 1);
+                    break;
+                }
+            }
+        }
         s->save = 1;
     }
 }

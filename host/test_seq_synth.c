@@ -379,8 +379,34 @@ TEST(test_lock_save_base_and_manual_edit)
     CHECK(acid_synth_knob(&s, 6, 2) == 50);
 }
 
+TEST(test_own_route_joins_running_transport)
+{
+    setup();
+    acid_synth_use_seq(&s, &q);
+    for (int k = 2; k < 4; k++) acid_seq_set_step(&q, k, 0, 0, k);
+    ev(ACID_MIDI_START, 0, 0, 0);
+    acid_synth_seq_run(&s, 0, 1);
+    acid_synth_seq_run(&s, 1, 1);
+    ticks(8);
+    for (int k = 0; k < 2; k++) {
+        acid_synth_set_route(&s, k, ACID_ROUTE_OWN_TRACK);
+        CHECK(q.t[k + 2].run == 1);
+    }
+    ticks(89); // следующий общий такт, первый тик собственных дорожек
+    CHECK(s.layer[0].nheld == 1);
+    CHECK(s.layer[1].nheld == 1);
+    int step = q.t[2].step, tick = q.t[2].tick;
+    acid_synth_set_route(&s, 0, ACID_ROUTE_OWN_TRACK);
+    CHECK(q.t[2].step == step && q.t[2].tick == tick);
+    ev(ACID_MIDI_STOP, 0, 0, 0);
+    acid_synth_set_route(&s, 0, ACID_ROUTE_LAYER_S1);
+    acid_synth_set_route(&s, 0, ACID_ROUTE_OWN_TRACK);
+    CHECK(q.t[2].run == 0 && q.t[3].run == 0);
+}
+
 int main(void)
 {
+    RUN(test_own_route_joins_running_transport);
     RUN(test_lock_save_base_and_manual_edit);
     RUN(test_seq_plays_note);
     RUN(test_no_seq_no_notes);
