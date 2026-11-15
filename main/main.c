@@ -100,6 +100,7 @@ static int64_t s_slot1_sum_us;
 // а в DMA ЦАПа запас 6-8 мс (недогруз каждые 10 с, слышно). Печать - задача стата на ядре 0.
 typedef struct {
     uint32_t underruns, new_underruns, xfer_errors, petri;
+    int guard, guard_peak, guard_changes;
     int64_t worst_us, mean_us, slot1_worst_us, slot1_mean_us;
 } stats_msg_t;
 static QueueHandle_t s_stats_q;
@@ -107,7 +108,12 @@ static pl_load_acc_t s_load; // период индикатора загрузк
 
 // Стенд замеров (сборка с -DESPOSC_STRESS=1): вместо демо стресс-песня, BSP не слушаем, защита от перегруза
 // выключена, чтобы видеть полную цену худшего случая.
-#ifdef ESPOSC_STRESS
+#ifdef ESPOSC_SEQ_BENCH
+#define DEMO_SONGS {&acid_metal_song, &acid_demo_song}
+#define GUARD 1
+#define MOD_BENCH 1
+#define BENCH 1
+#elif defined(ESPOSC_STRESS)
 #ifdef ESPOSC_STRESS_LAYERS
 #define DEMO_SONGS {&acid_stress_layers_song} // слои не влезают целиком: здесь проверяется защита, она включена
 #define GUARD 1
@@ -482,6 +488,53 @@ static void load_user_data(void)
     }
 }
 
+#ifdef ESPOSC_SEQ_BENCH
+#ifndef ESPOSC_SEQ_BENCH_TYPE
+#define ESPOSC_SEQ_BENCH_TYPE 21
+#endif
+static void stress_seq(void)
+{
+    acid_seq_init(&s_seq);
+    acid_seq_set_bpm(&s_seq, 200);
+    s_demo_on = s_drone = s_live = 0;
+    s_seq_mode = 1;
+    acid_synth_set_drone(&s_synth, 0);
+    acid_synth_use_seq(&s_synth, &s_seq);
+    acid_synth_set_route(&s_synth, 0, ACID_ROUTE_OWN_TRACK);
+    acid_synth_set_route(&s_synth, 1, ACID_ROUTE_OWN_TRACK);
+    for (int k = 0; k < 4; k++) {
+        int page = k < 2 ? 6 + k : 10 + k - 2;
+        acid_synth_set_knob(&s_synth, page, 1, ESPOSC_SEQ_BENCH_TYPE);
+        acid_synth_set_knob(&s_synth, page, 5, 120);
+        acid_synth_set_knob(&s_synth, page, 13, 110);
+        acid_seq_set_len(&s_seq, k, 0, 256);
+        acid_seq_set_div(&s_seq, k, 0, ACID_SEQ_DIV_32);
+        for (int st = 0; st < 256; st++) acid_seq_set_step(&s_seq, k, 0, st, (st % 7) | ACID_SEQ_ACC);
+        for (int st = 0; st < 16; st++) {
+            int step = st == 15 ? 255 : st;
+            acid_seq_set_lock(&s_seq, k, 0, step, 2, 32 + st * 6);
+            acid_seq_set_lock(&s_seq, k, 0, step, 13, st & 1 ? 127 : 90);
+            acid_seq_set_lock(&s_seq, k, 0, step, 14, st & 1 ? 90 : 40);
+            acid_seq_set_lock(&s_seq, k, 0, step, 15, st & 1 ? 110 : 50);
+        }
+        acid_synth_seq_run(&s_synth, k, 1);
+    }
+    acid_synth_set_knob(&s_synth, 8, 12, 100);
+    acid_synth_set_knob(&s_synth, 8, 13, 100);
+    acid_synth_set_knob(&s_synth, 8, 15, 80);
+    acid_synth_set_knob(&s_synth, ACID_PAGE_GRIDS, DRM_ON, 1);
+    acid_synth_set_knob(&s_synth, ACID_PAGE_GRIDS, DRM_KICK, 110);
+    acid_synth_set_knob(&s_synth, ACID_PAGE_GRIDS, DRM_SNARE, 110);
+    acid_synth_set_knob(&s_synth, ACID_PAGE_GRIDS, DRM_HAT, 110);
+    acid_synth_set_knob(&s_synth, ACID_PAGE_GRIDS, DRM_SPEED, 2);
+    acid_seq_clk_init(&s_seq_clk);
+    acid_midi_event_t start = {.type = ACID_MIDI_START};
+    acid_synth_midi(&s_synth, &start);
+    panel_uart_snapshot_due();
+    ESP_LOGW(TAG, "SEQ BENCH: 4 voices type %d, 256 steps x2, 200 BPM, 4 locks/step (including 255), 4 MOD, Grids x2; no NVS writes", ESPOSC_SEQ_BENCH_TYPE);
+}
+#endif
+
 static void synth_task(void *arg)
 {
     (void)arg;
@@ -489,6 +542,7 @@ static void synth_task(void *arg)
     static int16_t pcm[BLOCK * 2];
     static uint8_t blob[ACID_SYNTH_BLOB];
     uint32_t last_underruns = 0;
+    int guard_peak = 0, guard_changes = 0;
     int64_t worst_us = 0, sum_us = 0;
     int blocks = 0;
     int64_t next_stats = esp_timer_get_time() + STATS_PERIOD_US;
@@ -521,6 +575,9 @@ static void synth_task(void *arg)
     }
     ESP_LOGI(TAG, "mode %d (0 metal, 1 acid, 2 drone, 3 seq)", s_demo_song);
     enter_mode(0, blob, blob_ok);
+#ifdef ESPOSC_SEQ_BENCH
+    stress_seq();
+#endif
     if (BENCH) {
         ESP_LOGW(TAG, "STRESS BENCH build: stress song, BSP ignored, overload guard %s", GUARD ? "on" : "off");
     }
@@ -583,6 +640,9 @@ static void synth_task(void *arg)
                 uint8_t mode = (uint8_t)s_demo_song;
                 store_save(STORE_MODE, &mode, 1); // звук ушёл: можно писать
                 enter_mode(0, blob, blob_ok);
+#ifdef ESPOSC_SEQ_BENCH
+    stress_seq();
+#endif
                 ESP_LOGI(TAG, "demo mode %d", s_demo_song);
             } else if (fade == 0) {
                 live = !live;
@@ -602,7 +662,8 @@ static void synth_task(void *arg)
         int was_tight = s_synth.tight;
         acid_synth_set_load(&s_synth, GUARD ? (float)dt / (float)BLOCK_US : 0.0f);
         if (s_synth.tight != was_tight) {
-            ESP_LOGW(TAG, "overload guard step %d (block %lld us)", s_synth.tight, dt);
+            guard_changes++;
+            if (s_synth.tight > guard_peak) guard_peak = s_synth.tight;
         }
 
         // Поменяли ручку или тип: память ручек пишем, когда выход помолчит (flash стопорит кэш) или при смене режима.
@@ -621,7 +682,7 @@ static void synth_task(void *arg)
         scene_pending |= s_scene.save;
         s_custom.save = s_scene.save = 0;
         quiet = block_peak(out_l, out_r) < QUIET_PEAK ? quiet + 1 : 0;
-        if (quiet >= QUIET_BLOCKS) {
+        if (!BENCH && quiet >= QUIET_BLOCKS) {
             if (save_pending) {
                 store_save(STORE_KNOBS, blob, acid_synth_export(&s_synth, blob, sizeof blob));
                 blob_ok = 1;
@@ -673,6 +734,7 @@ static void synth_task(void *arg)
             int64_t mean_us = blocks ? sum_us / blocks : 0;
             int64_t slot1_mean_us = blocks ? s_slot1_sum_us / (blocks * (BLOCK / CHUNK)) : 0;
             stats_msg_t m = {
+                .guard = s_synth.tight, .guard_peak = guard_peak, .guard_changes = guard_changes,
                 .underruns = u,
                 .new_underruns = u - last_underruns,
                 .xfer_errors = audio_out_transfer_errors(),
@@ -683,6 +745,7 @@ static void synth_task(void *arg)
                 .slot1_mean_us = slot1_mean_us,
             };
             xQueueOverwrite(s_stats_q, &m);
+            guard_peak = s_synth.tight; guard_changes = 0;
 #ifdef ACID_PROFILE
             if (blocks) {
                 uint32_t div = (uint32_t)blocks * 240; // такты -> мкс на блок
@@ -747,6 +810,7 @@ static void stats_task(void *arg)
                      m.worst_us, m.mean_us, BLOCK_US, m.slot1_worst_us, m.slot1_mean_us, CHUNK * 1000000 / SR,
                      (unsigned long)m.petri);
         }
+        ESP_LOGI(TAG, "guard %d, peak %d, transitions %d", m.guard, m.guard_peak, m.guard_changes);
         ESP_LOGI(TAG, "%s (1 poweron or en, 3 sw, 4 panic, 5-7 wdt, 9 brownout, 14 glitch)", s_boot_str);
         log_midi_in();
     }

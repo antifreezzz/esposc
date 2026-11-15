@@ -1,0 +1,80 @@
+I (1254) panel: lvgl heap: used 57%, free 53640 of 122036, biggest 53504; internal RAM free 76039
+I (1254) panel: ready
+I (1285) link: synth link up, rx age 0 ms
+I (5675) seq_ui_bench: phase 0: SYN1; linked=1 tracks=f len=256 locks=64
+I (7675) seq_ui_bench: PASS phase 0
+I (7675) seq_ui_bench: phase 1: SEQ; linked=1 tracks=f len=256 locks=64
+I (9675) seq_ui_bench: PASS phase 1
+I (9675) seq_ui_bench: phase 2: settings; linked=1 tracks=f len=256 locks=64
+I (10675) panel: 10 s: frames 210, redraw mean 21549 worst 122121 us; ui step mean 420 worst 13340 us; touch 0
+I (10675) panel: scan: vsync period 23651 us, late 8 (worst 8, over 300 us: 0); frame copy period 23572 us, late 165 (worst 165, over 300 us: 0)
+I (11675) seq_ui_bench: PASS phase 2
+I (11675) seq_ui_bench: phase 3: length; linked=1 tracks=f len=256 locks=64
+I (13675) seq_ui_bench: PASS phase 3
+I (13675) seq_ui_bench: phase 4: close length; linked=1 tracks=f len=256 locks=64
+I (15675) seq_ui_bench: PASS phase 4
+I (15675) seq_ui_bench: phase 5: voices; linked=1 tracks=f len=256 locks=64
+I (17675) seq_ui_bench: PASS phase 5
+I (17675) seq_ui_bench: phase 6: V3 route; linked=1 tracks=f len=256 locks=64
+I (19675) seq_ui_bench: PASS phase 6
+I (19675) seq_ui_bench: phase 7: close voices; linked=1 tracks=f len=256 locks=64
+I (20675) panel: 10 s: frames 85, redraw mean 4252 worst 35448 us; ui step mean 89 worst 935 us; touch 0
+I (20675) panel: scan: vsync period 23651 us, late 8 (worst 8, over 300 us: 0); frame copy period 23572 us, late 164 (worst 165, over 300 us: 0)
+I (21675) seq_ui_bench: PASS phase 7
+I (21675) seq_ui_bench: phase 8: brush; linked=1 tracks=f len=256 locks=64
+I (23675) seq_ui_bench: PASS phase 8
+I (23675) seq_ui_bench: phase 9: LOCK; linked=1 tracks=f len=256 locks=64
+I (25675) seq_ui_bench: PASS phase 9
+I (25675) seq_ui_bench: phase 10: step 1 locks; linked=1 tracks=f len=256 locks=64
+I (27675) seq_ui_bench: PASS phase 10
+I (27675) seq_ui_bench: phase 11: parameter value; linked=1 tracks=f len=256 locks=64
+I (29675) seq_ui_bench: PASS phase 11
+I (29675) seq_ui_bench: phase 12: back to locks; linked=1 tracks=f len=256 locks=64
+I (30676) panel: 10 s: frames 226, redraw mean 17962 worst 35494 us; ui step mean 360 worst 1137 us; touch 0
+I (30676) panel: scan: vsync period 23651 us, late 9 (worst 9, over 300 us: 0); frame copy period 23565 us, late 177 (worst 177, over 300 us: 0)
+I (31675) seq_ui_bench: PASS phase 12
+I (31675) seq_ui_bench: phase 13: close locks; linked=1 tracks=f len=256 locks=64
+I (33675) seq_ui_bench: PASS phase 13
+I (33675) seq_ui_bench: phase 14: brush; linked=1 tracks=f len=256 locks=64
+I (35675) seq_ui_bench: PASS phase 14
+I (35675) seq_ui_bench: phase 15: NOTE; linked=1 tracks=f len=256 locks=64
+I (37675) seq_ui_bench: PASS phase 15
+I (37675) seq_ui_bench: phase 16: track S2; linked=1 tracks=f len=256 locks=64
+I (39675) seq_ui_bench: PASS phase 16
+I (39675) seq_ui_bench: phase 17: track V3; linked=1 tracks=f len=256 locks=64
+I (40675) panel: 10 s: frames 53, redraw mean 20633 worst 35421 us; ui step mean 143 worst 1045 us; touch 0
+I (40675) panel: scan: vsync period 23651 us, late 8 (worst 9, over 300 us: 0); frame copy period 23565 us, late 174 (worst 177, over 300 us: 0)
+I (41675) seq_ui_bench: PASS phase 17
+I (41675) seq_ui_bench: phase 18: V3 settings; linked=1 tracks=f len=256 locks=64
+I (43675) seq_ui_bench: PASS phase 18
+I (43675) seq_ui_bench: phase 19: V3 rate; linked=1 tracks=f len=256 locks=64
+I (45675) seq_ui_bench: PASS phase 19
+I (45675) seq_ui_bench: phase 20: close rate; linked=1 tracks=f len=256 locks=64
+I (47675) seq_ui_bench: PASS phase 20
+I (47675) seq_ui_bench: phase 21: track V4; linked=1 tracks=f len=256 locks=64
+I (49675) seq_ui_bench: PASS phase 21
+I (49675) seq_ui_bench: phase 22: track S1; linked=1 tracks=f len=256 locks=64
+I (50675) panel: 10 s: frames 17, redraw mean 9376 worst 34739 us; ui step mean 74 worst 893 us; touch 0
+I (50675) panel: scan: vsync period 23651 us, late 8 (worst 9, over 300 us: 0); frame copy period 23565 us, late 145 (worst 177, over 300 us: 0)
+I (51675) seq_ui_bench: PASS phase 22
+I (51675) seq_ui_bench: phase 23: SYN1; linked=1 tracks=f len=256 locks=64
+I (53675) seq_ui_bench: PASS phase 23
+I (53675) seq_ui_bench: phase 24: SEQ; linked=1 tracks=f len=256 locks=64
+I (55675) seq_ui_bench: PASS phase 24
+I (55675) seq_ui_bench: phase 25: settings; linked=1 tracks=f len=256 locks=64
+I (57675) seq_ui_bench: PASS phase 25
+I (57675) seq_ui_bench: phase 26: length; linked=1 tracks=f len=256 locks=64
+I (59675) seq_ui_bench: PASS phase 26
+I (59675) seq_ui_bench: phase 27: close length; linked=1 tracks=f len=256 locks=64
+I (60675) panel: 10 s: frames 32, redraw mean 4725 worst 35640 us; ui step mean 76 worst 952 us; touch 0
+I (60675) panel: scan: vsync period 23651 us, late 7 (worst 9, over 300 us: 0); frame copy period 23565 us, late 145 (worst 177, over 300 us: 0)
+I (61675) seq_ui_bench: PASS phase 27
+I (61675) seq_ui_bench: phase 28: voices; linked=1 tracks=f len=256 locks=64
+I (63675) seq_ui_bench: PASS phase 28
+I (63675) seq_ui_bench: phase 29: V3 route; linked=1 tracks=f len=256 locks=64
+I (65675) seq_ui_bench: PASS phase 29
+I (65675) seq_ui_bench: phase 30: close voices; linked=1 tracks=f len=256 locks=64
+I (67675) seq_ui_bench: PASS phase 30
+I (67675) seq_ui_bench: phase 31: brush; linked=1 tracks=f len=256 locks=64
+I (69675) seq_ui_bench: PASS phase 31
+I (69675) seq_ui_bench: phase 32: LOCK; linked=1 tracks=f len=256 locks=64

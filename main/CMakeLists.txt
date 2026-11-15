@@ -31,3 +31,11 @@ endif()
 if(ESPOSC_I2S_TONE)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE ESPOSC_I2S_TONE)
 endif()
+
+# Стенд секвенсора: четыре независимых голоса, локи, Grids и MOD; NVS не записывается.
+if(ESPOSC_SEQ_BENCH)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE ESPOSC_SEQ_BENCH)
+    if(DEFINED ESPOSC_SEQ_BENCH_TYPE)
+        target_compile_definitions(${COMPONENT_LIB} PRIVATE ESPOSC_SEQ_BENCH_TYPE=${ESPOSC_SEQ_BENCH_TYPE})
+    endif()
+endif()

@@ -7,3 +7,8 @@ endif()
 if(UI_BENCH)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE UI_BENCH)
 endif()
+
+# Автопроход новых окон секвенсора на реальном дисплее, без изменения паттернов.
+if(SEQ_UI_BENCH)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE SEQ_UI_BENCH)
+endif()

@@ -1,0 +1,9 @@
+I (1254) panel: lvgl heap: used 57%, free 53640 of 122036, biggest 53504; internal RAM free 76039
+I (1254) panel: ready
+I (1286) link: synth link up, rx age 0 ms
+I (10676) panel: 10 s: frames 234, redraw mean 35987 worst 120567 us; ui step mean 658 worst 972 us; touch 0
+I (10676) panel: scan: vsync period 23651 us, late 7 (worst 7, over 300 us: 0); frame copy period 23570 us, late 170 (worst 170, over 300 us: 0)
+I (20676) panel: 10 s: frames 250, redraw mean 35698 worst 39391 us; ui step mean 656 worst 908 us; touch 0
+I (20676) panel: scan: vsync period 23650 us, late 10 (worst 10, over 300 us: 0); frame copy period 23570 us, late 170 (worst 170, over 300 us: 0)
+I (30676) panel: 10 s: frames 250, redraw mean 35694 worst 39263 us; ui step mean 655 worst 908 us; touch 0
+I (30676) panel: scan: vsync period 23650 us, late 10 (worst 10, over 300 us: 0); frame copy period 23570 us, late 171 (worst 171, over 300 us: 0)

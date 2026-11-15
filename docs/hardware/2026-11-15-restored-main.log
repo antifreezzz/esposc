@@ -1,0 +1,8 @@
+I (997) main: mode 2 (0 metal, 1 acid, 2 drone, 3 seq)
+I (1007) main: free: internal 24548, psram 1742328
+W (10577) main: underruns 0 (+0), xfer errors 0, render worst 2412 mean 1147 us of 2000, core 0 worst 1381 mean 325 us of 666, petri 0
+I (10577) main: guard 0, peak 0, transitions 0
+W (20577) main: underruns 0 (+0), xfer errors 0, render worst 1449 mean 1173 us of 2000, core 0 worst 465 mean 334 us of 666, petri 0
+I (20577) main: guard 0, peak 0, transitions 0
+W (30577) main: underruns 0 (+0), xfer errors 0, render worst 1450 mean 1160 us of 2000, core 0 worst 475 mean 329 us of 666, petri 0
+I (30577) main: guard 0, peak 0, transitions 0

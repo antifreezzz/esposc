@@ -1,0 +1,3 @@
+E (1011) LVGL: lvgl_port_add_disp_priv(386): Not enough memory for LVGL buffer (buf1) allocation!
+ESP_ERROR_CHECK failed: esp_err_t 0xffffffff (ESP_FAIL) at 0x4200ced6
+abort() was called at PC 0x40381f17 on core 0

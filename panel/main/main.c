@@ -1,5 +1,6 @@
 #include "display.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -8,21 +9,74 @@
 #include "petri_task.h"
 #include "ui.h"
 #include "ui_bench.h"
+#ifdef SEQ_UI_BENCH
+#include "pl_pick.h"
+#endif
 
 #define STEP_MS 10 // опрос тача и UART
 
-static pl_model_t s_model;
+// Данные редакторов не требуют DMA; не отнимаем внутренний непрерывный буфер у LVGL.
+static pl_model_t *s_model;
+
+#ifdef SEQ_UI_BENCH
+extern int us_picking(void);
+
+static void seq_ui_bench(uint32_t ms, int *down, int *x, int *y)
+{
+    // n > 0: центр клетки стандартного выбора; иначе абсолютные координаты.
+    static const struct { int n, index, x, y; const char *name; } taps[] = {
+        {0,0,200,456,"SYN1"}, {0,0,250,58,"SEQ"},
+        {0,0,240,96,"settings"}, {9,0,0,0,"length"},
+        {0,0,40,20,"close length"},
+        {0,0,360,96,"voices"}, {7,4,0,0,"V3 route"},
+        {0,0,40,20,"close voices"},
+        {0,0,442,96,"brush"}, {6,5,0,0,"LOCK"},
+        {0,0,30,220,"step 1 locks"}, {16,0,0,0,"parameter value"},
+        {8,7,0,0,"back to locks"}, {0,0,40,20,"close locks"},
+        {0,0,442,96,"brush"}, {6,0,0,0,"NOTE"},
+        {0,0,26,96,"track S2"}, {0,0,26,96,"track V3"},
+        {0,0,240,96,"V3 settings"}, {9,1,0,0,"V3 rate"},
+        {0,0,40,20,"close rate"},
+        {0,0,26,96,"track V4"}, {0,0,26,96,"track S1"},
+    };
+    *down = 0;
+    if (ms < 5000) return;
+    unsigned phase = (ms - 5000) / 2000;
+    unsigned i = phase % (sizeof taps / sizeof taps[0]);
+    static unsigned logged = (unsigned)-1;
+    if (logged != phase) {
+        static const int expected[] = {0,0,1,1,0,1,1,0,1,0,1,1,1,0,1,0,0,0,1,1,0,0,0};
+        if (logged != (unsigned)-1) {
+            int previous = logged % (sizeof expected / sizeof expected[0]);
+            if (us_picking() != expected[previous]) ESP_LOGE("seq_ui_bench", "FAIL phase %u: picking=%d expected=%d", logged, us_picking(), expected[previous]);
+            else ESP_LOGI("seq_ui_bench", "PASS phase %u", logged);
+        }
+        ESP_LOGI("seq_ui_bench", "phase %u: %s; linked=%d tracks=%x len=%u locks=%u", phase, taps[i].name,
+                 pl_model_linked(s_model, ms), s_model->seq_have, s_model->seq[0].len[0], s_model->seq_nlocks[0][0]);
+        logged = phase;
+    }
+    *x = taps[i].x; *y = taps[i].y;
+    if (taps[i].n) {
+        int w, h;
+        pl_pick_rect(taps[i].n, taps[i].index, x, y, &w, &h);
+        *x += w / 2; *y += h / 2;
+    }
+    *down = (ms - 5000) % 2000 < 80;
+}
+#endif
 
 void app_main(void)
 {
     ESP_ERROR_CHECK(display_start());
     ESP_ERROR_CHECK(link_start());
-    pl_model_init(&s_model);
+    s_model = heap_caps_calloc(1, sizeof *s_model, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    ESP_ERROR_CHECK(s_model ? ESP_OK : ESP_ERR_NO_MEM);
+    pl_model_init(s_model);
     ui_start();
 #ifdef PETRI_BENCH
     petri_bench_start();
 #else
-    petri_task_start(&s_model);
+    petri_task_start(s_model);
 #endif
     ESP_LOGI("panel", "ready");
     TickType_t wake = xTaskGetTickCount();
@@ -36,9 +90,12 @@ void app_main(void)
 #ifdef UI_BENCH
         ui_bench_touch(ms, &down, &x, &y);
 #endif
-        link_poll(&s_model, ms);
+        link_poll(s_model, ms);
+#ifdef SEQ_UI_BENCH
+        seq_ui_bench(ms, &down, &x, &y);
+#endif
         int64_t t0 = esp_timer_get_time();
-        ui_step(&s_model, down, x, y, ms);
+        ui_step(s_model, down, x, y, ms);
         int64_t dt = esp_timer_get_time() - t0;
         step_us += dt;
         step_max = dt > step_max ? dt : step_max;

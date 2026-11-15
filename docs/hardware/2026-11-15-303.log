@@ -1,0 +1,16 @@
+W (547) main: STRESS MODS: 4 modulators, 16 targets on both synths
+W (1017) main: SEQ BENCH: 4 voices type 0, 256 steps x2, 200 BPM, 4 locks/step (including 255), 4 MOD, Grids x2; no NVS writes
+W (1017) main: STRESS BENCH build: stress song, BSP ignored, overload guard on
+I (1027) main: free: internal 24548, psram 1742328
+W (10587) main: underruns 0 (+0), xfer errors 0, render worst 1854 mean 1193 us of 2000, core 0 worst 466 mean 335 us of 666, petri 0
+I (10587) main: guard 0, peak 0, transitions 0
+W (20587) main: underruns 0 (+0), xfer errors 0, render worst 1735 mean 1242 us of 2000, core 0 worst 433 mean 351 us of 666, petri 0
+I (20587) main: guard 0, peak 0, transitions 0
+W (30587) main: underruns 0 (+0), xfer errors 0, render worst 1801 mean 1238 us of 2000, core 0 worst 435 mean 350 us of 666, petri 0
+I (30587) main: guard 0, peak 0, transitions 0
+W (40587) main: underruns 0 (+0), xfer errors 0, render worst 1721 mean 1241 us of 2000, core 0 worst 428 mean 351 us of 666, petri 0
+I (40587) main: guard 0, peak 0, transitions 0
+W (50587) main: underruns 0 (+0), xfer errors 0, render worst 1718 mean 1238 us of 2000, core 0 worst 434 mean 350 us of 666, petri 0
+I (50587) main: guard 0, peak 0, transitions 0
+W (60587) main: underruns 0 (+0), xfer errors 0, render worst 1712 mean 1237 us of 2000, core 0 worst 425 mean 350 us of 666, petri 0
+I (60587) main: guard 0, peak 0, transitions 0

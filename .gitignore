@@ -17,3 +17,6 @@ build-i2s-tone/
 panel/build-bench/
 panel/build-uibench/
 build-modelbench/
+
+build-seqbench/
+build-seq-ui/
