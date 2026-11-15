@@ -213,11 +213,14 @@ typedef struct acid_synth {
     uint16_t mod_mask[ACID_PAGES];            // биты ручек под оверлеем базы
     uint16_t mod_unset[2 * ACID_SLOTS];       // биты ручек синтов и слоёв, бывших KNOB_NONE до оверлея
     uint16_t trig;                            // события запусков модуляторов за кусок (ACID_TRIG_*)
+    uint8_t lock_base[ACID_SEQ_SYNTHS][ACID_KNOBS];
+    uint16_t lock_mask[ACID_SEQ_SYNTHS];
 
     int save;          // ручка или тип поменялись: память ручек пора записать
 } acid_synth_t;
 
 #define ACID_DRONE_NOTE 36 // базовая нота дрона по умолчанию (C2, 65.41 Гц)
+
 
 // Память ручек для flash: метка, типы и сырые ручки обоих синтов и слоёв, тональность, затем ручки страниц
 // без своих knob[] (микс, ударка, тарелки, перкуссия, эффекты, Grids, чашка).
@@ -316,3 +319,4 @@ int acid_synth_knob_smooth(const acid_synth_t *s, int page, int enc);
 int acid_synth_mod_apply(acid_synth_t *s, int page, int enc, int eff);
 void acid_synth_mod_release(acid_synth_t *s, int page, int enc);
 void acid_synth_mod_clear(acid_synth_t *s);
+void acid_synth_seq_locks(acid_synth_t *s, int synth, const acid_seq_lock_t *locks, int n, uint16_t restore_mask);

@@ -581,6 +581,22 @@ TEST(test_pitch_panel_only)
     CHECK(s.page == 6);
 }
 
+TEST(test_link_seq_hold_and_lock_capture)
+{
+    reset();
+    acid_seq_t q;
+    acid_seq_init(&q);
+    acid_link_use_seq(&l, &q);
+    acid_link_seq_hold(&l, 0, 0, 5);
+    bsp(3, 85);
+    uint8_t synth, pat, step, enc, val;
+    CHECK(acid_link_lock_take(&l, &synth, &pat, &step, &enc, &val) == 1);
+    CHECK(synth == 0 && pat == 0 && step == 5 && enc == 2 && val == 85);
+    acid_seq_lock_t locks[ACID_SEQ_LOCKS_PER_STEP];
+    CHECK(acid_seq_step_locks(&q, 0, 0, 5, locks) == 1);
+    CHECK(locks[0].enc == 2 && locks[0].val == 85);
+}
+
 int main(void)
 {
     RUN(test_link_layer_type_report);
@@ -619,5 +635,8 @@ int main(void)
     RUN(test_mod_page_from_bsp_and_panel);
     RUN(test_mod_edit_and_shared_budget);
     RUN(test_pitch_panel_only);
+    RUN(test_link_seq_hold_and_lock_capture);
     TEST_MAIN_END();
 }
+
+

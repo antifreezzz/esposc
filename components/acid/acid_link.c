@@ -24,6 +24,10 @@ void acid_link_init(acid_link_t *l)
     l->step_n = 0;
     memset(l->defer_st, 0, sizeof l->defer_st);
     l->dq_head = l->dq_n = 0;
+    l->seq = NULL;
+    l->hold_synth = l->hold_pat = 0;
+    l->hold_step = ACID_SEQ_LOCK_NONE;
+    l->lock_pend = 0;
 }
 
 void acid_link_use_custom(acid_link_t *l, acid_custom_t *c)
@@ -36,6 +40,36 @@ void acid_link_use_mod(acid_link_t *l, acid_mod_t *m)
 {
     l->mod = m;
     l->mod_page = -1;
+}
+
+void acid_link_use_seq(acid_link_t *l, acid_seq_t *q)
+{
+    l->seq = q;
+}
+
+void acid_link_seq_hold(acid_link_t *l, int synth, int pat, int step)
+{
+    if (synth < 0 || synth >= ACID_SEQ_SYNTHS || pat < 0 || pat >= ACID_SEQ_PATS || step < 0 || step >= ACID_SEQ_STEPS || step == ACID_SEQ_LOCK_NONE) {
+        l->hold_step = ACID_SEQ_LOCK_NONE;
+        return;
+    }
+    l->hold_synth = (uint8_t)synth;
+    l->hold_pat = (uint8_t)pat;
+    l->hold_step = (uint8_t)step;
+}
+
+int acid_link_lock_take(acid_link_t *l, uint8_t *synth, uint8_t *pat, uint8_t *step, uint8_t *enc, uint8_t *val)
+{
+    if (!l->lock_pend) {
+        return 0;
+    }
+    l->lock_pend = 0;
+    if (synth) *synth = l->lock_synth;
+    if (pat) *pat = l->lock_pat;
+    if (step) *step = l->lock_step;
+    if (enc) *enc = l->lock_enc;
+    if (val) *val = l->lock_val;
+    return 1;
 }
 
 int acid_link_take(acid_link_t *l, acid_link_ev_t *out)
@@ -240,6 +274,17 @@ int acid_link_midi(acid_link_t *l, acid_synth_t *s, const acid_midi_event_t *ev,
     if (ev->type == ACID_MIDI_KNOB) {
         acid_synth_midi(s, ev);
         return report(l, s, ev->ch, ev->d1, src, out); // панели - как поворот ручки на её странице
+    }
+    if (src == ACID_SRC_BSP && ev->type == ACID_MIDI_CC && enc >= 2 && l->hold_step != ACID_SEQ_LOCK_NONE && l->seq) {
+        if (acid_seq_set_lock(l->seq, l->hold_synth, l->hold_pat, l->hold_step, enc, ev->d2)) {
+            l->lock_pend = 1;
+            l->lock_synth = l->hold_synth;
+            l->lock_pat = l->hold_pat;
+            l->lock_step = l->hold_step;
+            l->lock_enc = (uint8_t)enc;
+            l->lock_val = ev->d2;
+        }
+        return 0;
     }
     if (enc < 0) {
         acid_synth_midi(s, ev);

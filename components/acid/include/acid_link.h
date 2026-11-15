@@ -45,12 +45,19 @@ typedef struct {
     uint8_t defer_v[ACID_LINK_DEFER];
     uint8_t defer_q[ACID_LINK_DEFER];
     int dq_head, dq_n;
+    acid_seq_t *seq;
+    uint8_t hold_synth, hold_pat, hold_step;
+    uint8_t lock_pend, lock_synth, lock_pat, lock_step, lock_enc, lock_val;
 } acid_link_t;
 
 // И при каждой смене режима демо <-> live. Свои страницы и модуляторы не трогает.
 void acid_link_init(acid_link_t *l);
 void acid_link_use_custom(acid_link_t *l, acid_custom_t *c);
 void acid_link_use_mod(acid_link_t *l, acid_mod_t *m);
+void acid_link_use_seq(acid_link_t *l, acid_seq_t *q);
+void acid_link_seq_hold(acid_link_t *l, int synth, int pat, int step);
+int acid_link_lock_take(acid_link_t *l, uint8_t *synth, uint8_t *pat, uint8_t *step, uint8_t *enc, uint8_t *val);
+
 // Следующее событие для панели после вызова, который вернул 1 (цели слота своей страницы). 0 - больше нет.
 int acid_link_take(acid_link_t *l, acid_link_ev_t *out);
 // Страница, которую крутят энкодеры BSP: модулятор, вкладка MIX, своя или штатная.

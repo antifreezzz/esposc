@@ -247,6 +247,40 @@ TEST(test_slide_ticks_speed)
     CHECK(found);
 }
 
+TEST(test_seq_param_locks)
+{
+    setup();
+    acid_seq_set_edit(&q, 0, 0);
+    acid_seq_set_lock(&q, 0, 0, 0, 2, 100);
+    acid_synth_use_seq(&s, &q);
+    ev(ACID_MIDI_START, 0, 0, 0);
+    acid_synth_seq_run(&s, 0, 1);
+    ticks(1);
+    float cut_locked = s.slot[0].cut_base;
+    CHECK(cut_locked > 500.0f);
+    CHECK(s.save == 0);
+
+    ticks(6);
+    float cut_base = s.slot[0].cut_base;
+    CHECK(cut_base < cut_locked);
+
+    ev(ACID_MIDI_STOP, 0, 0, 0);
+}
+
+TEST(test_seq_param_locks_with_mod)
+{
+    setup();
+    acid_seq_set_edit(&q, 0, 0);
+    acid_seq_set_lock(&q, 0, 0, 0, 2, 80);
+    acid_synth_use_seq(&s, &q);
+    ev(ACID_MIDI_START, 0, 0, 0);
+    acid_synth_seq_run(&s, 0, 1);
+    acid_synth_mod_apply(&s, 6, 2, 60);
+    ticks(1);
+    CHECK(s.mod_base[6][2] == 80);
+    ev(ACID_MIDI_STOP, 0, 0, 0);
+}
+
 int main(void)
 {
     RUN(test_seq_plays_note);
@@ -261,5 +295,8 @@ int main(void)
     RUN(test_retrig_gate);
     RUN(test_slide_step_to_step);
     RUN(test_slide_ticks_speed);
+    RUN(test_seq_param_locks);
+    RUN(test_seq_param_locks_with_mod);
     TEST_MAIN_END();
 }
+

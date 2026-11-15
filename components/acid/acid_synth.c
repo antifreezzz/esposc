@@ -198,6 +198,8 @@ void acid_synth_init(acid_synth_t *s, float sr)
     s->sr = sr;
     s->seq = NULL;
     memset(s->bsp_held, 0, sizeof s->bsp_held);
+    memset(s->lock_base, KNOB_NONE, sizeof s->lock_base);
+    memset(s->lock_mask, 0, sizeof s->lock_mask);
     s->drone = 0;
     for (int k = 0; k < ACID_SLOTS; k++) {
         slot_init(&s->slot[k], sr, k == 1 ? SEQ2_TYPE : 0);
@@ -1147,6 +1149,11 @@ static int synth_page_idx(int page)
 // Ручка от пользователя (BSP, панель, сцена, демо): поменялось действующее значение - память пора записать.
 static void user_knob(acid_synth_t *s, int page, int slot, int v)
 {
+    int synth = synth_page_idx(page);
+    if (synth >= 0 && synth < ACID_SEQ_SYNTHS && (s->lock_mask[synth] & (1u << slot))) {
+        s->lock_base[synth][slot] = (uint8_t)v;
+        return;
+    }
     if (page < ACID_PAGES && s->mod_base[page][slot] != KNOB_NONE) {
         int idx = synth_page_idx(page);
         if (idx >= 0) {
@@ -1348,6 +1355,63 @@ void acid_synth_mod_clear(acid_synth_t *s)
                 acid_synth_mod_release(s, p, e);
             }
         }
+    }
+}
+
+void acid_synth_seq_locks(acid_synth_t *s, int synth, const acid_seq_lock_t *locks, int n, uint16_t restore_mask)
+{
+    if (synth < 0 || synth >= ACID_SEQ_SYNTHS) {
+        return;
+    }
+    int page = (synth < 2) ? (PAGE_SYNTH1 + synth) : (ACID_PAGE_LAYER1 + (synth - 2));
+    acid_slot_t *sl = (synth < 2) ? &s->slot[synth] : &s->layer[synth - 2];
+
+    for (int enc = 2; enc < ACID_KNOBS; enc++) {
+        if (restore_mask & (1u << enc)) {
+            if (s->lock_base[synth][enc] != KNOB_NONE) {
+                uint8_t base = s->lock_base[synth][enc];
+                s->lock_base[synth][enc] = KNOB_NONE;
+                s->lock_mask[synth] &= ~(1u << enc);
+                if (s->mod_base[page][enc] != KNOB_NONE) {
+                    s->mod_base[page][enc] = base;
+                    apply_page(s, page, enc, base);
+                } else {
+                    apply_page(s, page, enc, base);
+                }
+            }
+        }
+    }
+
+    int drive_dirty = 0;
+    int knob_changed = 0;
+    for (int i = 0; i < n; i++) {
+        int enc = locks[i].enc;
+        int val = locks[i].val;
+        if (enc < 2 || enc >= ACID_KNOBS || enc == TYPE_ENC) {
+            continue;
+        }
+        if (!acid_synth_knob_smooth(s, page, enc)) {
+            continue;
+        }
+        if (s->lock_base[synth][enc] == KNOB_NONE) {
+            s->lock_base[synth][enc] = (uint8_t)(s->mod_base[page][enc] != KNOB_NONE ? s->mod_base[page][enc] : raw_knob(s, page, enc));
+        }
+        s->lock_mask[synth] |= (1u << enc);
+        if (s->mod_base[page][enc] != KNOB_NONE) {
+            s->mod_base[page][enc] = (uint8_t)val;
+        }
+        apply_page(s, page, enc, val);
+        if (enc >= DRIVE_ENC && enc <= DRIVE_ENC + 2) {
+            drive_dirty = 1;
+        }
+        knob_changed = 1;
+    }
+
+    if (drive_dirty) {
+        acid_drive_set(&sl->drv, sl->drv.drive, sl->drv.tone, sl->drv.howl);
+    }
+    if (knob_changed) {
+        sl->ctrl_left = 0;
     }
 }
 
@@ -1661,6 +1725,12 @@ void acid_synth_seq_run(acid_synth_t *s, int synth, int on)
     if (!s->seq) {
         return;
     }
+    if (!on) {
+        uint16_t r = acid_seq_stop_locks(s->seq, synth);
+        if (r) {
+            acid_synth_seq_locks(s, synth, NULL, 0, r);
+        }
+    }
     acid_seq_ev_t ev[2];
     seq_notes(s, ev, acid_seq_run(s->seq, synth, on, !s->beat.stopped, ev));
 }
@@ -1730,7 +1800,16 @@ void acid_synth_midi(acid_synth_t *s, const acid_midi_event_t *ev)
         }
         if (s->seq) {
             acid_seq_ev_t sev[8];
-            seq_notes(s, sev, acid_seq_clock(s->seq, beat_step, &s->tonal, sev));
+            int nsev = acid_seq_clock(s->seq, beat_step, &s->tonal, sev);
+            for (int k = 0; k < ACID_SEQ_SYNTHS; k++) {
+                acid_seq_lock_t locks[ACID_SEQ_LOCKS_PER_STEP];
+                uint16_t restore = 0;
+                int nl = acid_seq_take_locks(s->seq, k, locks, &restore);
+                if (nl > 0 || restore) {
+                    acid_synth_seq_locks(s, k, locks, nl, restore);
+                }
+            }
+            seq_notes(s, sev, nsev);
         }
         break;
     }
@@ -1756,9 +1835,14 @@ void acid_synth_midi(acid_synth_t *s, const acid_midi_event_t *ev)
         acid_drummer_reset(&s->drummer);
         s->grids_step = -1;
         for (int k = 0; s->seq && k < ACID_SEQ_SYNTHS; k++) {
+            uint16_t r = acid_seq_stop_locks(s->seq, k);
+            if (r) {
+                acid_synth_seq_locks(s, k, NULL, 0, r);
+            }
             acid_synth_seq_run(s, k, 0);
         }
         break;
+
     default:
         break;
     }
