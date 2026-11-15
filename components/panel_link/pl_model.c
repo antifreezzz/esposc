@@ -251,6 +251,8 @@ void pl_model_apply(pl_model_t *m, uint8_t type, const uint8_t *payload, size_t 
         pl_seq_pos_t *p = &m->seq_pos[payload[0]];
         memcpy(p, payload, len);
         m->seq[payload[0]].run = p->run; // Stop BSP останавливает и секвенсер: кнопка ▶ видит
+    } else if (type == PL_SEQ_LOCK && len == 5) {
+        pl_model_seq_lock(m, payload[0], payload[1], payload[2], payload[3], payload[4]);
     } else {
         return;
     }
@@ -445,8 +447,24 @@ int pl_model_seq_dup(pl_model_t *m, int synth, int pat)
     int copy_n = new_len - old_len;
     for (int i = 0; i < copy_n; i++) {
         m->seq[synth].pat[pat][old_len + i] = m->seq[synth].pat[pat][i % old_len];
+        m->seq_has_lock[synth][pat][old_len + i] = m->seq_has_lock[synth][pat][i % old_len];
     }
     m->seq[synth].len[pat] = (uint8_t)new_len;
+    return 1;
+}
+
+int pl_model_seq_lock(pl_model_t *m, int synth, int pat, int step, int enc, int val)
+{
+    if (synth < 0 || synth >= PL_SEQ_SYNTHS || pat < 0 || pat >= PL_SEQ_PATS || step < 0 || step >= PL_SEQ_STEPS || enc >= PL_KNOBS) {
+        return 0;
+    }
+    if (val == 0xFF) {
+        if (m->seq_has_lock[synth][pat][step] > 0) {
+            m->seq_has_lock[synth][pat][step]--;
+        }
+    } else {
+        m->seq_has_lock[synth][pat][step] = 1;
+    }
     return 1;
 }
 

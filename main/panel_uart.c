@@ -363,7 +363,7 @@ static void link_task(void *arg)
                         xQueueOverwrite(s_petri_q, &pf); // синту нужна только последняя
                         s_petri_count++;
                     }
-                } else if (((type >= PL_SEQ_STEP && type <= PL_SEQ_BPM) || type == PL_SEQ_SCALE || type == PL_SEQ_LEN || type == PL_SEQ_DIV || type == PL_SEQ_DUP || type == PL_LAYER_ROUTE) && len <= PANEL_SEQ_MAX) {
+                } else if (((type >= PL_SEQ_STEP && type <= PL_SEQ_BPM) || type == PL_SEQ_SCALE || type == PL_SEQ_LEN || type == PL_SEQ_DIV || type == PL_SEQ_DUP || type == PL_LAYER_ROUTE || type == PL_SEQ_LOCK || type == PL_SEQ_HOLD) && len <= PANEL_SEQ_MAX) {
                     seq_frame_t f = {.type = type};
                     memcpy(f.p, p, len);
                     xQueueSend(s_seq_q, &f, 0);
@@ -381,11 +381,21 @@ static void link_task(void *arg)
                 got = pl_rx_next(&rx, &type, &p, &len);
             }
         }
+        uint8_t l_synth, l_pat, l_step, l_enc, l_val;
+        while (acid_link_lock_take((acid_link_t *)s_link, &l_synth, &l_pat, &l_step, &l_enc, &l_val)) {
+            uint8_t lbuf[5];
+            if (pl_pack_seq_lock(lbuf, l_synth, l_pat, l_step, l_enc, l_val) == 5) {
+                send(PL_SEQ_LOCK, lbuf, 5);
+            }
+        }
         unsigned due = __atomic_exchange_n(&s_custom_due, 0, __ATOMIC_RELAXED);
         unsigned mdue = __atomic_exchange_n(&s_mod_due, 0, __ATOMIC_RELAXED);
         static int s_chunk_synth = -1;
         static int s_chunk_pat = 0;
         static int s_chunk_offset = 0;
+        static int s_lock_synth = -1;
+        static int s_lock_pat = 0;
+        static int s_lock_step = 0;
         if (s_snapshot_due) {
             s_snapshot_due = 0;
             send_snapshot();
@@ -404,6 +414,9 @@ static void link_task(void *arg)
             s_chunk_synth = 0;
             s_chunk_pat = 0;
             s_chunk_offset = 0;
+            s_lock_synth = 0;
+            s_lock_pat = 0;
+            s_lock_step = 0;
             for (int k = 0; s_gpat && k < PL_GRIDS_USER; k++) {
                 pl_grids_pat_frame_t fr = {.slot = (uint8_t)k, .pat = s_gpat[k]};
                 send(PL_GRIDS_PAT, &fr, sizeof fr);
@@ -438,6 +451,33 @@ static void link_task(void *arg)
                         s_chunk_synth++;
                         if (s_chunk_synth >= ACID_SEQ_SYNTHS) {
                             s_chunk_synth = -1;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (s_lock_synth >= 0) {
+            int sent_locks = 0;
+            while (sent_locks < 4 && s_lock_synth < ACID_SEQ_SYNTHS) {
+                acid_seq_lock_t locks[ACID_SEQ_LOCKS_PER_STEP];
+                int nlocks = acid_seq_step_locks(s_seq, s_lock_synth, s_lock_pat, s_lock_step, locks);
+                for (int i = 0; i < nlocks && sent_locks < 4; i++) {
+                    uint8_t lbuf[5];
+                    if (pl_pack_seq_lock(lbuf, s_lock_synth, s_lock_pat, s_lock_step, locks[i].enc, locks[i].val) == 5) {
+                        send(PL_SEQ_LOCK, lbuf, 5);
+                        sent_locks++;
+                    }
+                }
+                s_lock_step++;
+                if (s_lock_step >= ACID_SEQ_STEPS) {
+                    s_lock_step = 0;
+                    s_lock_pat++;
+                    if (s_lock_pat >= ACID_SEQ_PATS) {
+                        s_lock_pat = 0;
+                        s_lock_synth++;
+                        if (s_lock_synth >= ACID_SEQ_SYNTHS) {
+                            s_lock_synth = -1;
                             break;
                         }
                     }

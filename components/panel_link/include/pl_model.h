@@ -39,6 +39,7 @@ typedef struct {
     int grids_step; // шаг паттерна Grids 0..31, -1 - нет данных или стоит
     pl_seq_dump_t seq[PL_SEQ_SYNTHS]; // секвенсеры синтов: копия с синта и свои правки
     pl_seq_pos_t seq_pos[PL_SEQ_SYNTHS];
+    uint8_t seq_has_lock[PL_SEQ_SYNTHS][PL_SEQ_PATS][PL_SEQ_STEPS];
     int seq_have; // бит синта: дамп пришёл
     pl_grids_pat_t gpat[PL_GRIDS_USER]; // свои рисунки Grids: копия с синта и свои правки
     int gpat_have;                      // бит слота: рисунок пришёл
@@ -83,6 +84,7 @@ int pl_model_seq_row(pl_model_t *m, int synth, int row, const uint8_t cell[PL_SE
 int pl_model_seq_ctrl(pl_model_t *m, int synth, int run, int edit); // run PL_SEQ_KEEP - как есть
 int pl_model_seq_bpm(pl_model_t *m, int bpm); // общий у обоих синтов, 60..200
 int pl_model_seq_dup(pl_model_t *m, int synth, int pat);
+int pl_model_seq_lock(pl_model_t *m, int synth, int pat, int step, int enc, int val);
 // Свои рисунки Grids: правка своей копии сразу, не дожидаясь синта. 0 - рисунок ещё не пришёл или вне границ.
 int pl_model_grids_cell(pl_model_t *m, int slot, int part, int step, int lv);
 int pl_model_grids_pat(pl_model_t *m, int slot, const pl_grids_pat_t *pat);

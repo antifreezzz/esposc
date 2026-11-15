@@ -265,6 +265,12 @@ TEST(test_synth_and_route_toolbar)
     CHECK(!pl_seq_rect(PL_SEQ_PATTERN, PL_ST_ROUTE1, 0, 0, &x, &y, &w, &h));
 }
 
+TEST(test_brush_lock_exists)
+{
+    CHECK(PL_SEQ_BRUSH_LOCK >= 0);
+    CHECK(PL_SEQ_BRUSHES == 6);
+}
+
 
 
 int main(void)
@@ -282,6 +288,7 @@ int main(void)
     RUN(test_brush_retrig_cycles);
     RUN(test_page_nav_toolbar);
     RUN(test_synth_and_route_toolbar);
+    RUN(test_brush_lock_exists);
     TEST_MAIN_END();
 }
 

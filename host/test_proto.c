@@ -324,6 +324,18 @@ TEST(test_layer_route_proto)
     CHECK(got_pl[0] == 0 && got_pl[1] == 3);
 }
 
+TEST(test_seq_lock_hold_pack)
+{
+    uint8_t buf[5];
+    int n1 = pl_pack_seq_lock(buf, 0, 1, 10, 2, 64);
+    CHECK(n1 == 5);
+    CHECK(buf[0] == 0 && buf[1] == 1 && buf[2] == 10 && buf[3] == 2 && buf[4] == 64);
+
+    int n2 = pl_pack_seq_hold(buf, 1, 3, 15);
+    CHECK(n2 == 3);
+    CHECK(buf[0] == 1 && buf[1] == 3 && buf[2] == 15);
+}
+
 
 int main(void)
 {
@@ -344,6 +356,7 @@ int main(void)
     RUN(test_seq_frames);
     RUN(test_mod_frames);
     RUN(test_layer_route_proto);
+    RUN(test_seq_lock_hold_pack);
     TEST_MAIN_END();
 }
 

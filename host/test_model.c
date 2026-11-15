@@ -540,6 +540,20 @@ TEST(test_model_layer_route)
     CHECK(m.layer_route[1] == 4);
 }
 
+TEST(test_model_seq_lock)
+{
+    pl_model_init(&m);
+    static pl_snapshot_t s;
+    pl_model_apply(&m, PL_SNAPSHOT, (const uint8_t *)&s, sizeof s, 0);
+    uint8_t payload[5] = {0, 0, 5, 2, 77};
+    pl_model_apply(&m, PL_SEQ_LOCK, payload, 5, 10);
+    CHECK(m.seq_has_lock[0][0][5] == 1);
+
+    uint8_t payload_rem[5] = {0, 0, 5, 2, 0xFF};
+    pl_model_apply(&m, PL_SEQ_LOCK, payload_rem, 5, 20);
+    CHECK(m.seq_has_lock[0][0][5] == 0);
+}
+
 int main(void)
 {
     RUN(test_mod_frame_applied);
@@ -573,6 +587,7 @@ int main(void)
     RUN(test_seq_dump_pos_and_local_edits);
     RUN(test_pitch_local_set);
     RUN(test_model_layer_route);
+    RUN(test_model_seq_lock);
     TEST_MAIN_END();
 }
 

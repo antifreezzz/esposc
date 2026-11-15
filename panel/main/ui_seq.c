@@ -39,7 +39,7 @@ static int cur_pages(const pl_seq_dump_t *d)
     return d ? (d->len[d->edit] - 1) / 16 + 1 : 1;
 }
 
-static const char *const BRUSH[PL_SEQ_BRUSHES] = {"NOTE", "ACC", "SLIDE", "OCT", "RTG"};
+static const char *const BRUSH[PL_SEQ_BRUSHES] = {"NOTE", "ACC", "SLIDE", "OCT", "RTG", "LOCK"};
 // Лад такта: TONAL - со страницы 9, дальше лады её SCALE.
 static const char *const SCALE[PL_SEQ_SCALES] = {"TONAL", "CHROM", "MAJOR", "MINOR", "DORIAN",
                                                  "PHRYG", "MIXO",  "HMIN",  "PENTA"};

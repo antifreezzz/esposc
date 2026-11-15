@@ -71,6 +71,8 @@ static int payload_len(uint8_t type)
     case PL_MOD_EDIT: return (int)sizeof(pl_mod_edit_t);
     case PL_MOD_POS: return PL_MOD_POS_LEN;
     case PL_LAYER_ROUTE: return 2;
+    case PL_SEQ_LOCK: return 5;
+    case PL_SEQ_HOLD: return 3;
     default: return -1;
     }
 }
@@ -101,12 +103,22 @@ int pl_pack_layer_route(uint8_t *out, int layer_idx, int route)
     return 2;
 }
 
-
-int pl_pack_seq_dup(uint8_t *out, int synth, int pat)
+int pl_pack_seq_lock(uint8_t *out, int synth, int pat, int step, int enc, int val)
 {
     out[0] = (uint8_t)synth;
     out[1] = (uint8_t)pat;
-    return 2;
+    out[2] = (uint8_t)step;
+    out[3] = (uint8_t)enc;
+    out[4] = (uint8_t)val;
+    return 5;
+}
+
+int pl_pack_seq_hold(uint8_t *out, int synth, int pat, int step)
+{
+    out[0] = (uint8_t)synth;
+    out[1] = (uint8_t)pat;
+    out[2] = (uint8_t)step;
+    return 3;
 }
 
 void pl_rx_init(pl_rx_t *r)

@@ -233,6 +233,8 @@ static void seq_frames(void)
             break;
         case PL_SEQ_BPM: acid_seq_set_bpm(&s_seq, p[0]); break;
         case PL_SEQ_DUP: acid_seq_dup_pat(&s_seq, p[0], p[1]); break;
+        case PL_SEQ_LOCK: acid_seq_set_lock(&s_seq, p[0], p[1], p[2], p[3], p[4]); break;
+        case PL_SEQ_HOLD: acid_link_seq_hold(&s_link, p[0], p[1], p[2]); break;
         case PL_LAYER_ROUTE:
             if (p[0] < 2 && p[1] < ACID_ROUTES) {
                 acid_synth_set_route(&s_synth, p[0], p[1]);
@@ -380,6 +382,7 @@ static void enter_mode(int live, const uint8_t *blob, int blob_ok)
     acid_link_init(&s_link);
     acid_link_use_custom(&s_link, &s_custom);
     acid_link_use_mod(&s_link, &s_mod);
+    acid_link_use_seq(&s_link, &s_seq);
     if (s_drone) {
         acid_synth_set_drone(&s_synth, 1);
         if (!live) {
