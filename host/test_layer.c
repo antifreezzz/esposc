@@ -360,10 +360,15 @@ TEST(test_flexible_routing_api)
     init2();
     CHECK(acid_synth_route(&b, 0) == ACID_ROUTE_LAYER_S1);
     CHECK(acid_synth_route(&b, 1) == ACID_ROUTE_LAYER_S2);
+    acid_synth_take_save(&b);
     acid_synth_set_route(&b, 0, ACID_ROUTE_OWN_TRACK);
     CHECK(acid_synth_route(&b, 0) == ACID_ROUTE_OWN_TRACK);
+    CHECK(acid_synth_take_save(&b) == 1);
+    acid_synth_set_route(&b, 0, ACID_ROUTE_OWN_TRACK);
+    CHECK(acid_synth_take_save(&b) == 0);
     acid_synth_set_route(&b, 1, ACID_ROUTE_DUO_S1);
     CHECK(acid_synth_route(&b, 1) == ACID_ROUTE_DUO_S1);
+    CHECK(acid_synth_take_save(&b) == 1);
 }
 
 TEST(test_route_own_track)
@@ -376,6 +381,31 @@ TEST(test_route_own_track)
     CHECK(b.layer[0].nheld == 1 && b.slot[0].nheld == 0);
     acid_midi_event_t off = {ACID_MIDI_NOTE_OFF, 6, 60, 0};
     acid_synth_midi(&b, &off);
+}
+
+TEST(test_own_track_enable_preserves_held)
+{
+    init2();
+    acid_synth_set_route(&b, 0, ACID_ROUTE_OWN_TRACK);
+    CHECK(acid_synth_route(&b, 0) == ACID_ROUTE_OWN_TRACK);
+
+    // Нота на слоте 0 (канал 4)
+    acid_midi_event_t e1 = {ACID_MIDI_NOTE_ON, 4, 45, 90};
+    acid_synth_midi(&b, &e1);
+    CHECK(b.slot[0].nheld == 1 && b.slot[0].held[0] == 45);
+
+    // Нота на слое 0 через его собственный трек (канал 6)
+    acid_midi_event_t e2 = {ACID_MIDI_NOTE_ON, 6, 60, 90};
+    acid_synth_midi(&b, &e2);
+    CHECK(b.layer[0].nheld == 1 && b.layer[0].held[0] == 60);
+
+    // Слой пока выключен (ACID_LAYER_OFF)
+    CHECK(b.layer[0].type == ACID_LAYER_OFF);
+
+    // Включаем слой 0: не должен перезаписывать свои ноты нотами слота 0
+    acid_synth_set_knob(&b, ACID_PAGE_LAYER1, 1, 0);
+    CHECK(b.layer[0].nheld == 1 && b.layer[0].held[0] == 60);
+    CHECK(b.slot[0].nheld == 1 && b.slot[0].held[0] == 45);
 }
 
 TEST(test_route_duo)
@@ -394,6 +424,7 @@ int main(void)
 {
     RUN(test_flexible_routing_api);
     RUN(test_route_own_track);
+    RUN(test_own_track_enable_preserves_held);
     RUN(test_route_duo);
     RUN(test_layer1_rendered_apart);
     RUN(test_layer2_rendered_apart);

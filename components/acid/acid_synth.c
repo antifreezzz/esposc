@@ -182,6 +182,7 @@ void acid_synth_set_route(acid_synth_t *s, int layer_idx, int route)
         lv->nheld = 0;
         lv->pend_note = -1;
         lv->gliding = 0;
+        s->save = 1;
     }
 }
 
@@ -966,7 +967,8 @@ static void layer_sync(acid_slot_t *lv, const acid_slot_t *v)
 static void page_synth(acid_synth_t *s, acid_slot_t *sl, int slot, int v, int layer)
 {
     if (slot == TYPE_ENC) {
-        if (layer && v < ACID_TYPES && v != ACID_TYPE_PETRI && sl->type == ACID_LAYER_OFF && sl->fade == 0) {
+        if (layer && v < ACID_TYPES && v != ACID_TYPE_PETRI && sl->type == ACID_LAYER_OFF && sl->fade == 0 &&
+            s->layer_route[sl->idx] != ACID_ROUTE_OWN_TRACK) {
             layer_sync(sl, &s->slot[sl->idx]);
         }
         if (v < ACID_TYPES + layer && !(layer && v == ACID_TYPE_PETRI)) {
@@ -1656,11 +1658,13 @@ static void seq_notes(acid_synth_t *s, const acid_seq_ev_t *ev, int n)
         int duo = (s->layer_route[0] == (idx == 0 ? ACID_ROUTE_DUO_S1 : ACID_ROUTE_DUO_S2)) ||
                   (s->layer_route[1] == (idx == 0 ? ACID_ROUTE_DUO_S1 : ACID_ROUTE_DUO_S2));
         if (ev[i].on == 2) {
-            seq_slide_to(s, &s->slot[idx], ev[i].slide_note, ev[i].slide_ticks);
-            if (duo && s->duo_last_voice[idx] >= 0) {
-                acid_slot_t *v = s->duo_last_voice[idx] == 0 ? &s->slot[idx] : (s->duo_last_voice[idx] == 1 ? &s->layer[0] : &s->layer[1]);
-                seq_slide_to(s, v, ev[i].slide_note, ev[i].slide_ticks);
+            if (duo) {
+                if (s->duo_last_voice[idx] >= 0) {
+                    acid_slot_t *v = s->duo_last_voice[idx] == 0 ? &s->slot[idx] : (s->duo_last_voice[idx] == 1 ? &s->layer[0] : &s->layer[1]);
+                    seq_slide_to(s, v, ev[i].slide_note, ev[i].slide_ticks);
+                }
             } else {
+                seq_slide_to(s, &s->slot[idx], ev[i].slide_note, ev[i].slide_ticks);
                 for (int k = 0; k < ACID_SLOTS; k++) {
                     if (s->layer_route[k] == (idx == 0 ? ACID_ROUTE_LAYER_S1 : ACID_ROUTE_LAYER_S2)) {
                         seq_slide_to(s, &s->layer[k], ev[i].slide_note, ev[i].slide_ticks);
@@ -1672,17 +1676,19 @@ static void seq_notes(acid_synth_t *s, const acid_seq_ev_t *ev, int n)
         if (ev[i].on || s->drone) {
             synth_note(s, idx, ev[i].on, note, ev[i].vel);
             if (ev[i].on) {
-                seq_rtg_gate(s, &s->slot[idx], ev[i].rtg_ticks);
-                if (ev[i].slide_ticks > 0) {
-                    seq_slide_to(s, &s->slot[idx], ev[i].slide_note, ev[i].slide_ticks);
-                }
-                if (duo && s->duo_last_voice[idx] >= 0) {
-                    acid_slot_t *v = s->duo_last_voice[idx] == 0 ? &s->slot[idx] : (s->duo_last_voice[idx] == 1 ? &s->layer[0] : &s->layer[1]);
-                    seq_rtg_gate(s, v, ev[i].rtg_ticks);
-                    if (ev[i].slide_ticks > 0) {
-                        seq_slide_to(s, v, ev[i].slide_note, ev[i].slide_ticks);
+                if (duo) {
+                    if (s->duo_last_voice[idx] >= 0) {
+                        acid_slot_t *v = s->duo_last_voice[idx] == 0 ? &s->slot[idx] : (s->duo_last_voice[idx] == 1 ? &s->layer[0] : &s->layer[1]);
+                        seq_rtg_gate(s, v, ev[i].rtg_ticks);
+                        if (ev[i].slide_ticks > 0) {
+                            seq_slide_to(s, v, ev[i].slide_note, ev[i].slide_ticks);
+                        }
                     }
                 } else {
+                    seq_rtg_gate(s, &s->slot[idx], ev[i].rtg_ticks);
+                    if (ev[i].slide_ticks > 0) {
+                        seq_slide_to(s, &s->slot[idx], ev[i].slide_note, ev[i].slide_ticks);
+                    }
                     for (int k = 0; k < ACID_SLOTS; k++) {
                         if (s->layer_route[k] == (idx == 0 ? ACID_ROUTE_LAYER_S1 : ACID_ROUTE_LAYER_S2)) {
                             seq_rtg_gate(s, &s->layer[k], ev[i].rtg_ticks);

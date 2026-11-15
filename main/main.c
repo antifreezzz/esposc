@@ -211,6 +211,15 @@ static void custom_and_scenes(void)
     }
 }
 
+static inline int seq_run_mask(const acid_seq_t *seq)
+{
+    int mask = 0;
+    for (int i = 0; i < ACID_SEQ_SYNTHS; i++) {
+        mask |= (seq->t[i].run ? 1 : 0) << i;
+    }
+    return mask;
+}
+
 // Правки секвенсера с панели: в фазе событий, как ручки. Такты и песня пишутся во всех режимах (и в демо),
 // ▶/■ - только где секвенсер играет (СЕКВ и live).
 static void seq_frames(void)
@@ -239,7 +248,7 @@ static void seq_frames(void)
             if (p[0] < 2 && p[1] < ACID_ROUTES) {
                 acid_synth_set_route(&s_synth, p[0], p[1]);
             }
-            break;
+            continue;
         default: break;
         }
         s_seq_save = 1;
@@ -289,7 +298,7 @@ static void render_block(float *l, float *r)
             // Свой клок секвенсера: в режиме СЕКВ всегда, с BSP - пока его клок молчит. Считает каждый кусок:
             // молчание BSP отсчитывается и при стоящем секвенсере.
             int n = acid_seq_clk_run(&s_seq_clk, s_seq.bpm, CHUNK, SR);
-            if (s_seq_mode || (s_live && (s_seq.t[0].run || s_seq.t[1].run))) {
+            if (s_seq_mode || (s_live && seq_run_mask(&s_seq))) {
                 for (; n > 0; n--) {
                     acid_midi_event_t clk = {.type = ACID_MIDI_CLOCK};
                     acid_synth_midi(&s_synth, &clk);
@@ -502,7 +511,7 @@ static void synth_task(void *arg)
     }
     int custom_pending = 0, scene_pending = 0, mod_pending = 0;
     int gpat_pending = 0;
-    int seq_pending = 0, last_seq_run = s_seq.t[0].run | s_seq.t[1].run << 1;
+    int seq_pending = 0, last_seq_run = seq_run_mask(&s_seq);
     uint8_t mode;
     if (!BENCH && store_load(STORE_MODE, &mode, 1) == 1 && mode <= MODE_SEQ) {
         s_demo_song = mode; // режим без BSP, выбранный тапом по статусу
@@ -602,7 +611,7 @@ static void synth_task(void *arg)
         custom_pending |= s_custom.save;
         mod_pending |= acid_mod_take_save(&s_mod);
         // Секвенсер: правки с панели и смена ▶ (Stop BSP тоже) - во flash, run переживает выключение.
-        int seq_run = s_seq.t[0].run | s_seq.t[1].run << 1;
+        int seq_run = seq_run_mask(&s_seq);
         seq_pending |= s_seq_save || seq_run != last_seq_run;
         s_seq_save = 0;
         gpat_pending |= s_gpat_save;

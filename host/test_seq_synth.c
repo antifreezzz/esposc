@@ -281,6 +281,86 @@ TEST(test_seq_param_locks_with_mod)
     ev(ACID_MIDI_STOP, 0, 0, 0);
 }
 
+TEST(test_duo_seq_slide_keeps_held_pitch)
+{
+    setup();
+    acid_synth_set_route(&s, 0, ACID_ROUTE_DUO_S1);
+    acid_synth_set_knob(&s, ACID_PAGE_LAYER1, 1, 0); // включаем слой 1 (тип 0)
+
+    // Удерживаем ноту C2 (36) через BSP (канал 4 = синт 1) на слоте 0
+    ev(ACID_MIDI_NOTE_ON, 4, 36, 100);
+    render(TICK_SAMPLES);
+    CHECK(s.slot[0].nheld == 1 && s.slot[0].held[0] == 36);
+    float held_pitch = s.slot[0].pitch_log2;
+
+    // Секвенсер синта 1:
+    // шаг 0: D2 со SLIDE к шагу 5 (шаги 1..4 пустые, on == 1 + slide)
+    // шаг 5: C3
+    acid_seq_set_step(&q, 0, 0, 0, 1 | ACID_SEQ_SLIDE);
+    acid_seq_set_step(&q, 0, 0, 5, 0 | ACID_SEQ_UP);
+    acid_synth_use_seq(&s, &q);
+
+    ev(ACID_MIDI_START, 0, 0, 0);
+    acid_synth_seq_run(&s, 0, 1);
+    ev(ACID_MIDI_CLOCK, 0, 0, 0); // шаг 0, тик 0: on == 1 + slide
+
+    // Нота ушла во второй голос Duo (layer[0]), slot[0] остаётся на C2 и не скользит
+    CHECK(s.slot[0].nheld == 1 && s.layer[0].nheld == 1);
+    CHECK(s.duo_last_voice[0] == 1);
+    CHECK(s.layer[0].gliding == 1);
+    CHECK(s.slot[0].gliding == 0);
+    CHECK(fabsf(s.slot[0].pitch_log2 - held_pitch) < 1e-5f);
+
+    // Середина пути слайда: целевой голос скользит, удерживаемый держит высоту
+    render(TICK_SAMPLES);
+    ticks(14);
+    CHECK(s.layer[0].gliding == 1);
+    CHECK(s.slot[0].gliding == 0);
+    CHECK(fabsf(s.slot[0].pitch_log2 - held_pitch) < 1e-5f);
+
+    ev(ACID_MIDI_STOP, 0, 0, 0);
+    ev(ACID_MIDI_NOTE_OFF, 4, 36, 0);
+}
+
+TEST(test_duo_seq_slide_on2_keeps_held_pitch)
+{
+    setup();
+    acid_synth_set_route(&s, 0, ACID_ROUTE_DUO_S1);
+    acid_synth_set_knob(&s, ACID_PAGE_LAYER1, 1, 0);
+
+    // Удерживаем ноту C2 (36) через BSP на слоте 0
+    ev(ACID_MIDI_NOTE_ON, 4, 36, 100);
+    render(TICK_SAMPLES);
+    CHECK(s.slot[0].nheld == 1 && s.slot[0].held[0] == 36);
+    float held_pitch = s.slot[0].pitch_log2;
+
+    // Секвенсер синта 1:
+    // шаг 0: D2 со SLIDE к шагу 1 (та же нота D2)
+    // шаг 1: D2 со SLIDE к шагу 5 (C3) - на шаге 1 note == old, генерируется on == 2 + slide
+    // шаг 5: C3
+    acid_seq_set_step(&q, 0, 0, 0, 1 | ACID_SEQ_SLIDE);
+    acid_seq_set_step(&q, 0, 0, 1, 1 | ACID_SEQ_SLIDE);
+    acid_seq_set_step(&q, 0, 0, 5, 0 | ACID_SEQ_UP);
+    acid_synth_use_seq(&s, &q);
+
+    ev(ACID_MIDI_START, 0, 0, 0);
+    acid_synth_seq_run(&s, 0, 1);
+    ticks(7); // шаг 0 (6 тиков) и шаг 1, тик 0 (on == 2)
+
+    CHECK(s.duo_last_voice[0] == 1);
+    CHECK(s.layer[0].gliding == 1);
+    CHECK(s.slot[0].gliding == 0);
+    CHECK(fabsf(s.slot[0].pitch_log2 - held_pitch) < 1e-5f);
+
+    ticks(10); // едем в слайде
+    CHECK(s.layer[0].gliding == 1);
+    CHECK(s.slot[0].gliding == 0);
+    CHECK(fabsf(s.slot[0].pitch_log2 - held_pitch) < 1e-5f);
+
+    ev(ACID_MIDI_STOP, 0, 0, 0);
+    ev(ACID_MIDI_NOTE_OFF, 4, 36, 0);
+}
+
 int main(void)
 {
     RUN(test_seq_plays_note);
@@ -295,6 +375,8 @@ int main(void)
     RUN(test_retrig_gate);
     RUN(test_slide_step_to_step);
     RUN(test_slide_ticks_speed);
+    RUN(test_duo_seq_slide_keeps_held_pitch);
+    RUN(test_duo_seq_slide_on2_keeps_held_pitch);
     RUN(test_seq_param_locks);
     RUN(test_seq_param_locks_with_mod);
     TEST_MAIN_END();
