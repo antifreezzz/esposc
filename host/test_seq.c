@@ -660,6 +660,63 @@ TEST(test_four_tracks_and_bases)
     CHECK(notes[3] == 48);
 }
 
+TEST(test_seq_param_locks)
+{
+    setup();
+    CHECK(acid_seq_set_lock(&q, 0, 0, 0, 2, 64) == 1);
+    CHECK(acid_seq_set_lock(&q, 0, 0, 0, 2, 80) == 1);
+    acid_seq_lock_t out[ACID_SEQ_LOCKS_PER_STEP];
+    int n = acid_seq_step_locks(&q, 0, 0, 0, out);
+    CHECK(n == 1);
+    CHECK(out[0].step == 0 && out[0].enc == 2 && out[0].val == 80);
+
+    CHECK(acid_seq_set_lock(&q, 0, 0, 0, 2, ACID_SEQ_LOCK_NONE) == 1);
+    CHECK(acid_seq_step_locks(&q, 0, 0, 0, out) == 0);
+
+    CHECK(acid_seq_set_lock(&q, 0, 0, 5, 2, 10) == 1);
+    CHECK(acid_seq_set_lock(&q, 0, 0, 5, 3, 20) == 1);
+    CHECK(acid_seq_set_lock(&q, 0, 0, 5, 4, 30) == 1);
+    CHECK(acid_seq_set_lock(&q, 0, 0, 5, 5, 40) == 1);
+    CHECK(acid_seq_set_lock(&q, 0, 0, 5, 6, 50) == 0);
+
+    acid_seq_clear_step_locks(&q, 0, 0, 5);
+    CHECK(acid_seq_step_locks(&q, 0, 0, 5, out) == 0);
+
+    acid_seq_set_lock(&q, 0, 0, 0, 2, 100);
+    run(0);
+    tick(-1);
+    uint16_t restore_mask = 0;
+    int locks_count = acid_seq_take_locks(&q, 0, out, &restore_mask);
+    CHECK(locks_count == 1);
+    CHECK(out[0].enc == 2 && out[0].val == 100);
+    CHECK(restore_mask == 0);
+
+    tick(-1);
+    locks_count = acid_seq_take_locks(&q, 0, out, &restore_mask);
+    CHECK(locks_count == 0);
+
+    for (int t = 2; t < 6; t++) {
+        tick(-1);
+    }
+    tick(-1);
+    locks_count = acid_seq_take_locks(&q, 0, out, &restore_mask);
+    CHECK(locks_count == 0);
+    CHECK(restore_mask == (1u << 2));
+
+    uint16_t stopped = acid_seq_stop_locks(&q, 0);
+    CHECK(stopped == 0);
+}
+
+TEST(test_seq_dup_pat_locks)
+{
+    setup();
+    acid_seq_set_lock(&q, 0, 0, 2, 5, 42);
+    acid_seq_dup_pat(&q, 0, 0);
+    acid_seq_lock_t out[ACID_SEQ_LOCKS_PER_STEP];
+    CHECK(acid_seq_step_locks(&q, 0, 0, 18, out) == 1);
+    CHECK(out[0].step == 18 && out[0].enc == 5 && out[0].val == 42);
+}
+
 int main(void)
 {
     RUN(test_song_walk);
@@ -698,6 +755,8 @@ int main(void)
     RUN(test_slide_lookahead_limit_64);
     RUN(test_blob_v3_backward_compat);
     RUN(test_four_tracks_and_bases);
+    RUN(test_seq_param_locks);
+    RUN(test_seq_dup_pat_locks);
     TEST_MAIN_END();
 }
 
