@@ -73,6 +73,7 @@ static int payload_len(uint8_t type)
     case PL_LAYER_ROUTE: return 2;
     case PL_SEQ_LOCK: return 5;
     case PL_SEQ_HOLD: return 3;
+    case PL_SEQ_COPY: return 4;
     default: return -1;
     }
 }

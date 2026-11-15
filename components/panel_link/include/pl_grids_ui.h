@@ -43,6 +43,8 @@ enum {
     PL_GED_TRIP,  // сетка 16 / 12T
     PL_GED_COPY,  // скопировать источник, с которого пришли
     PL_GED_CLEAR, // очистить рисунок
+    PL_GED_LEN_DN,
+    PL_GED_LEN_UP,
     PL_GED_CELL,
     PL_GED_IDS
 };

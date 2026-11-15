@@ -596,8 +596,23 @@ TEST(test_model_seq_chunk_resets_locks)
     CHECK(m.seq_lock_mask[0][0][4] == 0);
 }
 
+TEST(test_panel_locks_copy_and_capacity)
+{
+    pl_model_init(&m); m.seq_have = 15;
+    m.seq[0].len[0] = 16;
+    CHECK(pl_model_seq_lock(&m, 0, 0, 255, 2, 90));
+    CHECK(pl_model_seq_lock_value(&m, 0, 0, 255, 2) == 90);
+    CHECK(pl_model_seq_copy_steps(&m, 0, 0, 240, 0, 16));
+    CHECK(pl_model_seq_lock_value(&m, 0, 0, 15, 2) == 90);
+    CHECK(pl_model_seq_dup(&m, 0, 0));
+    CHECK(pl_model_seq_lock_value(&m, 0, 0, 31, 2) == 90);
+    for (int enc = 3; enc < 6; enc++) CHECK(pl_model_seq_lock(&m, 0, 0, 255, enc, 80));
+    CHECK(!pl_model_seq_lock(&m, 0, 0, 255, 6, 80));
+}
+
 int main(void)
 {
+    RUN(test_panel_locks_copy_and_capacity);
     RUN(test_mod_frame_applied);
     RUN(test_mod_frame_wrong_skipped);
     RUN(test_mod_pos_applied);

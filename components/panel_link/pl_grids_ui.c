@@ -135,8 +135,10 @@ static const area_t ED[PL_GED_IDS] = {
     [PL_GED_SLOT] = {88, ED_TOP_Y, 200, ED_TOP_H, 4},
     [PL_GED_BAR] = {296, ED_TOP_Y, 96, ED_TOP_H, 2},
     [PL_GED_TRIP] = {400, ED_TOP_Y, 72, ED_TOP_H, 1},
-    [PL_GED_COPY] = {8, ED_BOT_Y, 260, ED_BOT_H, 1},
-    [PL_GED_CLEAR] = {276, ED_BOT_Y, 196, ED_BOT_H, 1},
+    [PL_GED_COPY] = {8, ED_BOT_Y, 144, ED_BOT_H, 1},
+    [PL_GED_LEN_DN] = {264, ED_BOT_Y, 100, ED_BOT_H, 1},
+    [PL_GED_LEN_UP] = {372, ED_BOT_Y, 100, ED_BOT_H, 1},
+    [PL_GED_CLEAR] = {160, ED_BOT_Y, 96, ED_BOT_H, 1},
 };
 
 int pl_ged_rect(int id, int idx, int *x, int *y, int *w, int *h)

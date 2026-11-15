@@ -135,7 +135,7 @@ TEST(test_cell_grid)
 TEST(test_editor_layout)
 {
     static const int N[PL_GED_IDS] = {[PL_GED_BACK] = 1, [PL_GED_SLOT] = 4, [PL_GED_BAR] = 2, [PL_GED_TRIP] = 1,
-                                      [PL_GED_COPY] = 1, [PL_GED_CLEAR] = 1};
+                                      [PL_GED_LEN_DN] = 1, [PL_GED_LEN_UP] = 1, [PL_GED_COPY] = 1, [PL_GED_CLEAR] = 1};
     int x, y, w, h, arg;
     for (int grid = 0; grid < 2; grid++) {
         for (int id = 1; id < PL_GED_IDS; id++) {

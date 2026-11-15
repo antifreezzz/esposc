@@ -39,6 +39,8 @@ typedef struct {
     int grids_step; // шаг паттерна Grids 0..31, -1 - нет данных или стоит
     pl_seq_dump_t seq[PL_SEQ_SYNTHS]; // секвенсеры синтов: копия с синта и свои правки
     pl_seq_pos_t seq_pos[PL_SEQ_SYNTHS];
+    struct { uint8_t step, enc, val; } seq_locks[PL_SEQ_SYNTHS][PL_SEQ_PATS][64];
+    uint8_t seq_nlocks[PL_SEQ_SYNTHS][PL_SEQ_PATS];
     uint8_t seq_has_lock[PL_SEQ_SYNTHS][PL_SEQ_PATS][PL_SEQ_STEPS];
     uint16_t seq_lock_mask[PL_SEQ_SYNTHS][PL_SEQ_PATS][PL_SEQ_STEPS];
     int seq_have; // бит синта: дамп пришёл
@@ -91,3 +93,7 @@ int pl_model_grids_cell(pl_model_t *m, int slot, int part, int step, int lv);
 int pl_model_grids_pat(pl_model_t *m, int slot, const pl_grids_pat_t *pat);
 int pl_model_layer_route(pl_model_t *m, int layer_idx, int route);
 
+
+int pl_model_seq_lock_value(const pl_model_t *m, int synth, int pat, int step, int enc);
+
+int pl_model_seq_copy_steps(pl_model_t *m, int synth, int pat, int src, int dst, int count);

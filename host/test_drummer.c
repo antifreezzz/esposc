@@ -782,8 +782,24 @@ TEST(test_roll_speed_2x_and_half)
     CHECK(x2_half >= 6 && x6_half >= 1);
 }
 
+TEST(test_user_polymetric_cycle)
+{
+    pl_grids_pat_t user[PL_GRIDS_USER];
+    pl_grids_user_init(user);
+    user[0].len = 7;
+    user[0].lv[0] = 255;
+    setup(0, 0, 127, 0, 0);
+    acid_drummer_use_user(&d, user);
+    acid_drummer_set(&d, DRM_SRC, PL_GRIDS_SRC_USER);
+    for (int i = 0; i < 70; i++) {
+        int n = acid_drummer_step(&d, i % 16, i / 16, h);
+        CHECK(has(h, n, 36) == (i % 7 == 0));
+    }
+}
+
 int main(void)
 {
+    RUN(test_user_polymetric_cycle);
     RUN(test_two_feet);
     RUN(test_off_silent);
     RUN(test_limbs);

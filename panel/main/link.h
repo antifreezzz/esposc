@@ -38,3 +38,5 @@ void link_grids_cell(int slot, int part, int step, int lv);
 void link_grids_pat(int slot, const pl_grids_pat_t *pat);
 void link_layer_route(int layer_idx, int route);
 
+
+void link_seq_copy(int synth, int pat, int src_page, int dst_page);

@@ -31,7 +31,7 @@ static const char *const SLIDER_NAME[SLIDERS] = {"KICK", "SNARE", "HAT", "CHAOS"
 static const char *const PART_NAME[PARTS] = {"K", "S", "H"};
 static const int SEGS[PL_GUI_IDS] = {[PL_GUI_HAT] = 3, [PL_GUI_TIME] = 2, [PL_GUI_EVERY] = 4, [PL_GUI_LEN] = 3};
 static const int ED_N[PL_GED_IDS] = {[PL_GED_BACK] = 1, [PL_GED_SLOT] = 4, [PL_GED_BAR] = 2, [PL_GED_TRIP] = 1,
-                                     [PL_GED_COPY] = 1, [PL_GED_CLEAR] = 1};
+                                     [PL_GED_LEN_DN] = 1, [PL_GED_LEN_UP] = 1, [PL_GED_COPY] = 1, [PL_GED_CLEAR] = 1};
 
 static struct {
     lv_obj_t *box, *on, *on_lbl, *fill, *fill_lbl;
@@ -95,6 +95,8 @@ static void ed_grid_draw(lv_event_t *e)
             if (!pl_ged_cell(g.ed_pat.grid, c, p, &x, &y, &w, &h)) {
                 continue;
             }
+            int active = !g.ed_pat.len || g.ed_drawn_bar * (trip ? 12 : 16) + c < g.ed_pat.len;
+            d.opa = active ? LV_OPA_COVER : LV_OPA_30;
             int lv = g.ed_pat.lv[p * STEPS + g.ed_drawn_bar * 16 + c];
             lv_area_t a = {base.x1 + x - ox, base.y1 + y - oy, base.x1 + x - ox + w - 1, base.y1 + y - oy + h - 1};
             d.color = lv_color_hex(c % beat == 0 ? C_BEAT : C_CELL);
@@ -141,6 +143,7 @@ static void ed_build(void)
                                                     [PL_GED_SLOT] = {"U1", "U2", "U3", "U4"},
                                                     [PL_GED_BAR] = {"BAR 1", "BAR 2"},
                                                     [PL_GED_TRIP] = {"16"},
+                                                    [PL_GED_LEN_DN] = {"LEN -"}, [PL_GED_LEN_UP] = {"LEN +"},
                                                     [PL_GED_COPY] = {"COPY"},
                                                     [PL_GED_CLEAR] = {"CLEAR"}};
     g.ed = ui_box(g.box, 0, 0, UI_W, UI_WORK_H, C_BG);
@@ -274,6 +277,10 @@ static void ed_draw(const pl_model_t *m)
     static const uint8_t none[16];
     char buf[12], text[24];
     const pl_grids_pat_t *pat = &m->gpat[g.ed_slot];
+    int length = pat->len ? pat->len : pat->grid ? 24 : 32;
+    snprintf(text, sizeof text, "- %d ST", length);
+    ui_text(g.ed_lbl[PL_GED_LEN_DN][0], text);
+    ui_text(g.ed_lbl[PL_GED_LEN_UP][0], "LEN +");
     int slot = g.ed_slot, bar = g.ed_bar, from = g.ed_from, trip = pat->grid == PL_GRIDS_12T;
     if (slot != g.ed_drawn_slot) {
         for (int i = 0; i < PL_GRIDS_USER; i++) {
@@ -466,8 +473,16 @@ static void ed_press(pl_model_t *m, int x0, int y0)
     case PL_GED_BAR:
         g.ed_bar = arg;
         break;
+    case PL_GED_LEN_DN:
+    case PL_GED_LEN_UP: {
+        int length = pat.len ? pat.len : pat.grid ? 24 : 32;
+        length += pl_ged_at(pat.grid, x0, y0, &arg) == PL_GED_LEN_UP ? 1 : -1;
+        if (length >= 1 && length <= (pat.grid ? 24 : 32)) { pat.len = length; put_pat(m, slot, &pat); }
+        break;
+    }
     case PL_GED_TRIP:
         pat.grid = pat.grid == PL_GRIDS_12T ? PL_GRIDS_16 : PL_GRIDS_12T;
+        if (pat.len > (pat.grid ? 24 : 32)) pat.len = 0;
         put_pat(m, slot, &pat);
         break;
     case PL_GED_COPY:

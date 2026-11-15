@@ -46,7 +46,8 @@ typedef struct {
     uint8_t defer_q[ACID_LINK_DEFER];
     int dq_head, dq_n;
     acid_seq_t *seq;
-    uint8_t hold_synth, hold_pat, hold_step;
+    uint8_t hold_synth, hold_pat;
+    int16_t hold_step;
     uint8_t lock_pend, lock_synth, lock_pat, lock_step, lock_enc, lock_val;
 } acid_link_t;
 

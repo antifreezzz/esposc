@@ -361,8 +361,27 @@ TEST(test_duo_seq_slide_on2_keeps_held_pitch)
     ev(ACID_MIDI_NOTE_OFF, 4, 36, 0);
 }
 
+TEST(test_lock_save_base_and_manual_edit)
+{
+    setup();
+    acid_synth_set_knob(&s, 6, 2, 40);
+    acid_seq_lock_t lock = {0, 2, 110};
+    acid_synth_seq_locks(&s, 0, &lock, 1, 0);
+    s.save = 0;
+    acid_synth_set_knob(&s, 6, 2, 50);
+    CHECK(s.save == 1);
+    CHECK(s.lock_base[0][2] == 50);
+    static uint8_t blob[ACID_SYNTH_BLOB];
+    CHECK(acid_synth_export(&s, blob, sizeof blob) == sizeof blob);
+    acid_synth_seq_locks(&s, 0, NULL, 0, 1u << 2);
+    CHECK(acid_synth_knob(&s, 6, 2) == 50);
+    CHECK(acid_synth_import(&s, blob, sizeof blob));
+    CHECK(acid_synth_knob(&s, 6, 2) == 50);
+}
+
 int main(void)
 {
+    RUN(test_lock_save_base_and_manual_edit);
     RUN(test_seq_plays_note);
     RUN(test_no_seq_no_notes);
     RUN(test_bsp_other_note_keeps_seq);

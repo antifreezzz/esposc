@@ -175,8 +175,7 @@ void link_seq_dup(int synth, int pat)
 void link_seq_hold(int synth, int pat, int step, int hold)
 {
     uint8_t p[3];
-    int s = hold ? step : 0xFF;
-    int n = pl_pack_seq_hold(p, synth, pat, s);
+    int n = pl_pack_seq_hold(p, hold ? synth : 0xFF, pat, step);
     if (n > 0) {
         send(PL_SEQ_HOLD, p, (size_t)n);
     }
@@ -211,3 +210,9 @@ void link_layer_route(int layer_idx, int route)
     }
 }
 
+
+void link_seq_copy(int synth, int pat, int src_page, int dst_page)
+{
+    uint8_t p[4] = {synth, pat, src_page, dst_page};
+    send(PL_SEQ_COPY, p, sizeof p);
+}

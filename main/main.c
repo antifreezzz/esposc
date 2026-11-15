@@ -230,7 +230,7 @@ static void seq_frames(void)
         case PL_SEQ_STEP: acid_seq_set_step(&s_seq, p[0], p[1], p[2], p[3]); break;
         case PL_SEQ_OCT: acid_seq_set_oct(&s_seq, p[0], p[1], p[2] - 2); break;
         case PL_SEQ_SCALE: acid_seq_set_scale(&s_seq, p[0], p[1], p[2]); break;
-        case PL_SEQ_LEN: acid_seq_set_len(&s_seq, p[0], p[1], p[2]); break;
+        case PL_SEQ_LEN: acid_seq_set_len(&s_seq, p[0], p[1], p[2] ? p[2] : 256); break;
         case PL_SEQ_DIV: acid_seq_set_div(&s_seq, p[0], p[1], p[2]); break;
         case PL_SEQ_ROW: acid_seq_set_row(&s_seq, p[0], p[1], p + 2, p[2 + ACID_SEQ_CELLS]); break;
         case PL_SEQ_CTRL:
@@ -241,9 +241,10 @@ static void seq_frames(void)
             panel_uart_seq_pos_due(); // ▶ в демо синт не взял: панель должна увидеть настоящий run
             break;
         case PL_SEQ_BPM: acid_seq_set_bpm(&s_seq, p[0]); break;
+        case PL_SEQ_COPY: acid_seq_copy_steps(&s_seq, p[0], p[1], p[2] * 16, p[3] * 16, 16); break;
         case PL_SEQ_DUP: acid_seq_dup_pat(&s_seq, p[0], p[1]); break;
         case PL_SEQ_LOCK: acid_seq_set_lock(&s_seq, p[0], p[1], p[2], p[3], p[4]); break;
-        case PL_SEQ_HOLD: acid_link_seq_hold(&s_link, p[0], p[1], p[2]); break;
+        case PL_SEQ_HOLD: acid_link_seq_hold(&s_link, p[0], p[1], p[2]); continue;
         case PL_LAYER_ROUTE:
             if (p[0] < 2 && p[1] < ACID_ROUTES) {
                 acid_synth_set_route(&s_synth, p[0], p[1]);

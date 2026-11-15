@@ -596,8 +596,12 @@ TEST(test_link_seq_hold_and_lock_capture)
     CHECK(acid_seq_step_locks(&q, 0, 0, 5, locks) == 1);
     CHECK(locks[0].enc == 2 && locks[0].val == 85);
 
-    // Отпускание шага (0xFF) снимает удержание: последующий поворот энкодера не создаёт лок
-    acid_link_seq_hold(&l, 0, 0, 0xFF);
+    // Шаг 255 доступен; недопустимая дорожка завершает запись.
+    acid_link_seq_hold(&l, 0, 0, 255);
+    bsp(3, 86);
+    CHECK(acid_link_lock_take(&l, &synth, &pat, &step, &enc, &val) == 1);
+    CHECK(step == 255);
+    acid_link_seq_hold(&l, -1, 0, 0);
     bsp(3, 90);
     CHECK(acid_link_lock_take(&l, &synth, &pat, &step, &enc, &val) == 0);
 }

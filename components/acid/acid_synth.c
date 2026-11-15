@@ -973,6 +973,8 @@ static void page_synth(acid_synth_t *s, acid_slot_t *sl, int slot, int v, int la
         }
         if (v < ACID_TYPES + layer && !(layer && v == ACID_TYPE_PETRI)) {
             if (v != sl->sel_type) {
+                int track = (layer ? ACID_SLOTS : 0) + sl->idx;
+                acid_synth_seq_locks(s, track, NULL, 0, s->lock_mask[track]);
                 int p = (layer ? ACID_PAGE_LAYER1 : PAGE_SYNTH1) + sl->idx;
                 for (int e = TYPE_ENC + 1; e < ACID_KNOBS; e++) {
                     if (s->mod_mask[p] & (1u << e)) {
@@ -1134,6 +1136,15 @@ static void grids_play(acid_synth_t *s, int step, uint32_t bar)
     }
     s->grids_hits += (uint32_t)n;
     s->grids_step = s->drummer.knob[DRM_ON] ? (int)(bar & 1) * ACID_BEAT_STEPS + step : -1;
+    int src = s->drummer.knob[DRM_SRC];
+    if (s->grids_step >= 0 && s->drummer.user && src >= PL_GRIDS_SRC_USER && src < PL_GRIDS_SRCS) {
+        const pl_grids_pat_t *pat = &s->drummer.user[src - PL_GRIDS_SRC_USER];
+        if (pat->len) {
+            int steps = pat->grid ? 12 : 16;
+            int at = (int)((bar * (uint32_t)steps + step) % pat->len);
+            s->grids_step = pat->grid ? at / 12 * 16 + at % 12 : at;
+        }
+    }
 }
 
 // Индекс слота синта или слоя (0..3) по странице, -1 - не синт и не слой.
@@ -1153,6 +1164,7 @@ static void user_knob(acid_synth_t *s, int page, int slot, int v)
 {
     int synth = synth_page_idx(page);
     if (synth >= 0 && synth < ACID_SEQ_SYNTHS && (s->lock_mask[synth] & (1u << slot))) {
+        if (s->lock_base[synth][slot] != v) s->save = 1;
         s->lock_base[synth][slot] = (uint8_t)v;
         return;
     }
@@ -1360,6 +1372,22 @@ void acid_synth_mod_clear(acid_synth_t *s)
     }
 }
 
+// Общие ручки перегруза пересчитываются один раз после всего пакета, включая восстановление.
+static void seq_lock_apply(acid_synth_t *s, acid_slot_t *sl, int page, int enc, int val, int *dirty)
+{
+    if (enc >= DRIVE_ENC && enc <= DRIVE_ENC + 2 && sl->sel_type < ACID_TYPES) {
+        sl->knob[sl->sel_type][enc] = (uint8_t)val;
+        if (sl->sel_type == sl->type) {
+            if (enc == DRIVE_ENC) sl->drv.drive = val;
+            else if (enc == DRIVE_ENC + 1) sl->drv.tone = val;
+            else sl->drv.howl = val;
+            *dirty = 1;
+        }
+    } else {
+        apply_page(s, page, enc, val);
+    }
+}
+
 void acid_synth_seq_locks(acid_synth_t *s, int synth, const acid_seq_lock_t *locks, int n, uint16_t restore_mask)
 {
     if (synth < 0 || synth >= ACID_SEQ_SYNTHS) {
@@ -1368,6 +1396,8 @@ void acid_synth_seq_locks(acid_synth_t *s, int synth, const acid_seq_lock_t *loc
     int page = (synth < 2) ? (PAGE_SYNTH1 + synth) : (ACID_PAGE_LAYER1 + (synth - 2));
     acid_slot_t *sl = (synth < 2) ? &s->slot[synth] : &s->layer[synth - 2];
 
+    int drive_dirty = 0;
+    int knob_changed = 0;
     for (int enc = 2; enc < ACID_KNOBS; enc++) {
         if (restore_mask & (1u << enc)) {
             if (s->lock_base[synth][enc] != KNOB_NONE) {
@@ -1376,16 +1406,16 @@ void acid_synth_seq_locks(acid_synth_t *s, int synth, const acid_seq_lock_t *loc
                 s->lock_mask[synth] &= ~(1u << enc);
                 if (s->mod_base[page][enc] != KNOB_NONE) {
                     s->mod_base[page][enc] = base;
-                    apply_page(s, page, enc, base);
+                    seq_lock_apply(s, sl, page, enc, base, &drive_dirty);
+                    knob_changed = 1;
                 } else {
-                    apply_page(s, page, enc, base);
+                    seq_lock_apply(s, sl, page, enc, base, &drive_dirty);
+                    knob_changed = 1;
                 }
             }
         }
     }
 
-    int drive_dirty = 0;
-    int knob_changed = 0;
     for (int i = 0; i < n; i++) {
         int enc = locks[i].enc;
         int val = locks[i].val;
@@ -1402,10 +1432,7 @@ void acid_synth_seq_locks(acid_synth_t *s, int synth, const acid_seq_lock_t *loc
         if (s->mod_base[page][enc] != KNOB_NONE) {
             s->mod_base[page][enc] = (uint8_t)val;
         }
-        apply_page(s, page, enc, val);
-        if (enc >= DRIVE_ENC && enc <= DRIVE_ENC + 2) {
-            drive_dirty = 1;
-        }
+        seq_lock_apply(s, sl, page, enc, val, &drive_dirty);
         knob_changed = 1;
     }
 
@@ -2433,6 +2460,10 @@ size_t acid_synth_export(const acid_synth_t *s, void *buf, size_t cap)
                 }
             }
         }
+        if (v->sel_type < ACID_TYPES && s->lock_mask[k]) {
+            uint8_t *row = b + (size_t)v->sel_type * ACID_KNOBS;
+            for (int e = 2; e < ACID_KNOBS; e++) if (s->lock_base[k][e] != KNOB_NONE) row[e] = s->lock_base[k][e];
+        }
         b += sizeof v->knob;
     }
     memcpy(b, s->tonal.knob, sizeof s->tonal.knob);
@@ -2469,6 +2500,8 @@ int acid_synth_import(acid_synth_t *s, const void *buf, size_t len)
     if (!ver) {
         return 0;
     }
+    memset(s->lock_base, KNOB_NONE, sizeof s->lock_base);
+    memset(s->lock_mask, 0, sizeof s->lock_mask);
     memset(s->mod_base, KNOB_NONE, sizeof s->mod_base);
     memset(s->mod_mask, 0, sizeof s->mod_mask);
     memset(s->mod_unset, 0, sizeof s->mod_unset);

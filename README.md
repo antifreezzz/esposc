@@ -54,3 +54,14 @@ screen and internals) is in Russian: [README.ru.md](README.ru.md), machine trans
 
 **License:** GPLv3. Includes Mutable Instruments Grids (GPLv3) and Plaits/stmlib (MIT) by Emilie Gillet,
 Naked Drums samples by Wilkinson Audio (CC-BY 4.0, not in the repo), Barlow fonts (SIL OFL 1.1).
+
+## Extended sequencer
+
+The panel sequencer supports four tracks, 256 steps per pattern, independent
+length/rate, voice routing presets, and step parameter locks edited on the
+panel or with BSP. Pattern settings and voice routing have separate panels;
+the main editor retains 16 large steps. User drum cycles support lengths of
+1–32 steps (1–24 in triplet mode). Pattern/page copying includes locks and
+rejects operations that exceed the pool of 64 locks per pattern (four per step).
+Update both synth and panel firmware together; older saved patterns migrate.
+See [the detailed controls](README.ru.md#секвенсер-длинные-паттерны-голоса-и-локи).

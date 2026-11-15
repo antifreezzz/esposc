@@ -229,6 +229,13 @@ int acid_drummer_step(acid_drummer_t *d, int step, uint32_t bar, acid_hit_t out[
     uint8_t dens[3] = {pl_grids_u8(d->knob[DRM_KICK]), pl_grids_u8(d->knob[DRM_SNARE]),
                        pl_grids_u8(d->knob[DRM_HAT])};
     int g = (int)(bar & 1) * 16 + step;
+    if (src >= PL_GRIDS_SRC_USER && src < PL_GRIDS_SRCS && d->user) {
+        int len = d->user[src - PL_GRIDS_SRC_USER].len;
+        if (len > 0) {
+            int at = (int)((bar * (uint32_t)bar_steps + (uint32_t)step) % (uint32_t)len);
+            g = bar_steps == 12 ? (at / 12) * 16 + at % 12 : at;
+        }
+    }
     // Биты маски: 0-2 удар дорожки, 3-5 акцент, 6-8 гост.
     unsigned m = pl_grids_src_step(src, d->user, x, y, dens, d->perturb, g);
     int n = 0;

@@ -42,6 +42,7 @@ enum { PL_GRIDS_16, PL_GRIDS_12T }; // сетка: 16 шестнадцатых �
 typedef struct {
     uint8_t grid;
     uint8_t lv[PL_GRIDS_PARTS * PL_GRIDS_STEPS]; // дорожка * 32 + шаг, как узел карты
+    uint8_t len; // 0: полный цикл (32 или 24), иначе число звучащих шагов
 } pl_grids_pat_t;
 
 // Рисунок банка строками, чтобы править глазами: два такта по 16 (или 12 у триолей) знаков из ".,gxX".
@@ -67,7 +68,7 @@ void pl_grids_copy(int src, const pl_grids_pat_t *user, uint8_t x, uint8_t y, co
 
 // Свои рисунки: правки с проверкой границ (0 - отказ, ничего не тронуто) и blob во flash
 // (магия {'G','P','1',1} и PL_GRIDS_USER рисунков подряд).
-#define PL_GRIDS_BLOB (4 + PL_GRIDS_USER * (1 + PL_GRIDS_PARTS * PL_GRIDS_STEPS))
+#define PL_GRIDS_BLOB (4 + PL_GRIDS_USER * (2 + PL_GRIDS_PARTS * PL_GRIDS_STEPS))
 void pl_grids_user_init(pl_grids_pat_t user[PL_GRIDS_USER]); // пусто, сетка 16
 int pl_grids_user_cell(pl_grids_pat_t user[PL_GRIDS_USER], int slot, int part, int step, int lv);
 int pl_grids_user_set(pl_grids_pat_t user[PL_GRIDS_USER], int slot, const pl_grids_pat_t *pat);

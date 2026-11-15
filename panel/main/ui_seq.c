@@ -5,6 +5,7 @@
 
 #include "link.h"
 #include "pl_labels.h"
+#include "pl_mod.h"
 #include "pl_pick.h"
 #include "pl_seq_ui.h"
 #include "ui_priv.h"
@@ -14,9 +15,9 @@
 #define CELL_CHOICES (PL_SEQ_PATS + 1) // A-H и «пусто»
 #define REP_CHOICES 16
 
-enum { PICK_NONE, PICK_CELL, PICK_REP, PICK_SCALE, PICK_LEN, PICK_DIV };
+enum { PICK_NONE, PICK_CELL, PICK_REP, PICK_SCALE, PICK_LEN, PICK_DIV, PICK_SETTINGS, PICK_BRUSH, PICK_VOICES, PICK_ROUTE1, PICK_ROUTE2, PICK_LOCK, PICK_LOCK_VALUE, PICK_COPY };
 
-static const uint8_t LEN_CHOICES[] = {1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 24, 32, 48, 64, 96, 128};
+static const uint16_t LEN_CHOICES[] = {1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 24, 32, 48, 64, 96, 128, 256};
 #define LEN_CHOICES_N (int)(sizeof LEN_CHOICES / sizeof LEN_CHOICES[0])
 
 static struct {
@@ -33,6 +34,7 @@ static struct {
     uint8_t drawn_lock[2][8];
     int drawn_tool, drawn_tier_ok, drawn_song_ok, drawn_mark, drawn_cell_mark, drawn_pick;
     int drawn_page, drawn_follow, drawn_held_step;
+    int lock_step, lock_enc, lock_full;
     int held_step; // шаг, удерживаемый кистью LOCK (-1 если нет)
 } g;
 
@@ -117,39 +119,23 @@ static void tool_draw(lv_event_t *e)
     const pl_seq_dump_t *d = m ? seq(m) : NULL;
     lv_layer_t *layer = lv_event_get_layer(e);
     lv_area_t a;
-    char buf[16];
+    char buf[32];
     uint32_t sc = synth_color();
-    static const char *const SYNTH_NAMES[] = {"S1", "S2", "L1", "L2"};
+    static const char *const SYNTH_NAMES[] = {"S1", "S2", "V3", "V4"};
     rect_area(PL_ST_SYNTH, 0, 0, &a);
-    button(layer, &a, SYNTH_NAMES[g.synth % PL_SEQ_SYNTHS], 1, sc);
+    snprintf(buf, sizeof buf, "%s%s", SYNTH_NAMES[g.synth % PL_SEQ_SYNTHS], g.synth >= 2 && m && m->layer_route[g.synth - 2] != 4 ? "*" : "");
+    button(layer, &a, buf, 1, sc);
     rect_area(PL_ST_VIEW, 0, 0, &a);
     button(layer, &a, g.view == PL_SEQ_PATTERN ? "PATTERN" : "SONG", 0, 0);
     snprintf(buf, sizeof buf, d ? "%d BPM" : "-", shown_bpm(m));
     rect_area(PL_ST_BPM, 0, 0, &a);
     button(layer, &a, buf, g.bpm_drag, C_ACCENT);
-    if (g.view == PL_SEQ_SONG) {
-        static const char *const ROUTE_NAMES[] = {"LAYER S1", "LAYER S2", "DUO S1", "DUO S2", "OWN TRACK"};
-        rect_area(PL_ST_ROUTE1, 0, 0, &a);
-        snprintf(buf, sizeof buf, "L1: %s", ROUTE_NAMES[m ? m->layer_route[0] % PL_ROUTES : 0]);
-        button(layer, &a, buf, m && m->layer_route[0] != 0, sc);
-        rect_area(PL_ST_ROUTE2, 0, 0, &a);
-        snprintf(buf, sizeof buf, "L2: %s", ROUTE_NAMES[m ? m->layer_route[1] % PL_ROUTES : 1]);
-        button(layer, &a, buf, m && m->layer_route[1] != 1, sc);
-        return;
-    }
-    int oct = d ? d->oct[d->edit] - 2 : 0;
-    rect_area(PL_ST_OCT_DN, 0, 0, &a);
-    button(layer, &a, "OCT-", oct < 0, sc);
-    rect_area(PL_ST_OCT_UP, 0, 0, &a);
-    button(layer, &a, "OCT+", oct > 0, sc);
-    rect_area(PL_ST_SCALE, 0, 0, &a);
-    button(layer, &a, d ? SCALE[d->scale[d->edit] % PL_SEQ_SCALES] : "-", d && d->scale[d->edit], sc);
-    snprintf(buf, sizeof buf, "%d ST", d ? d->len[d->edit] : PL_SEQ_STEPS);
-    rect_area(PL_ST_LEN, 0, 0, &a);
-    button(layer, &a, buf, d && d->len[d->edit] < PL_SEQ_STEPS, sc);
-    snprintf(buf, sizeof buf, "%s", d ? DIV[d->div[d->edit] % PL_SEQ_DIVS] : "-");
-    rect_area(PL_ST_DIV, 0, 0, &a);
-    button(layer, &a, buf, d && d->div[d->edit] != 0, sc);
+    rect_area(PL_ST_VOICES, 0, 0, &a);
+    button(layer, &a, "VOICES", 0, 0);
+    if (g.view == PL_SEQ_SONG) return;
+    rect_area(PL_ST_SETTINGS, 0, 0, &a);
+    snprintf(buf, sizeof buf, "%d ST %s", d ? d->len[d->edit] : 16, d ? DIV[d->div[d->edit]] : "x1");
+    button(layer, &a, buf, 0, 0);
     rect_area(PL_ST_BRUSH, 0, 0, &a);
     button(layer, &a, BRUSH[g.brush], g.brush != PL_SEQ_BRUSH_NOTE, C_ACCENT);
 
@@ -316,7 +302,14 @@ static int pick_n(void)
 {
     return g.picking == PICK_CELL ? CELL_CHOICES
            : g.picking == PICK_SCALE ? PL_SEQ_SCALES
-           : g.picking == PICK_LEN ? LEN_CHOICES_N
+           : g.picking == PICK_COPY ? 16
+           : g.picking == PICK_LOCK ? 16
+           : g.picking == PICK_LOCK_VALUE ? 8
+           : g.picking == PICK_SETTINGS ? 9
+           : g.picking == PICK_BRUSH ? PL_SEQ_BRUSHES
+           : g.picking == PICK_VOICES ? 7
+           : (g.picking == PICK_ROUTE1 || g.picking == PICK_ROUTE2) ? PL_ROUTES
+           : g.picking == PICK_LEN ? LEN_CHOICES_N + 3
            : g.picking == PICK_DIV ? PL_SEQ_DIVS
            : REP_CHOICES;
 }
@@ -345,7 +338,7 @@ static void pick_draw(lv_event_t *e)
     } else {
         cur = d->rep[g.pick_row] - 1;
     }
-    char buf[12];
+    char buf[32];
     for (int s = 0; s < n; s++) {
         int x, y, w, h;
         pl_pick_rect(n, s, &x, &y, &w, &h);
@@ -356,7 +349,37 @@ static void pick_draw(lv_event_t *e)
         } else if (g.picking == PICK_CELL) {
             snprintf(buf, sizeof buf, "%c", s < PL_SEQ_PATS ? 'A' + s : '-');
         } else if (g.picking == PICK_LEN) {
-            snprintf(buf, sizeof buf, "%d ST", LEN_CHOICES[s]);
+            if (s < LEN_CHOICES_N) snprintf(buf, sizeof buf, "%d ST", LEN_CHOICES[s]);
+            else snprintf(buf, sizeof buf, "%s %d", s == LEN_CHOICES_N ? "-1" : s == LEN_CHOICES_N + 1 ? "+1" : "DONE", d->len[d->edit]);
+        } else if (g.picking == PICK_COPY) {
+            snprintf(buf, sizeof buf, "%d -> %d%s", g.page + 1, s + 1, g.lock_full ? " FULL" : "");
+        } else if (g.picking == PICK_LOCK) {
+            if (s < 14) {
+                int page = g.synth < 2 ? PL_PAGE_SYNTH1 + g.synth : PL_PAGE_LAYER1 + g.synth - 2;
+                const char *label = pl_knob_label(page, s + 2, g.m->raw[page]);
+                int val = pl_model_seq_lock_value(g.m, g.synth, d->edit, g.lock_step, s + 2);
+                if (val >= 0) snprintf(buf, sizeof buf, "%s %d", label ? label : "-", val);
+                else snprintf(buf, sizeof buf, "%s %s", label ? label : "-", pl_mod_can_target(g.m, page, s + 2) ? "--" : "N/A");
+            } else if (s == 14) snprintf(buf, sizeof buf, "CLEAR STEP");
+            else snprintf(buf, sizeof buf, "S%d %d/64 OK", g.lock_step + 1, g.m->seq_nlocks[g.synth][d->edit]);
+        } else if (g.picking == PICK_LOCK_VALUE) {
+            static const char *const names[] = {"-16", "-1", "+1", "+16", "0", "127", "DELETE", "BACK"};
+            int val = pl_model_seq_lock_value(g.m, g.synth, d->edit, g.lock_step, g.lock_enc);
+            snprintf(buf, sizeof buf, "%s (%d)%s", names[s], val, g.lock_full ? " FULL" : "");
+        } else if (g.picking == PICK_SETTINGS) {
+            static const char *const names[] = {"LENGTH", "RATE", "SCALE", "OCT -", "OCT +", "DUPLICATE", "VOICES", "COPY PAGE", "DONE"};
+            snprintf(buf, sizeof buf, "%s", s == 5 && g.lock_full ? "FULL / MAX" : names[s]);
+        } else if (g.picking == PICK_BRUSH) {
+            snprintf(buf, sizeof buf, "%s", BRUSH[s]);
+        } else if (g.picking == PICK_VOICES) {
+            static const char *const names[] = {"2+2", "2+1+1", "3+1", "1+1+1+1", "V3 ROUTE", "V4 ROUTE", "DONE"};
+            if (s == 4 || s == 5) {
+                static const char *const route[] = {"S1", "S2", "DUO1", "DUO2", "OWN"};
+                snprintf(buf, sizeof buf, "V%d: %s", s - 1, route[g.m->layer_route[s - 4] % PL_ROUTES]);
+            } else snprintf(buf, sizeof buf, "%s", names[s]);
+        } else if (g.picking == PICK_ROUTE1 || g.picking == PICK_ROUTE2) {
+            static const char *const names[] = {"LAYER S1", "LAYER S2", "DUO S1", "DUO S2", "OWN TRACK"};
+            snprintf(buf, sizeof buf, "%s", names[s]);
         } else if (g.picking == PICK_DIV) {
             snprintf(buf, sizeof buf, "%s", DIV[s]);
         } else {
@@ -404,7 +427,7 @@ void us_show(int on)
     ui_show(g.box, on);
     if (!on) {
         us_release();
-        g.picking = PICK_NONE;
+        us_close_pick();
         ui_show(g.pick, 0);
     }
 }
@@ -414,6 +437,7 @@ void us_set_synth(int synth)
     int s = (synth >= 0 && synth < PL_SEQ_SYNTHS) ? synth : 0;
     if (s != g.synth) {
         us_release();
+        us_close_pick();
         g.synth = s;
         g.drawn_tier_ok = g.drawn_song_ok = 0;
     }
@@ -427,6 +451,7 @@ int us_picking(void)
 
 void us_close_pick(void)
 {
+    if (g.picking == PICK_LOCK || g.picking == PICK_LOCK_VALUE) link_seq_hold(g.synth, 0, 0, 0);
     g.picking = PICK_NONE;
 }
 
@@ -500,6 +525,7 @@ void us_draw(const pl_model_t *m)
                                           d->scale[d->edit] << 12)
                                        : 0)
                               : 0;
+    if (g.picking == PICK_LOCK || g.picking == PICK_LOCK_VALUE) pick_key ^= (int)m->last_rx_ms;
     if (pick_key != g.drawn_pick) {
         g.drawn_pick = pick_key;
         lv_obj_invalidate(g.pick);
@@ -550,15 +576,66 @@ static void pick_input(pl_model_t *m, int x0, int y0)
 {
     const pl_seq_dump_t *d = seq(m);
     int s = pl_pick_at(pick_n(), x0, y0);
-    if (s >= 0 && g.picking == PICK_SCALE) {
+    if (s >= 0 && g.picking == PICK_COPY) {
+        g.lock_full = !pl_model_seq_copy_steps(m, g.synth, d->edit, g.page * 16, s * 16, 16);
+        if (!g.lock_full) { link_seq_copy(g.synth, d->edit, g.page, s); g.picking = PICK_SETTINGS; }
+        g.drawn_pick = -1; return;
+    } else if (s >= 0 && g.picking == PICK_LOCK) {
+        if (s < 14) {
+            int page = g.synth < 2 ? PL_PAGE_SYNTH1 + g.synth : PL_PAGE_LAYER1 + g.synth - 2;
+            if (!pl_mod_can_target(m, page, s + 2)) return;
+            g.lock_enc = s + 2; g.lock_full = 0; g.picking = PICK_LOCK_VALUE; return; }
+        if (s == 14) {
+            for (int enc = 2; enc < 16; enc++) {
+                pl_model_seq_lock(m, g.synth, d->edit, g.lock_step, enc, 255);
+                link_seq_lock(g.synth, d->edit, g.lock_step, enc, 255);
+            }
+            g.drawn_pick = -1; return;
+        }
+        link_seq_hold(g.synth, d->edit, g.lock_step, 0);
+    } else if (s >= 0 && g.picking == PICK_LOCK_VALUE) {
+        if (s == 7) { g.picking = PICK_LOCK; return; }
+        int val = pl_model_seq_lock_value(m, g.synth, d->edit, g.lock_step, g.lock_enc);
+        if (val < 0) val = 64;
+        static const int delta[] = {-16, -1, 1, 16};
+        val = s < 4 ? val + delta[s] : s == 4 ? 0 : s == 5 ? 127 : 255;
+        if (s != 6) { if (val < 0) val = 0; if (val > 127) val = 127; }
+        g.lock_full = !pl_model_seq_lock(m, g.synth, d->edit, g.lock_step, g.lock_enc, val);
+        if (!g.lock_full) link_seq_lock(g.synth, d->edit, g.lock_step, g.lock_enc, val);
+        g.drawn_pick = -1; return;
+    } else if (s >= 0 && g.picking == PICK_SETTINGS) {
+        if (s == 0) g.picking = PICK_LEN;
+        else if (s == 1) g.picking = PICK_DIV;
+        else if (s == 2) g.picking = PICK_SCALE;
+        else if (s == 3 || s == 4) set_oct(m, s == 3 ? -1 : 1);
+        else if (s == 5) { g.lock_full = !pl_model_seq_dup(m, g.synth, d->edit); if (!g.lock_full) link_seq_dup(g.synth, d->edit); }
+        else if (s == 6) g.picking = PICK_VOICES;
+        else if (s == 7) { g.picking = PICK_COPY; g.lock_full = 0; }
+        else g.picking = PICK_NONE;
+        g.drawn_pick = -1;
+        return;
+    } else if (s >= 0 && g.picking == PICK_BRUSH) {
+        g.brush = s;
+    } else if (s >= 0 && g.picking == PICK_VOICES) {
+        static const uint8_t routes[4][2] = {{0, 1}, {0, 4}, {0, 0}, {4, 4}};
+        if (s < 4) for (int k = 0; k < 2; k++) { pl_model_layer_route(m, k, routes[s][k]); link_layer_route(k, routes[s][k]); }
+        else if (s == 4 || s == 5) { g.picking = s == 4 ? PICK_ROUTE1 : PICK_ROUTE2; return; }
+    } else if (s >= 0 && (g.picking == PICK_ROUTE1 || g.picking == PICK_ROUTE2)) {
+        int k = g.picking == PICK_ROUTE1 ? 0 : 1;
+        pl_model_layer_route(m, k, s); link_layer_route(k, s);
+        g.picking = PICK_VOICES; return;
+    } else if (s >= 0 && g.picking == PICK_SCALE) {
         if (pl_model_seq_scale(m, g.synth, d->edit, s)) {
             link_seq_scale(g.synth, d->edit, s);
         }
     } else if (s >= 0 && g.picking == PICK_LEN) {
-        int len = LEN_CHOICES[s];
+        if (s == LEN_CHOICES_N + 2) { g.picking = PICK_SETTINGS; return; }
+        int len = s < LEN_CHOICES_N ? LEN_CHOICES[s] : d->len[d->edit] + (s == LEN_CHOICES_N ? -1 : 1);
         if (pl_model_seq_len(m, g.synth, d->edit, len)) {
             link_seq_len(g.synth, d->edit, len);
         }
+        g.drawn_pick = -1;
+        return;
     } else if (s >= 0 && g.picking == PICK_DIV) {
         if (pl_model_seq_div(m, g.synth, d->edit, s)) {
             link_seq_div(g.synth, d->edit, s);
@@ -576,6 +653,7 @@ static void pick_input(pl_model_t *m, int x0, int y0)
             link_seq_row(g.synth, g.pick_row, cells, rep);
         }
     }
+    if (g.picking == PICK_LOCK || g.picking == PICK_LOCK_VALUE) link_seq_hold(g.synth, d->edit, g.lock_step, 0);
     g.picking = PICK_NONE; // тап мимо сетки - закрыть без выбора
 }
 
@@ -633,7 +711,11 @@ void us_input(pl_model_t *m, int down, int x, int y, int x0, int y0, uint32_t ms
         } else if (!d) {
             g.id = PL_ST_NONE; // дампа синта ещё нет: значения не настоящие
         } else if (g.id == PL_ST_BRUSH) {
-            g.brush = (g.brush + 1) % PL_SEQ_BRUSHES;
+            g.picking = PICK_BRUSH;
+        } else if (g.id == PL_ST_SETTINGS) {
+            g.picking = PICK_SETTINGS;
+        } else if (g.id == PL_ST_VOICES) {
+            g.picking = PICK_VOICES;
         } else if (g.id == PL_ST_OCT_DN || g.id == PL_ST_OCT_UP) {
             set_oct(m, g.id == PL_ST_OCT_UP ? 1 : -1);
         } else if (g.id == PL_ST_PAT) {
@@ -648,7 +730,10 @@ void us_input(pl_model_t *m, int down, int x, int y, int x0, int y0, uint32_t ms
                     link_seq_hold(g.synth, d->edit, g.held_step, 0);
                 }
                 link_seq_hold(g.synth, d->edit, abs_step, 1);
-                g.held_step = abs_step;
+                g.lock_step = abs_step;
+                g.picking = PICK_LOCK;
+                g.id = PL_ST_NONE;
+                return;
             } else {
                 if (g.held_step >= 0) {
                     link_seq_hold(g.synth, d->edit, g.held_step, 0);

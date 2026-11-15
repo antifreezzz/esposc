@@ -70,7 +70,7 @@ void acid_seq_set_scale(acid_seq_t *q, int synth, int pat, int scale)
 void acid_seq_set_len(acid_seq_t *q, int synth, int pat, int len)
 {
     if (in(synth, 0, ACID_SEQ_SYNTHS - 1) && in(pat, 0, ACID_SEQ_PATS - 1) && in(len, 1, ACID_SEQ_STEPS)) {
-        q->t[synth].len[pat] = (uint8_t)len;
+        q->t[synth].len[pat] = (uint16_t)len;
     }
 }
 
@@ -80,7 +80,7 @@ static void rebuild_has_lock(acid_seq_track_t *t, int pat)
         t->has_lock[pat][i] = 0;
     }
     for (int i = 0; i < t->nlocks[pat]; i++) {
-        uint8_t st = t->locks[pat][i].step;
+        int st = t->locks[pat][i].step;
         if (st < ACID_SEQ_STEPS) {
             t->has_lock[pat][st >> 5] |= (1u << (st & 31));
         }
@@ -220,36 +220,34 @@ uint16_t acid_seq_stop_locks(acid_seq_t *q, int synth)
     return prev;
 }
 
-void acid_seq_dup_pat(acid_seq_t *q, int synth, int pat)
+int acid_seq_copy_steps(acid_seq_t *q, int synth, int pat, int src, int dst, int count)
 {
-    if (!in(synth, 0, ACID_SEQ_SYNTHS - 1) || !in(pat, 0, ACID_SEQ_PATS - 1)) {
-        return;
-    }
+    if (!in(synth, 0, ACID_SEQ_SYNTHS - 1) || !in(pat, 0, ACID_SEQ_PATS - 1) || count < 1 || src < 0 || dst < 0 || src + count > ACID_SEQ_STEPS || dst + count > ACID_SEQ_STEPS) return 0;
     acid_seq_track_t *t = &q->t[synth];
-    int old_len = t->len[pat];
-    if (old_len <= 0 || old_len >= ACID_SEQ_STEPS) {
-        return;
+    acid_seq_lock_t saved[ACID_SEQ_PAT_LOCKS];
+    int n = t->nlocks[pat], total = 0;
+    memcpy(saved, t->locks[pat], n * sizeof saved[0]);
+    for (int i = 0; i < n; i++) {
+        int st = saved[i].step;
+        total += st < dst || st >= dst + count;
+        total += st >= src && st < src + count;
     }
-    int new_len = old_len * 2;
-    if (new_len > ACID_SEQ_STEPS) {
-        new_len = ACID_SEQ_STEPS;
-    }
-    int copy_n = new_len - old_len;
-    for (int i = 0; i < copy_n; i++) {
-        t->pat[pat][old_len + i] = t->pat[pat][i % old_len];
-    }
-    // Duplicate locks from [0..old_len-1] to [old_len..new_len-1] if space permits
-    int existing_locks = t->nlocks[pat];
-    for (int i = 0; i < existing_locks && t->nlocks[pat] < ACID_SEQ_PAT_LOCKS; i++) {
-        acid_seq_lock_t l = t->locks[pat][i];
-        if (l.step < old_len) {
-            int target_step = l.step + old_len;
-            if (target_step < new_len) {
-                acid_seq_set_lock(q, synth, pat, target_step, l.enc, l.val);
-            }
-        }
-    }
-    t->len[pat] = (uint8_t)new_len;
+    if (total > ACID_SEQ_PAT_LOCKS) return 0;
+    memmove(t->pat[pat] + dst, t->pat[pat] + src, count);
+    for (int st = dst; st < dst + count; st++) acid_seq_clear_step_locks(q, synth, pat, st);
+    for (int i = 0; i < n; i++) if (saved[i].step >= src && saved[i].step < src + count)
+        acid_seq_set_lock(q, synth, pat, saved[i].step - src + dst, saved[i].enc, saved[i].val);
+    return 1;
+}
+
+int acid_seq_dup_pat(acid_seq_t *q, int synth, int pat)
+{
+    if (!in(synth, 0, ACID_SEQ_SYNTHS - 1) || !in(pat, 0, ACID_SEQ_PATS - 1)) return 0;
+    int old = q->t[synth].len[pat];
+    int count = old < ACID_SEQ_STEPS - old ? old : ACID_SEQ_STEPS - old;
+    if (!acid_seq_copy_steps(q, synth, pat, 0, old, count)) return 0;
+    q->t[synth].len[pat] = old + count;
+    return 1;
 }
 
 void acid_seq_set_div(acid_seq_t *q, int synth, int pat, int div)
@@ -461,9 +459,11 @@ static int next_real_note(const acid_seq_track_t *t, int synth, const acid_tonal
     uint16_t ticks = 0;
     for (int d = 1; d <= max_d; d++) {
         ticks += acid_seq_div_ticks(t->div[p.cur_pat]);
-        if (++p.step >= t->len[p.cur_pat]) {
+        if ((int)p.step + 1 >= t->len[p.cur_pat]) {
             p.step = 0;
             cursor_song_next(t, &p);
+        } else {
+            p.step++;
         }
         uint8_t v = t->pat[p.cur_pat][p.step];
         if ((v & ACID_SEQ_DEG) != ACID_SEQ_REST) {
@@ -576,9 +576,11 @@ static int track_clock(acid_seq_track_t *t, int synth, int beat_step, const acid
     }
     if (++t->tick >= step_ticks) {
         t->tick = 0;
-        if (++t->step >= t->len[t->cur_pat]) {
+        if ((int)t->step + 1 >= t->len[t->cur_pat]) {
             t->step = 0;
             song_next(t);
+        } else {
+            t->step++;
         }
     }
     return k;
@@ -593,7 +595,7 @@ int acid_seq_clock(acid_seq_t *q, int beat_step, const acid_tonal_t *tonal, acid
     return k;
 }
 
-static const uint8_t SEQ_MAGIC[4] = {'S', 'Q', '1', 6};
+static const uint8_t SEQ_MAGIC[4] = {'S', 'Q', '1', 7};
 #define TRACK_BLOB_V1 (16 * ACID_SEQ_PATS + ACID_SEQ_PATS + ACID_SEQ_ROWS * ACID_SEQ_CELLS + ACID_SEQ_ROWS + 2)
 #define TRACK_BLOB_V2 (16 * ACID_SEQ_PATS + 2 * ACID_SEQ_PATS + ACID_SEQ_ROWS * ACID_SEQ_CELLS + ACID_SEQ_ROWS + 2)
 #define TRACK_BLOB_V3 (16 * ACID_SEQ_PATS + 4 * ACID_SEQ_PATS + ACID_SEQ_ROWS * ACID_SEQ_CELLS + ACID_SEQ_ROWS + 2)
@@ -616,7 +618,7 @@ size_t acid_seq_export(const acid_seq_t *q, void *buf, size_t cap)
         memcpy(p, t->pat, sizeof t->pat), p += sizeof t->pat;
         memcpy(p, t->oct, sizeof t->oct), p += sizeof t->oct;
         memcpy(p, t->scale, sizeof t->scale), p += sizeof t->scale;
-        memcpy(p, t->len, sizeof t->len), p += sizeof t->len;
+        for (int pat = 0; pat < ACID_SEQ_PATS; pat++) *p++ = (uint8_t)t->len[pat]; // 0 = 256
         memcpy(p, t->div, sizeof t->div), p += sizeof t->div;
         for (int pat = 0; pat < ACID_SEQ_PATS; pat++) {
             *p++ = t->nlocks[pat];
@@ -638,37 +640,19 @@ size_t acid_seq_export(const acid_seq_t *q, void *buf, size_t cap)
 int acid_seq_import(acid_seq_t *q, const void *buf, size_t len)
 {
     const uint8_t *p = buf;
-    int ver = 0;
-    int stored_synths = 0;
-    if (len == BLOB_V1_LEN && memcmp(p, "SQ1", 3) == 0 && p[3] == 1) {
-        ver = 1; stored_synths = 2;
-    } else if (len == BLOB_V2_LEN && memcmp(p, "SQ1", 3) == 0 && p[3] == 2) {
-        ver = 2; stored_synths = 2;
-    } else if (len == BLOB_V3_LEN && memcmp(p, "SQ1", 3) == 0 && p[3] == 3) {
-        ver = 3; stored_synths = 2;
-    } else if (len == BLOB_V4_LEN && memcmp(p, "SQ1", 3) == 0 && p[3] == 4) {
-        ver = 4; stored_synths = 2;
-    } else if (len == ACID_SEQ_BLOB && memcmp(p, SEQ_MAGIC, 4) == 0 && p[3] == 6) {
-        ver = 6; stored_synths = ACID_SEQ_SYNTHS;
-    } else if (memcmp(p, "SQ1", 3) == 0 && p[3] >= 1 && p[3] <= 5 && len == ACID_SEQ_BLOB) {
-        // Handle older v5 or similar block sizes if any
-        ver = p[3]; stored_synths = ACID_SEQ_SYNTHS;
-    }
-    // Fallback checks for blob lengths
-    if (!ver) {
-        if (len == ACID_SEQ_BLOB && memcmp(p, "SQ1", 3) == 0) {
-            ver = p[3];
-            stored_synths = ACID_SEQ_SYNTHS;
-        }
-    }
-    if (!ver) {
-        return 0;
-    }
+    if (len < 4 || memcmp(p, "SQ1", 3) != 0) return 0;
+    int ver = p[3];
+    int stored_synths = ver <= 4 ? 2 : ACID_SEQ_SYNTHS;
+    int steps_to_read = ver <= 3 ? 16 : ver <= 6 ? 128 : ACID_SEQ_STEPS;
+    size_t track_bytes = steps_to_read * ACID_SEQ_PATS +
+        (ver == 1 ? 1 : ver == 2 ? 2 : 4) * ACID_SEQ_PATS +
+        ACID_SEQ_ROWS * ACID_SEQ_CELLS + ACID_SEQ_ROWS + 2;
+    if (ver >= 6) track_bytes += ACID_SEQ_PATS * (1 + ACID_SEQ_PAT_LOCKS * 3);
+    if (ver < 1 || ver > 7 || len != 4 + stored_synths * track_bytes + 1) return 0;
     p += 4;
     acid_seq_init(q);
     for (int s = 0; s < stored_synths && s < ACID_SEQ_SYNTHS; s++) {
         acid_seq_track_t *t = &q->t[s];
-        int steps_to_read = (ver <= 3) ? 16 : ACID_SEQ_STEPS;
         for (int pat = 0; pat < ACID_SEQ_PATS; pat++) {
             for (int st = 0; st < steps_to_read; st++) {
                 acid_seq_set_step(q, s, pat, st, *p++);
@@ -687,7 +671,8 @@ int acid_seq_import(acid_seq_t *q, const void *buf, size_t len)
         }
         if (ver >= 3) {
             for (int pat = 0; pat < ACID_SEQ_PATS; pat++) {
-                uint8_t l = *p++;
+                int l = *p++;
+                if (ver >= 7 && l == 0) l = 256;
                 if (in(l, 1, ver <= 3 ? 16 : ACID_SEQ_STEPS)) {
                     t->len[pat] = l;
                 }
@@ -704,16 +689,11 @@ int acid_seq_import(acid_seq_t *q, const void *buf, size_t len)
 
         if (ver >= 6) {
             for (int pat = 0; pat < ACID_SEQ_PATS; pat++) {
-                t->nlocks[pat] = *p++;
-                if (t->nlocks[pat] > ACID_SEQ_PAT_LOCKS) {
-                    t->nlocks[pat] = ACID_SEQ_PAT_LOCKS;
-                }
+                int count = *p++;
                 for (int i = 0; i < ACID_SEQ_PAT_LOCKS; i++) {
-                    t->locks[pat][i].step = *p++;
-                    t->locks[pat][i].enc = *p++;
-                    t->locks[pat][i].val = *p++;
+                    int step = *p++, enc = *p++, val = *p++;
+                    if (i < count && val <= 127) acid_seq_set_lock(q, s, pat, step, enc, val);
                 }
-                rebuild_has_lock(t, pat);
             }
         }
 

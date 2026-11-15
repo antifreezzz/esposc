@@ -79,7 +79,8 @@ enum {
     PL_SEQ_DUP = 35,    // панель -> синт: удвоение такта {synth, pat}
     PL_LAYER_ROUTE = 36, // 2 байта: layer_idx (0..1), route (0..PL_ROUTES-1)
     PL_SEQ_LOCK = 37,    // 5 байт: synth, pat, step, enc, val (val == 0xFF - удалить лок)
-    PL_SEQ_HOLD = 38,    // 3 байта: synth, pat, step (panel -> synth, step == 0xFF - отпустить)
+    PL_SEQ_COPY = 39, // synth, pat, source page, destination page
+    PL_SEQ_HOLD = 38,    // 3 байта: synth, pat, step (panel -> synth, synth == 0xFF - отпустить)
 };
 
 #define PL_ROUTES 5
@@ -94,7 +95,7 @@ typedef struct {
 // Секвенсер: байт шага - ступень 0..14 (PL_SEQ_REST - пауза) и флаги; совпадает с ACID_SEQ_* синта.
 #define PL_SEQ_SYNTHS 4
 #define PL_SEQ_PATS 8
-#define PL_SEQ_STEPS 128
+#define PL_SEQ_STEPS 256
 #define PL_SEQ_CHUNK_STEPS 64
 #define PL_SEQ_ROWS 8
 #define PL_SEQ_CELLS 8
@@ -112,7 +113,7 @@ typedef struct {
     uint8_t synth;
     uint8_t oct[PL_SEQ_PATS]; // окно + 2 (0..4)
     uint8_t scale[PL_SEQ_PATS];
-    uint8_t len[PL_SEQ_PATS];   // длина такта 1..PL_SEQ_STEPS
+    uint8_t len[PL_SEQ_PATS];   // 1..255; 0 означает 256
     uint8_t div[PL_SEQ_PATS];   // делитель шага 0..PL_SEQ_DIVS-1
     uint8_t cell[PL_SEQ_ROWS][PL_SEQ_CELLS], rep[PL_SEQ_ROWS];
     uint8_t run, edit, bpm;
@@ -126,7 +127,7 @@ typedef struct {
     uint8_t pat[PL_SEQ_PATS][PL_SEQ_STEPS];
     uint8_t oct[PL_SEQ_PATS]; // окно + 2 (0..4)
     uint8_t scale[PL_SEQ_PATS];
-    uint8_t len[PL_SEQ_PATS];   // длина такта 1..PL_SEQ_STEPS
+    uint16_t len[PL_SEQ_PATS];   // длина такта 1..PL_SEQ_STEPS
     uint8_t div[PL_SEQ_PATS];   // делитель шага 0..PL_SEQ_DIVS-1
     uint8_t cell[PL_SEQ_ROWS][PL_SEQ_CELLS], rep[PL_SEQ_ROWS];
     uint8_t run, edit, bpm;

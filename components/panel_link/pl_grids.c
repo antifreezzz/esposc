@@ -177,10 +177,12 @@ void pl_grids_copy(int src, const pl_grids_pat_t *user, uint8_t x, uint8_t y, co
             r.lv[p * PL_GRIDS_STEPS + s] = lv;
         }
     }
+    const pl_grids_pat_t *source = user_pat(src, user);
+    r.len = source ? source->len : 0;
     *out = r; // out может быть одним из user
 }
 
-static const uint8_t BLOB_MAGIC[4] = {'G', 'P', '1', 1};
+static const uint8_t BLOB_MAGIC[4] = {'G', 'P', '1', 2};
 
 void pl_grids_user_init(pl_grids_pat_t user[PL_GRIDS_USER])
 {
@@ -199,7 +201,7 @@ int pl_grids_user_cell(pl_grids_pat_t user[PL_GRIDS_USER], int slot, int part, i
 
 int pl_grids_user_set(pl_grids_pat_t user[PL_GRIDS_USER], int slot, const pl_grids_pat_t *pat)
 {
-    if (slot < 0 || slot >= PL_GRIDS_USER || pat->grid > PL_GRIDS_12T) {
+    if (slot < 0 || slot >= PL_GRIDS_USER || pat->grid > PL_GRIDS_12T || pat->len > (pat->grid ? 24 : 32)) {
         return 0;
     }
     user[slot] = *pat;
@@ -220,11 +222,16 @@ size_t pl_grids_user_export(const pl_grids_pat_t user[PL_GRIDS_USER], void *buf,
 int pl_grids_user_import(pl_grids_pat_t user[PL_GRIDS_USER], const void *buf, size_t len)
 {
     const uint8_t *b = buf;
-    if (len != PL_GRIDS_BLOB || memcmp(b, BLOB_MAGIC, 4) != 0) {
-        return 0;
+    const size_t old_size = 1 + PL_GRIDS_PARTS * PL_GRIDS_STEPS;
+    if (len == 4 + PL_GRIDS_USER * old_size && memcmp(b, "GP1\1", 4) == 0) {
+        for (int k = 0; k < PL_GRIDS_USER; k++) if (b[4 + k * old_size] > PL_GRIDS_12T) return 0;
+        pl_grids_user_init(user);
+        for (int k = 0; k < PL_GRIDS_USER; k++) memcpy(&user[k], b + 4 + k * old_size, old_size);
+        return 1;
     }
+    if (len != PL_GRIDS_BLOB || memcmp(b, BLOB_MAGIC, 4) != 0) return 0;
     for (int k = 0; k < PL_GRIDS_USER; k++) {
-        if (b[4 + k * sizeof user[0]] > PL_GRIDS_12T) {
+        if (b[4 + k * sizeof user[0]] > PL_GRIDS_12T || b[4 + k * sizeof user[0] + sizeof user[0] - 1] > (b[4 + k * sizeof user[0]] ? 24 : 32)) {
             return 0;
         }
     }

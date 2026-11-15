@@ -375,7 +375,7 @@ TEST(test_user_edit_and_blob)
     CHECK(pl_grids_user_set(u, 0, &p) == 0 && u[0].grid == PL_GRIDS_16);
 
     uint8_t blob[PL_GRIDS_BLOB + 4];
-    CHECK(sizeof(pl_grids_pat_t) == 97);
+    CHECK(sizeof(pl_grids_pat_t) == 98);
     CHECK(pl_grids_user_export(u, blob, PL_GRIDS_BLOB - 1) == 0);
     CHECK(pl_grids_user_export(u, blob, sizeof blob) == PL_GRIDS_BLOB);
     pl_grids_user_init(v);
@@ -419,8 +419,24 @@ TEST(test_preview_src)
     CHECK(out[3] == ((1 << 1) | (64 << 1)));
 }
 
+TEST(test_user_v1_migration)
+{
+    uint8_t old[4 + 4 * 97] = {'G', 'P', '1', 1};
+    old[5] = 255;
+    pl_grids_pat_t user[PL_GRIDS_USER];
+    CHECK(pl_grids_user_import(user, old, sizeof old));
+    CHECK(user[0].len == 0 && user[0].lv[0] == 255);
+    user[0].len = 7;
+    uint8_t blob[PL_GRIDS_BLOB];
+    CHECK(pl_grids_user_export(user, blob, sizeof blob) == sizeof blob);
+    pl_grids_user_init(user);
+    CHECK(pl_grids_user_import(user, blob, sizeof blob));
+    CHECK(user[0].len == 7);
+}
+
 int main(void)
 {
+    RUN(test_user_v1_migration);
     RUN(test_preview_src);
     RUN(test_user_edit_and_blob);
     RUN(test_corner_nodes);

@@ -26,7 +26,7 @@ void acid_link_init(acid_link_t *l)
     l->dq_head = l->dq_n = 0;
     l->seq = NULL;
     l->hold_synth = l->hold_pat = 0;
-    l->hold_step = ACID_SEQ_LOCK_NONE;
+    l->hold_step = -1;
     l->lock_pend = 0;
 }
 
@@ -49,8 +49,8 @@ void acid_link_use_seq(acid_link_t *l, acid_seq_t *q)
 
 void acid_link_seq_hold(acid_link_t *l, int synth, int pat, int step)
 {
-    if (synth < 0 || synth >= ACID_SEQ_SYNTHS || pat < 0 || pat >= ACID_SEQ_PATS || step < 0 || step >= ACID_SEQ_STEPS || step == ACID_SEQ_LOCK_NONE) {
-        l->hold_step = ACID_SEQ_LOCK_NONE;
+    if (synth < 0 || synth >= ACID_SEQ_SYNTHS || pat < 0 || pat >= ACID_SEQ_PATS || step < 0 || step >= ACID_SEQ_STEPS) {
+        l->hold_step = -1;
         return;
     }
     l->hold_synth = (uint8_t)synth;
@@ -275,7 +275,7 @@ int acid_link_midi(acid_link_t *l, acid_synth_t *s, const acid_midi_event_t *ev,
         acid_synth_midi(s, ev);
         return report(l, s, ev->ch, ev->d1, src, out); // панели - как поворот ручки на её странице
     }
-    if (src == ACID_SRC_BSP && ev->type == ACID_MIDI_CC && enc >= 2 && l->hold_step != ACID_SEQ_LOCK_NONE && l->seq) {
+    if (src == ACID_SRC_BSP && ev->type == ACID_MIDI_CC && enc >= 2 && l->hold_step >= 0 && l->seq) {
         if (acid_seq_set_lock(l->seq, l->hold_synth, l->hold_pat, l->hold_step, enc, ev->d2)) {
             l->lock_pend = 1;
             l->lock_synth = l->hold_synth;

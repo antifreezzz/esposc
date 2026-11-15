@@ -604,8 +604,8 @@ TEST(test_acid_seq_dup_pat)
     CHECK(q.t[0].len[0] == 128);
     CHECK(q.t[0].pat[0][64] == 1);
 
-    acid_seq_dup_pat(&q, 0, 0); // 128 -> idempotent
-    CHECK(q.t[0].len[0] == 128);
+    acid_seq_dup_pat(&q, 0, 0); // 128 -> 256
+    CHECK(q.t[0].len[0] == 256);
 }
 
 TEST(test_slide_lookahead_limit_64)
@@ -743,8 +743,74 @@ TEST(test_shrink_len_mid_step_triggers_song_next)
     CHECK(ev[0].on && ev[0].note == 40);
 }
 
+TEST(test_256_song_boundary)
+{
+    setup();
+    acid_seq_set_len(&q, 0, 0, 256);
+    CHECK(q.t[0].len[0] == 256);
+    uint8_t cells[ACID_SEQ_CELLS];
+    memset(cells, ACID_SEQ_EMPTY, sizeof cells);
+    cells[0] = 0; cells[1] = 1;
+    acid_seq_set_row(&q, 0, 0, cells, 1);
+    acid_seq_run(&q, 0, 1, 0, ev);
+    for (int i = 0; i < 256 * 6; i++) tick(-1);
+    CHECK(q.t[0].cur_pat == 1);
+    CHECK(q.t[0].step == 0);
+    static uint8_t blob[ACID_SEQ_BLOB];
+    acid_seq_export(&q, blob, sizeof blob);
+    static acid_seq_t restored;
+    CHECK(acid_seq_import(&restored, blob, sizeof blob));
+    CHECK(restored.t[0].len[0] == 256);
+}
+
+TEST(test_copy_atomic_pool)
+{
+    setup();
+    for (int st = 0; st < 16; st++) for (int enc = 2; enc < 6; enc++) CHECK(acid_seq_set_lock(&q, 0, 0, st, enc, 90));
+    q.t[0].pat[0][16] = 7;
+    CHECK(!acid_seq_dup_pat(&q, 0, 0));
+    CHECK(q.t[0].len[0] == 16 && q.t[0].pat[0][16] == 7);
+    CHECK(acid_seq_copy_steps(&q, 0, 0, 0, 0, 16));
+    CHECK(q.t[0].nlocks[0] == 64);
+    acid_seq_clear_step_locks(&q, 0, 0, 0);
+    CHECK(acid_seq_copy_steps(&q, 0, 0, 1, 255, 1));
+    acid_seq_lock_t out[4];
+    CHECK(acid_seq_step_locks(&q, 0, 0, 255, out) == 4);
+}
+
+TEST(test_v6_migration_and_short_header)
+{
+    static uint8_t old[4 + 4 * (128 * 8 + 4 * 8 + 8 * 8 + 8 + 2 + 8 * (1 + 64 * 3)) + 1];
+    memset(old, 0, sizeof old);
+    memcpy(old, "SQ1\6", 4);
+    uint8_t *p = old + 4;
+    for (int s = 0; s < 4; s++) {
+        memset(p, ACID_SEQ_REST, 128 * 8); p[127] = 3; p += 128 * 8;
+        p += 16;
+        memset(p, 128, 8); p += 16;
+        for (int pat = 0; pat < 8; pat++) {
+            if (!pat) { p[0] = 1; p[1] = 127; p[2] = 2; p[3] = 90; }
+            p += 1 + 64 * 3;
+        }
+        memset(p, 255, 64); p += 64;
+        memset(p, 1, 8); p += 10;
+    }
+    *p = 123;
+    setup();
+    CHECK(acid_seq_import(&q, old, sizeof old));
+    CHECK(q.bpm == 123 && q.t[3].len[0] == 128);
+    CHECK(q.t[3].pat[0][127] == 3 && q.t[3].pat[0][128] == ACID_SEQ_REST);
+    CHECK(q.t[3].nlocks[0] == 1);
+    CHECK(!acid_seq_import(&q, NULL, 0));
+    old[3] = 99;
+    CHECK(!acid_seq_import(&q, old, sizeof old));
+}
+
 int main(void)
 {
+    RUN(test_v6_migration_and_short_header);
+    RUN(test_copy_atomic_pool);
+    RUN(test_256_song_boundary);
     RUN(test_song_walk);
     RUN(test_empty_song_plays_edit);
     RUN(test_empty_row_skipped);

@@ -44,7 +44,7 @@ _Static_assert(ACID_PAGE_MOD1 == PL_PAGE_MOD1 && ACID_BSP_MOD_FIRST == PL_BSP_MO
 _Static_assert((int)PL_ROUTES == (int)ACID_ROUTES, "routes");
 
 
-_Static_assert(sizeof(pl_grids_pat_frame_t) == 2 + PL_GRIDS_PARTS * PL_GRIDS_STEPS && ACID_BEAT_STEPS * 2 == PL_GRIDS_STEPS,
+_Static_assert(sizeof(pl_grids_pat_frame_t) == 3 + PL_GRIDS_PARTS * PL_GRIDS_STEPS && ACID_BEAT_STEPS * 2 == PL_GRIDS_STEPS,
                "grids pattern frame is bytes only, two bars of sixteenths");
 
 typedef struct {
@@ -302,7 +302,7 @@ static void send_seq_meta(int k)
         meta.oct[i] = (uint8_t)(t->oct[i] + 2);
     }
     memcpy(meta.scale, t->scale, sizeof meta.scale);
-    memcpy(meta.len, t->len, sizeof meta.len);
+    for (int i = 0; i < PL_SEQ_PATS; i++) meta.len[i] = (uint8_t)t->len[i];
     memcpy(meta.div, t->div, sizeof meta.div);
     memcpy(meta.cell, t->cell, sizeof meta.cell);
     memcpy(meta.rep, t->rep, sizeof meta.rep);
@@ -363,7 +363,7 @@ static void link_task(void *arg)
                         xQueueOverwrite(s_petri_q, &pf); // синту нужна только последняя
                         s_petri_count++;
                     }
-                } else if (((type >= PL_SEQ_STEP && type <= PL_SEQ_BPM) || type == PL_SEQ_SCALE || type == PL_SEQ_LEN || type == PL_SEQ_DIV || type == PL_SEQ_DUP || type == PL_LAYER_ROUTE || type == PL_SEQ_LOCK || type == PL_SEQ_HOLD) && len <= PANEL_SEQ_MAX) {
+                } else if (((type >= PL_SEQ_STEP && type <= PL_SEQ_BPM) || type == PL_SEQ_SCALE || type == PL_SEQ_LEN || type == PL_SEQ_DIV || type == PL_SEQ_DUP || type == PL_LAYER_ROUTE || type == PL_SEQ_LOCK || type == PL_SEQ_HOLD || type == PL_SEQ_COPY) && len <= PANEL_SEQ_MAX) {
                     seq_frame_t f = {.type = type};
                     memcpy(f.p, p, len);
                     xQueueSend(s_seq_q, &f, 0);

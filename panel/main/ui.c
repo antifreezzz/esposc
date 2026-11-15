@@ -315,7 +315,8 @@ static void overlay_title(const pl_model_t *m, char nav[40], uint32_t *nc, const
 
 static int seq_running(const pl_model_t *m)
 {
-    return m && (((m->seq_have & 1) && m->seq[0].run) || ((m->seq_have & 2) && m->seq[1].run));
+    if (m) for (int s = 0; s < PL_SEQ_SYNTHS; s++) if ((m->seq_have >> s & 1) && m->seq[s].run) return 1;
+    return 0;
 }
 
 static int current_tempo(const pl_model_t *m, int *ext)

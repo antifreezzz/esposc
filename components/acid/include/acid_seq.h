@@ -4,12 +4,12 @@
 
 #include "acid_tonal.h"
 
-// Встроенный секвенсер синтов 1 и 2: 8 тактов по 16 шагов и песня из строк тактов с повтором.
+// Встроенный секвенсер четырёх голосов: 8 паттернов до 256 шагов и песня из строк с повтором.
 // Живёт вне acid_synth_t (переживает смену режима), синт зовёт его на тике клока в фазе событий.
 
 #define ACID_SEQ_SYNTHS 4
 #define ACID_SEQ_PATS 8
-#define ACID_SEQ_STEPS 128
+#define ACID_SEQ_STEPS 256
 #define ACID_SEQ_ROWS 8
 #define ACID_SEQ_CELLS 8
 #define ACID_SEQ_REST 0x0F  // ступень паузы
@@ -49,7 +49,7 @@ typedef struct {
     uint8_t pat[ACID_SEQ_PATS][ACID_SEQ_STEPS];
     int8_t oct[ACID_SEQ_PATS];
     uint8_t scale[ACID_SEQ_PATS];
-    uint8_t len[ACID_SEQ_PATS];
+    uint16_t len[ACID_SEQ_PATS];
     uint8_t div[ACID_SEQ_PATS];
     acid_seq_lock_t locks[ACID_SEQ_PATS][ACID_SEQ_PAT_LOCKS];
     uint8_t nlocks[ACID_SEQ_PATS];
@@ -84,7 +84,7 @@ void acid_seq_set_step(acid_seq_t *q, int synth, int pat, int step, uint8_t v);
 void acid_seq_set_oct(acid_seq_t *q, int synth, int pat, int oct); // -2..+2, вне - игнор
 void acid_seq_set_scale(acid_seq_t *q, int synth, int pat, int scale); // 0..ACID_SEQ_SCALES-1, вне - игнор
 void acid_seq_set_len(acid_seq_t *q, int synth, int pat, int len);
-void acid_seq_dup_pat(acid_seq_t *q, int synth, int pat);
+int acid_seq_dup_pat(acid_seq_t *q, int synth, int pat);
 void acid_seq_set_div(acid_seq_t *q, int synth, int pat, int div);
 int acid_seq_div_ticks(int div);
 void acid_seq_set_row(acid_seq_t *q, int synth, int row, const uint8_t cells[ACID_SEQ_CELLS], int rep); // rep 1..16
@@ -102,7 +102,7 @@ int acid_seq_run(acid_seq_t *q, int synth, int on, int beat_running, acid_seq_ev
 int acid_seq_clock(acid_seq_t *q, int beat_step, const acid_tonal_t *tonal, acid_seq_ev_t out[8]);
 void acid_seq_rewind(acid_seq_t *q); // START BSP и смена режима: позиции в начало (run не трогает)
 
-// Blob во flash: магия {'S','Q','1',6}, такты, окна, лады, len, div, locks, песня, run и edit всех синтов, темп.
+// Blob во flash: магия {'S','Q','1',7}, такты, окна, лады, len, div, locks, песня, run и edit всех синтов, темп.
 #define ACID_SEQ_TRACK_BLOB \
     (ACID_SEQ_PATS * ACID_SEQ_STEPS + 4 * ACID_SEQ_PATS + ACID_SEQ_ROWS * ACID_SEQ_CELLS + ACID_SEQ_ROWS + 2 + ACID_SEQ_PATS * (1 + ACID_SEQ_PAT_LOCKS * 3))
 #define ACID_SEQ_BLOB (4 + ACID_SEQ_SYNTHS * ACID_SEQ_TRACK_BLOB + 1)
@@ -118,3 +118,5 @@ void acid_seq_clk_init(acid_seq_clk_t *c);
 void acid_seq_clk_ext(acid_seq_clk_t *c, int sr); // пришёл тик BSP: 0.5 с внутренний молчит
 // Кусок из n сэмплов: сколько внутренних тиков выдать при bpm (0, если клок BSP жив).
 int acid_seq_clk_run(acid_seq_clk_t *c, int bpm, int n, int sr);
+
+int acid_seq_copy_steps(acid_seq_t *q, int synth, int pat, int src, int dst, int count);
