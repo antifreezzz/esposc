@@ -1,5 +1,6 @@
 // Барабанщик: конечности, режимы хэта и времени, сбивки, крэш.
 #include "acid_drummer.h"
+#include "acid_beat.h"
 #include "pl_grids.h"
 #include "test.h"
 
@@ -533,8 +534,8 @@ TEST(test_two_feet)
 // Дробь (ROLL): свой рисунок - хэт на каждом шаге (акцент на долях), малый на 2 и 4 долях, бочка на долях.
 static pl_grids_pat_t roll_pat[PL_GRIDS_USER];
 static acid_hit_t rh[ACID_DRUMMER_ROLLS];
-// Журнал такта: на каждый шаг до 9 тиков, в ячейке - число повторов ноты note на этом тике после шага.
-static uint8_t roll_at[32][9];
+// Журнал такта: на каждый шаг до 24 тиков, в ячейке - число повторов ноты note на этом тике после шага.
+static uint8_t roll_at[32][24];
 static int roll_vel_bad, roll_foreign, roll_total;
 
 static void roll_setup(int grid, int roll, int swing)
@@ -722,6 +723,65 @@ TEST(test_drummer_speed)
     CHECK(acid_drummer_set(&drummer, DRM_SPEED, 3) == 0);
 }
 
+// Дробь при скорости 2x и 0.5x: шаг и деление масштабируются.
+TEST(test_roll_speed_2x_and_half)
+{
+    // 2x: триольная сетка, шаг 4 тика, повтор на тике 2.
+    static const int len_2x_trip[2] = {4, 4};
+    roll_setup(PL_GRIDS_12T, 127, 0);
+    acid_drummer_set(&d, DRM_SPEED, ACID_BEAT_SPEED_2X);
+    roll_run(12, len_2x_trip, 42);
+    int x2_trip = 0;
+    for (int g = 0; g < 24; g++) {
+        const uint8_t *a = roll_at[g];
+        int two = a[2] == 1 && !a[1] && !a[3];
+        int sum = a[1] + a[2] + a[3];
+        CHECK(sum == 0 || (two && sum == 1));
+        x2_trip += two;
+    }
+    CHECK(x2_trip >= 4);
+
+    // 2x: шестнадцатые со свингом 1, чётный шаг 4 тика (дробь на тике 2), нечётный 2 тика (без дроби).
+    static const int len_2x_sw[2] = {4, 2};
+    roll_setup(PL_GRIDS_16, 127, 1);
+    acid_drummer_set(&d, DRM_SPEED, ACID_BEAT_SPEED_2X);
+    roll_run(16, len_2x_sw, 42);
+    int x2_sw = 0;
+    for (int g = 0; g < 32; g++) {
+        const uint8_t *a = roll_at[g];
+        if (g & 1) {
+            CHECK(!a[1]);
+            continue;
+        }
+        int two = a[2] == 1 && !a[1] && !a[3];
+        int sum = a[1] + a[2] + a[3];
+        CHECK(sum == 0 || (two && sum == 1));
+        x2_sw += two;
+    }
+    CHECK(x2_sw >= 4);
+
+    // 0.5x: шестнадцатые, шаг 12 тиков. Дробь на 2 удара (тик 6) или на 6 ударов (тики 2, 4, 6, 8, 10).
+    static const int len_half[2] = {12, 12};
+    roll_setup(PL_GRIDS_16, 127, 0);
+    acid_drummer_set(&d, DRM_SPEED, ACID_BEAT_SPEED_HALF);
+    roll_run(16, len_half, 42);
+    int x2_half = 0, x6_half = 0;
+    for (int g = 0; g < 32; g++) {
+        const uint8_t *a = roll_at[g];
+        int two = a[6] == 1 && !a[1] && !a[2] && !a[3] && !a[4] && !a[5] && !a[7] && !a[8] && !a[9] && !a[10] && !a[11];
+        int six = a[2] == 1 && a[4] == 1 && a[6] == 1 && a[8] == 1 && a[10] == 1 &&
+                  !a[1] && !a[3] && !a[5] && !a[7] && !a[9] && !a[11];
+        int sum = 0;
+        for (int t = 1; t < 12; t++) {
+            sum += a[t];
+        }
+        CHECK(sum == 0 || (two && sum == 1) || (six && sum == 5));
+        x2_half += two;
+        x6_half += six;
+    }
+    CHECK(x2_half >= 6 && x6_half >= 1);
+}
+
 int main(void)
 {
     RUN(test_two_feet);
@@ -746,5 +806,6 @@ int main(void)
     RUN(test_roll_triplet);
     RUN(test_roll_cancel);
     RUN(test_drummer_speed);
+    RUN(test_roll_speed_2x_and_half);
     TEST_MAIN_END();
 }

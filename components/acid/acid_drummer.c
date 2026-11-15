@@ -1,5 +1,6 @@
 // Барабанщик: решения Grids на шаг -> ноты по конечностям и сбивки.
 #include "acid_drummer.h"
+#include "acid_beat.h"
 
 #define KNOB_MAX 127
 
@@ -165,9 +166,35 @@ int acid_drummer_step(acid_drummer_t *d, int step, uint32_t bar, acid_hit_t out[
     int beat = acid_drummer_grid(d) == PL_GRIDS_12T ? 3 : 4;
     int bar_steps = 4 * beat;
     int crash = 0;
-    // Длина шага в тиках клока: триольный - 8, шестнадцатая - 6, свинг удлиняет чётную и укорачивает нечётную.
-    int len = beat == 3 ? 8 : 6 + ((step & 1) ? -1 : 1) * d->knob[DRM_SWING];
-    int fast = beat == 3 ? 4 : 3;
+    // Длина шага в тиках клока и число ударов быстрой дроби с учётом скорости (2x, 0.5x, 1x).
+    int speed = d->knob[DRM_SPEED];
+    int len, fast;
+    if (speed == ACID_BEAT_SPEED_2X) {
+        if (beat == 3) {
+            len = 4;
+            fast = 2;
+        } else {
+            int sw = d->knob[DRM_SWING] > 0 ? 1 : 0;
+            len = 3 + ((step & 1) ? -1 : 1) * sw;
+            fast = 2;
+        }
+    } else if (speed == ACID_BEAT_SPEED_HALF) {
+        if (beat == 3) {
+            len = 16;
+            fast = 8;
+        } else {
+            len = 12 + ((step & 1) ? -1 : 1) * (d->knob[DRM_SWING] * 2);
+            fast = 6;
+        }
+    } else {
+        if (beat == 3) {
+            len = 8;
+            fast = 4;
+        } else {
+            len = 6 + ((step & 1) ? -1 : 1) * d->knob[DRM_SWING];
+            fast = 3;
+        }
+    }
     d->roll[0].left = d->roll[1].left = 0; // недоигранная дробь прошлого шага обрывается
     if (step == 0) {
         // Новый такт: сбивка прошлого такта кончилась, авто-сбивка на конец такта фразы.

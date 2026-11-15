@@ -717,6 +717,32 @@ TEST(test_seq_dup_pat_locks)
     CHECK(out[0].step == 18 && out[0].enc == 5 && out[0].val == 42);
 }
 
+// Укорачивание длины такта посреди шага (tick != 0) переключает песню на следующий такт.
+TEST(test_shrink_len_mid_step_triggers_song_next)
+{
+    setup();
+    one_note(0, 0, 0);
+    one_note(0, 1, 4);
+    row(0, 0, "AB", 1);
+    run(0);
+
+    for (int t = 0; t < 2 * 6 + 2; t++) {
+        tick(-1);
+    }
+    CHECK(q.t[0].cur_pat == 0);
+    CHECK(q.t[0].step == 2);
+    CHECK(q.t[0].tick == 2);
+
+    acid_seq_set_len(&q, 0, 0, 2);
+
+    tick(-1);
+    CHECK(q.t[0].cur_pat == 1);
+    CHECK(q.t[0].step == 0);
+    CHECK(q.t[0].tick == 1);
+    CHECK(nev >= 1);
+    CHECK(ev[0].on && ev[0].note == 40);
+}
+
 int main(void)
 {
     RUN(test_song_walk);
@@ -757,6 +783,7 @@ int main(void)
     RUN(test_four_tracks_and_bases);
     RUN(test_seq_param_locks);
     RUN(test_seq_dup_pat_locks);
+    RUN(test_shrink_len_mid_step_triggers_song_next);
     TEST_MAIN_END();
 }
 

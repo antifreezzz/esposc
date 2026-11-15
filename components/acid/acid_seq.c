@@ -404,21 +404,70 @@ static int step_note(const acid_seq_track_t *t, int synth, const acid_tonal_t *t
     return note < 0 ? 0 : (note > 127 ? 127 : note);
 }
 
+typedef struct {
+    uint8_t cur_pat;
+    uint8_t row;
+    uint8_t c;
+    uint8_t n;
+    uint8_t step;
+} song_cursor_t;
+
+static void cursor_latch(const acid_seq_track_t *t, song_cursor_t *cur)
+{
+    int r = row_from(t, cur->row);
+    if (r < 0) {
+        cur->cur_pat = t->edit;
+        return;
+    }
+    if (r != cur->row) {
+        cur->row = (uint8_t)r;
+        cur->n = 0;
+        cur->c = 0;
+    }
+    int c = cell_from(t, cur->row, cur->c);
+    if (c < 0) {
+        c = cell_from(t, cur->row, 0);
+    }
+    cur->c = (uint8_t)c;
+    cur->cur_pat = t->cell[cur->row][cur->c];
+}
+
+static void cursor_song_next(const acid_seq_track_t *t, song_cursor_t *cur)
+{
+    int c = cell_from(t, cur->row, cur->c + 1);
+    if (c >= 0) {
+        cur->c = (uint8_t)c;
+    } else if (++cur->n < t->rep[cur->row]) {
+        cur->c = 0;
+    } else {
+        cur->n = 0;
+        cur->c = 0;
+        cur->row = (uint8_t)((cur->row + 1) % ACID_SEQ_ROWS);
+    }
+    cursor_latch(t, cur);
+}
+
 static int next_real_note(const acid_seq_track_t *t, int synth, const acid_tonal_t *tonal,
                           uint8_t *out_note, uint8_t *out_steps, uint16_t *out_ticks)
 {
-    acid_seq_track_t p = *t;
+    song_cursor_t p = {
+        .cur_pat = t->cur_pat,
+        .row = t->row,
+        .c = t->c,
+        .n = t->n,
+        .step = t->step,
+    };
     int max_d = 64;
     uint16_t ticks = 0;
     for (int d = 1; d <= max_d; d++) {
-        ticks += acid_seq_div_ticks(p.div[p.cur_pat]);
-        if (++p.step >= p.len[p.cur_pat]) {
+        ticks += acid_seq_div_ticks(t->div[p.cur_pat]);
+        if (++p.step >= t->len[p.cur_pat]) {
             p.step = 0;
-            song_next(&p);
+            cursor_song_next(t, &p);
         }
-        uint8_t v = p.pat[p.cur_pat][p.step];
+        uint8_t v = t->pat[p.cur_pat][p.step];
         if ((v & ACID_SEQ_DEG) != ACID_SEQ_REST) {
-            *out_note = (uint8_t)step_note(&p, synth, tonal, p.cur_pat, v);
+            *out_note = (uint8_t)step_note(t, synth, tonal, p.cur_pat, v);
             *out_steps = (uint8_t)d;
             *out_ticks = ticks;
             return 1;
@@ -444,9 +493,8 @@ static int track_clock(acid_seq_track_t *t, int synth, int beat_step, const acid
     }
     if (t->step >= t->len[t->cur_pat]) {
         t->step = 0;
-        if (t->tick == 0) {
-            song_next(t);
-        }
+        t->tick = 0;
+        song_next(t);
     }
     if (t->tick == 0) {
         if ((t->has_lock[t->cur_pat][t->step >> 5] >> (t->step & 31) & 1u) || t->locked_mask != 0) {
