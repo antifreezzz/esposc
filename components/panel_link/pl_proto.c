@@ -93,6 +93,13 @@ int pl_pack_seq_div(uint8_t *out, int synth, int pat, int div)
     return 3;
 }
 
+int pl_pack_seq_dup(uint8_t *out, int synth, int pat)
+{
+    out[0] = (uint8_t)synth;
+    out[1] = (uint8_t)pat;
+    return 2;
+}
+
 int pl_pack_layer_route(uint8_t *out, int layer_idx, int route)
 {
     if (layer_idx < 0 || layer_idx > 1 || route < 0 || route >= PL_ROUTES) {

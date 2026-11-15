@@ -231,6 +231,7 @@ int pl_page_bsp(int page);
 
 int pl_pack_seq_len(uint8_t *out, int synth, int pat, int len);
 int pl_pack_seq_div(uint8_t *out, int synth, int pat, int div);
+int pl_pack_seq_dup(uint8_t *out, int synth, int pat);
 int pl_pack_layer_route(uint8_t *out, int layer_idx, int route);
 int pl_pack_seq_lock(uint8_t *out, int synth, int pat, int step, int enc, int val);
 int pl_pack_seq_hold(uint8_t *out, int synth, int pat, int step);

@@ -2,7 +2,11 @@
 
 #include <string.h>
 
+#include "acid_custom.h"
 #include "acid_mod.h"
+#include "acid_scene.h"
+#include "acid_seq.h"
+#include "acid_synth.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
