@@ -31,6 +31,8 @@ void link_seq_row(int synth, int row, const uint8_t cells[PL_SEQ_CELLS], int rep
 void link_seq_ctrl(int synth, int run, int edit);
 void link_seq_bpm(int bpm);
 void link_seq_dup(int synth, int pat);
+void link_seq_hold(int synth, int pat, int step, int hold);
+void link_seq_lock(int synth, int pat, int step, int enc, int val);
 // Свои рисунки Grids: клетка и рисунок целиком.
 void link_grids_cell(int slot, int part, int step, int lv);
 void link_grids_pat(int slot, const pl_grids_pat_t *pat);

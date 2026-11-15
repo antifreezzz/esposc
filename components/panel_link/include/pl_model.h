@@ -40,6 +40,7 @@ typedef struct {
     pl_seq_dump_t seq[PL_SEQ_SYNTHS]; // секвенсеры синтов: копия с синта и свои правки
     pl_seq_pos_t seq_pos[PL_SEQ_SYNTHS];
     uint8_t seq_has_lock[PL_SEQ_SYNTHS][PL_SEQ_PATS][PL_SEQ_STEPS];
+    uint16_t seq_lock_mask[PL_SEQ_SYNTHS][PL_SEQ_PATS][PL_SEQ_STEPS];
     int seq_have; // бит синта: дамп пришёл
     pl_grids_pat_t gpat[PL_GRIDS_USER]; // свои рисунки Grids: копия с синта и свои правки
     int gpat_have;                      // бит слота: рисунок пришёл

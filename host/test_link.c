@@ -595,6 +595,11 @@ TEST(test_link_seq_hold_and_lock_capture)
     acid_seq_lock_t locks[ACID_SEQ_LOCKS_PER_STEP];
     CHECK(acid_seq_step_locks(&q, 0, 0, 5, locks) == 1);
     CHECK(locks[0].enc == 2 && locks[0].val == 85);
+
+    // Отпускание шага (0xFF) снимает удержание: последующий поворот энкодера не создаёт лок
+    acid_link_seq_hold(&l, 0, 0, 0xFF);
+    bsp(3, 90);
+    CHECK(acid_link_lock_take(&l, &synth, &pat, &step, &enc, &val) == 0);
 }
 
 int main(void)

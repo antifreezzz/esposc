@@ -169,6 +169,9 @@ void pl_seq_drag_begin(pl_seq_drag_t *d, int brush)
 
 int pl_seq_drag(pl_seq_drag_t *d, uint8_t pat[16], int x, int y)
 {
+    if (d->brush == PL_SEQ_BRUSH_LOCK) {
+        return -1;
+    }
     int tier = y < tier_y(1) - TIER_GAP / 2 ? 0 : 1;
     int col = x < 0 ? 0 : (x >= 8 * BAR_W ? 7 : x / BAR_W);
     int step = tier * 8 + col;

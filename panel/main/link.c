@@ -172,6 +172,25 @@ void link_seq_dup(int synth, int pat)
     send(PL_SEQ_DUP, p, n);
 }
 
+void link_seq_hold(int synth, int pat, int step, int hold)
+{
+    uint8_t p[3];
+    int s = hold ? step : 0xFF;
+    int n = pl_pack_seq_hold(p, synth, pat, s);
+    if (n > 0) {
+        send(PL_SEQ_HOLD, p, (size_t)n);
+    }
+}
+
+void link_seq_lock(int synth, int pat, int step, int enc, int val)
+{
+    uint8_t p[5];
+    int n = pl_pack_seq_lock(p, synth, pat, step, enc, val);
+    if (n > 0) {
+        send(PL_SEQ_LOCK, p, (size_t)n);
+    }
+}
+
 void link_grids_cell(int slot, int part, int step, int lv)
 {
     uint8_t p[4] = {(uint8_t)slot, (uint8_t)part, (uint8_t)step, (uint8_t)lv};

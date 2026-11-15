@@ -265,13 +265,23 @@ TEST(test_synth_and_route_toolbar)
     CHECK(!pl_seq_rect(PL_SEQ_PATTERN, PL_ST_ROUTE1, 0, 0, &x, &y, &w, &h));
 }
 
-TEST(test_brush_lock_exists)
+TEST(test_brush_lock_behavior)
 {
     CHECK(PL_SEQ_BRUSH_LOCK >= 0);
     CHECK(PL_SEQ_BRUSHES == 6);
+
+    uint8_t pat[16];
+    memset(pat, 5, sizeof pat);
+    pl_seq_drag_t d;
+    pl_seq_drag_begin(&d, PL_SEQ_BRUSH_LOCK);
+    int x, y, w, h;
+    pl_seq_rect(PL_SEQ_PATTERN, PL_ST_BAR, 2, 0, &x, &y, &w, &h);
+
+    // Кисть LOCK не меняет паттерн и не делает холостой переворот бит
+    CHECK(pl_seq_drag(&d, pat, x + 10, y + 50) == -1);
+    CHECK(pat[2] == 5);
+    CHECK(d.done == 0);
 }
-
-
 
 int main(void)
 {
@@ -288,7 +298,7 @@ int main(void)
     RUN(test_brush_retrig_cycles);
     RUN(test_page_nav_toolbar);
     RUN(test_synth_and_route_toolbar);
-    RUN(test_brush_lock_exists);
+    RUN(test_brush_lock_behavior);
     TEST_MAIN_END();
 }
 

@@ -229,6 +229,8 @@ void pl_model_apply(pl_model_t *m, uint8_t type, const uint8_t *payload, size_t 
         m->seq[s].edit = meta.edit;
         m->seq[s].bpm = meta.bpm;
         memset(m->seq[s].pat, PL_SEQ_REST, sizeof m->seq[s].pat);
+        memset(m->seq_has_lock[s], 0, sizeof m->seq_has_lock[s]);
+        memset(m->seq_lock_mask[s], 0, sizeof m->seq_lock_mask[s]);
         m->seq_have |= 1 << s;
     } else if (type == PL_SEQ_PAT_CHUNK && len == sizeof(pl_seq_chunk_t)) {
         pl_seq_chunk_t chunk;
@@ -237,6 +239,8 @@ void pl_model_apply(pl_model_t *m, uint8_t type, const uint8_t *payload, size_t 
             return;
         }
         memcpy(m->seq[chunk.synth].pat[chunk.pat] + chunk.offset, chunk.steps, PL_SEQ_CHUNK_STEPS);
+        memset(m->seq_has_lock[chunk.synth][chunk.pat] + chunk.offset, 0, PL_SEQ_CHUNK_STEPS);
+        memset(m->seq_lock_mask[chunk.synth][chunk.pat] + chunk.offset, 0, PL_SEQ_CHUNK_STEPS * sizeof(uint16_t));
     } else if (type == PL_SEQ_DUP && len == 2 && payload[0] < PL_SEQ_SYNTHS && payload[1] < PL_SEQ_PATS) {
         pl_model_seq_dup(m, payload[0], payload[1]);
     } else if (type == PL_SEQ_LEN && len == 3 && payload[0] < PL_SEQ_SYNTHS && payload[1] < PL_SEQ_PATS) {
@@ -448,6 +452,7 @@ int pl_model_seq_dup(pl_model_t *m, int synth, int pat)
     for (int i = 0; i < copy_n; i++) {
         m->seq[synth].pat[pat][old_len + i] = m->seq[synth].pat[pat][i % old_len];
         m->seq_has_lock[synth][pat][old_len + i] = m->seq_has_lock[synth][pat][i % old_len];
+        m->seq_lock_mask[synth][pat][old_len + i] = m->seq_lock_mask[synth][pat][i % old_len];
     }
     m->seq[synth].len[pat] = (uint8_t)new_len;
     return 1;
@@ -455,15 +460,22 @@ int pl_model_seq_dup(pl_model_t *m, int synth, int pat)
 
 int pl_model_seq_lock(pl_model_t *m, int synth, int pat, int step, int enc, int val)
 {
-    if (synth < 0 || synth >= PL_SEQ_SYNTHS || pat < 0 || pat >= PL_SEQ_PATS || step < 0 || step >= PL_SEQ_STEPS || enc >= PL_KNOBS) {
+    if (synth < 0 || synth >= PL_SEQ_SYNTHS || pat < 0 || pat >= PL_SEQ_PATS || step < 0 || step >= PL_SEQ_STEPS || enc < 0 || enc >= PL_KNOBS) {
         return 0;
     }
+    uint16_t bit = (uint16_t)(1u << enc);
     if (val == 0xFF) {
-        if (m->seq_has_lock[synth][pat][step] > 0) {
-            m->seq_has_lock[synth][pat][step]--;
+        if (m->seq_lock_mask[synth][pat][step] & bit) {
+            m->seq_lock_mask[synth][pat][step] &= ~bit;
+            if (m->seq_has_lock[synth][pat][step] > 0) {
+                m->seq_has_lock[synth][pat][step]--;
+            }
         }
     } else {
-        m->seq_has_lock[synth][pat][step] = 1;
+        if (!(m->seq_lock_mask[synth][pat][step] & bit)) {
+            m->seq_lock_mask[synth][pat][step] |= bit;
+            m->seq_has_lock[synth][pat][step]++;
+        }
     }
     return 1;
 }

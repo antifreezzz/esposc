@@ -545,13 +545,55 @@ TEST(test_model_seq_lock)
     pl_model_init(&m);
     static pl_snapshot_t s;
     pl_model_apply(&m, PL_SNAPSHOT, (const uint8_t *)&s, sizeof s, 0);
+
+    // Первый лок (enc 2) на шаг 5
     uint8_t payload[5] = {0, 0, 5, 2, 77};
     pl_model_apply(&m, PL_SEQ_LOCK, payload, 5, 10);
     CHECK(m.seq_has_lock[0][0][5] == 1);
+    CHECK(m.seq_lock_mask[0][0][5] == (1u << 2));
 
+    // Повторное обновление того же энкодера не дублирует счётчик
+    uint8_t payload_upd[5] = {0, 0, 5, 2, 85};
+    pl_model_apply(&m, PL_SEQ_LOCK, payload_upd, 5, 15);
+    CHECK(m.seq_has_lock[0][0][5] == 1);
+    CHECK(m.seq_lock_mask[0][0][5] == (1u << 2));
+
+    // Второй лок (enc 4) на шаг 5
+    uint8_t payload2[5] = {0, 0, 5, 4, 100};
+    pl_model_apply(&m, PL_SEQ_LOCK, payload2, 5, 20);
+    CHECK(m.seq_has_lock[0][0][5] == 2);
+    CHECK(m.seq_lock_mask[0][0][5] == ((1u << 2) | (1u << 4)));
+
+    // Удаление первого лока: маркер остаётся (счётчик 1)
     uint8_t payload_rem[5] = {0, 0, 5, 2, 0xFF};
-    pl_model_apply(&m, PL_SEQ_LOCK, payload_rem, 5, 20);
+    pl_model_apply(&m, PL_SEQ_LOCK, payload_rem, 5, 30);
+    CHECK(m.seq_has_lock[0][0][5] == 1);
+    CHECK(m.seq_lock_mask[0][0][5] == (1u << 4));
+
+    // Удаление второго лока: маркер сброшен
+    uint8_t payload2_rem[5] = {0, 0, 5, 4, 0xFF};
+    pl_model_apply(&m, PL_SEQ_LOCK, payload2_rem, 5, 40);
     CHECK(m.seq_has_lock[0][0][5] == 0);
+    CHECK(m.seq_lock_mask[0][0][5] == 0);
+
+    // Лишнее удаление не вызывает underflow
+    pl_model_apply(&m, PL_SEQ_LOCK, payload2_rem, 5, 50);
+    CHECK(m.seq_has_lock[0][0][5] == 0);
+    CHECK(m.seq_lock_mask[0][0][5] == 0);
+}
+
+TEST(test_model_seq_chunk_resets_locks)
+{
+    pl_model_init(&m);
+    uint8_t p[5] = {0, 0, 4, 2, 77};
+    pl_model_apply(&m, PL_SEQ_LOCK, p, 5, 10);
+    CHECK(m.seq_has_lock[0][0][4] == 1);
+
+    pl_seq_chunk_t chunk = {.synth = 0, .pat = 0, .offset = 0};
+    memset(chunk.steps, 1, sizeof chunk.steps);
+    pl_model_apply(&m, PL_SEQ_PAT_CHUNK, (const uint8_t *)&chunk, sizeof chunk, 20);
+    CHECK(m.seq_has_lock[0][0][4] == 0);
+    CHECK(m.seq_lock_mask[0][0][4] == 0);
 }
 
 int main(void)
@@ -588,6 +630,7 @@ int main(void)
     RUN(test_pitch_local_set);
     RUN(test_model_layer_route);
     RUN(test_model_seq_lock);
+    RUN(test_model_seq_chunk_resets_locks);
     TEST_MAIN_END();
 }
 

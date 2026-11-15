@@ -30,8 +30,10 @@ static struct {
     const pl_model_t *m; // для отрисовки: задаётся в us_draw под локом
     // нарисовано
     uint8_t drawn_pat[2][9], drawn_song[PL_SEQ_ROWS * (PL_SEQ_CELLS + 1)];
+    uint8_t drawn_lock[2][8];
     int drawn_tool, drawn_tier_ok, drawn_song_ok, drawn_mark, drawn_cell_mark, drawn_pick;
-    int drawn_page, drawn_follow;
+    int drawn_page, drawn_follow, drawn_held_step;
+    int held_step; // шаг, удерживаемый кистью LOCK (-1 если нет)
 } g;
 
 static int cur_pages(const pl_seq_dump_t *d)
@@ -207,13 +209,22 @@ static void tier_draw(lv_event_t *e)
         f.color = lv_color_hex(!active ? ui_mix(C_BG, sc, 45) : (i / 4) % 2 ? C_TILE_EMPTY : C_TILE); // доли по 4 шага
         lv_draw_fill(layer, &f, &col);
         int deg = pat[s] & PL_SEQ_DEG;
+        int has_lock = g.m && g.m->seq_has_lock[g.synth][d->edit][global_step];
         if (!active || deg == PL_SEQ_REST) {
             if (active) {
                 lv_area_t dot;
                 area_of(lv_event_get_target_obj(e), x + w / 2 - 4, h - 13, 8, 8, &dot);
                 f.radius = 4;
-                f.color = lv_color_hex(C_REST);
+                f.color = lv_color_hex(has_lock ? C_ACCENT : C_REST);
                 lv_draw_fill(layer, &f, &dot);
+            }
+            if (active && global_step == g.held_step) {
+                lv_draw_border_dsc_t hb;
+                lv_draw_border_dsc_init(&hb);
+                hb.radius = 6;
+                hb.width = 2;
+                hb.color = lv_color_hex(C_ACCENT);
+                lv_draw_border(layer, &hb, &col);
             }
             continue;
         }
@@ -258,6 +269,21 @@ static void tier_draw(lv_event_t *e)
             f.radius = 2;
             f.color = lv_color_hex(C_BSP);
             lv_draw_fill(layer, &f, &up);
+        }
+        if (has_lock) {
+            lv_area_t lk;
+            area_of(lv_event_get_target_obj(e), x + w / 2 - 3, yb - 6, 6, 4, &lk);
+            f.radius = 2;
+            f.color = lv_color_hex(C_ACCENT);
+            lv_draw_fill(layer, &f, &lk);
+        }
+        if (global_step == g.held_step) {
+            lv_draw_border_dsc_t hb;
+            lv_draw_border_dsc_init(&hb);
+            hb.radius = 6;
+            hb.width = 2;
+            hb.color = lv_color_hex(C_ACCENT);
+            lv_draw_border(layer, &hb, &col);
         }
     }
 }
@@ -344,6 +370,9 @@ void us_build(lv_obj_t *scr)
 {
     g.follow = 1;
     g.page = 0;
+    g.held_step = -1;
+    g.drawn_held_step = -1;
+    memset(g.drawn_lock, 0, sizeof g.drawn_lock);
     g.box = ui_box(scr, 0, UI_WORK_Y, UI_W, UI_WORK_H, C_BG);
     g.tool = ui_box(g.box, 0, 0, UI_W, 154 - UI_WORK_Y, C_BG); // тулбар и такты A-H
     lv_obj_add_event_cb(g.tool, tool_draw, LV_EVENT_DRAW_MAIN, NULL);
@@ -355,7 +384,7 @@ void us_build(lv_obj_t *scr)
     }
     g.mark = ui_box(g.box, 0, 0, 44, 4, C_ACCENT); // бегущий шаг над ярусом
     lv_obj_set_style_radius(g.mark, 2, 0);
-    g.song = ui_box(g.box, 0, 118 - UI_WORK_Y, UI_W, UI_WORK_Y + UI_WORK_H - 118, C_BG);
+    g.song = ui_box(g.box, 0, 118 - UI_WORK_Y, UI_W, UI_WORK_H - 118, C_BG);
     lv_obj_add_event_cb(g.song, song_draw, LV_EVENT_DRAW_MAIN, NULL);
     g.cell_mark = ui_box(g.box, 0, 0, 10, 10, C_BG); // играющая ячейка: рамка поверх
     lv_obj_set_style_bg_opa(g.cell_mark, LV_OPA_TRANSP, 0);
@@ -374,6 +403,7 @@ void us_show(int on)
 {
     ui_show(g.box, on);
     if (!on) {
+        us_release();
         g.picking = PICK_NONE;
         ui_show(g.pick, 0);
     }
@@ -383,6 +413,7 @@ void us_set_synth(int synth)
 {
     int s = (synth >= 0 && synth < PL_SEQ_SYNTHS) ? synth : 0;
     if (s != g.synth) {
+        us_release();
         g.synth = s;
         g.drawn_tier_ok = g.drawn_song_ok = 0;
     }
@@ -431,13 +462,23 @@ void us_draw(const pl_model_t *m)
     }
     if (d && pattern) {
         const uint8_t *pat = d->pat[d->edit] + g.page * 16;
+        const uint8_t *lks = m ? m->seq_has_lock[g.synth][d->edit] + g.page * 16 : NULL;
         for (int t = 0; t < 2; t++) {
-            if (!g.drawn_tier_ok || g.drawn_page != g.page || memcmp(g.drawn_pat[t], pat + t * 8, 8) != 0) {
+            if (!g.drawn_tier_ok || g.drawn_page != g.page ||
+                memcmp(g.drawn_pat[t], pat + t * 8, 8) != 0 ||
+                (lks && memcmp(g.drawn_lock[t], lks + t * 8, 8) != 0) ||
+                g.drawn_held_step != g.held_step) {
                 memcpy(g.drawn_pat[t], pat + t * 8, 8);
+                if (lks) {
+                    memcpy(g.drawn_lock[t], lks + t * 8, 8);
+                } else {
+                    memset(g.drawn_lock[t], 0, 8);
+                }
                 lv_obj_invalidate(g.tier[t]);
             }
         }
         g.drawn_page = g.page;
+        g.drawn_held_step = g.held_step;
         g.drawn_tier_ok = 1;
     } else if (!d) {
         g.drawn_tier_ok = 0;
@@ -518,6 +559,10 @@ static void pick_input(pl_model_t *m, int x0, int y0)
         if (pl_model_seq_len(m, g.synth, d->edit, len)) {
             link_seq_len(g.synth, d->edit, len);
         }
+    } else if (s >= 0 && g.picking == PICK_DIV) {
+        if (pl_model_seq_div(m, g.synth, d->edit, s)) {
+            link_seq_div(g.synth, d->edit, s);
+        }
     } else if (s >= 0) {
         uint8_t cells[PL_SEQ_CELLS];
         memcpy(cells, d->cell[g.pick_row], sizeof cells);
@@ -536,6 +581,12 @@ static void pick_input(pl_model_t *m, int x0, int y0)
 
 void us_release(void)
 {
+    if (g.held_step >= 0) {
+        const pl_seq_dump_t *d = seq(g.m);
+        int edit = d ? d->edit : 0;
+        link_seq_hold(g.synth, edit, g.held_step, 0);
+        g.held_step = -1;
+    }
     g.touch = 0;
     g.bpm_drag = 0;
 }
@@ -561,6 +612,11 @@ void us_input(pl_model_t *m, int down, int x, int y, int x0, int y0, uint32_t ms
             return;
         }
         g.id = pl_seq_at(g.view, x0, y0, &g.arg, &g.row);
+        if (g.held_step >= 0 && g.id != PL_ST_BAR) {
+            int edit = d ? d->edit : 0;
+            link_seq_hold(g.synth, edit, g.held_step, 0);
+            g.held_step = -1;
+        }
         if (g.id == PL_ST_VIEW) {
             g.view = g.view == PL_SEQ_PATTERN ? PL_SEQ_SONG : PL_SEQ_PATTERN;
             g.drawn_tier_ok = g.drawn_song_ok = 0;
@@ -586,7 +642,20 @@ void us_input(pl_model_t *m, int down, int x, int y, int x0, int y0, uint32_t ms
             }
         } else if (g.id == PL_ST_BAR) {
             g.follow = 0;
-            pl_seq_drag_begin(&g.drag, g.brush);
+            if (g.brush == PL_SEQ_BRUSH_LOCK) {
+                int abs_step = g.page * 16 + g.arg;
+                if (g.held_step >= 0 && g.held_step != abs_step) {
+                    link_seq_hold(g.synth, d->edit, g.held_step, 0);
+                }
+                link_seq_hold(g.synth, d->edit, abs_step, 1);
+                g.held_step = abs_step;
+            } else {
+                if (g.held_step >= 0) {
+                    link_seq_hold(g.synth, d->edit, g.held_step, 0);
+                    g.held_step = -1;
+                }
+                pl_seq_drag_begin(&g.drag, g.brush);
+            }
         } else if (g.id == PL_ST_PAGE_PREV) {
             g.follow = 0;
             if (g.page > 0) {
@@ -609,6 +678,8 @@ void us_input(pl_model_t *m, int down, int x, int y, int x0, int y0, uint32_t ms
             }
         } else if (g.id == PL_ST_LEN) {
             g.picking = PICK_LEN;
+        } else if (g.id == PL_ST_DIV) {
+            g.picking = PICK_DIV;
         } else if (g.id == PL_ST_BPM) {
             g.bpm0 = d->bpm;
         } else if (g.id == PL_ST_SCALE) {
@@ -623,9 +694,23 @@ void us_input(pl_model_t *m, int down, int x, int y, int x0, int y0, uint32_t ms
         return;
     }
     if (g.id == PL_ST_BAR) {
-        int s = pl_seq_drag(&g.drag, m->seq[g.synth].pat[d->edit] + g.page * 16, x, y);
-        if (s >= 0) {
-            send_step(m, g.page * 16 + s);
+        if (g.brush == PL_SEQ_BRUSH_LOCK) {
+            int step_arg, step_row;
+            if (pl_seq_at(g.view, x, y, &step_arg, &step_row) == PL_ST_BAR) {
+                int abs_step = g.page * 16 + step_arg;
+                if (abs_step != g.held_step) {
+                    if (g.held_step >= 0) {
+                        link_seq_hold(g.synth, d->edit, g.held_step, 0);
+                    }
+                    link_seq_hold(g.synth, d->edit, abs_step, 1);
+                    g.held_step = abs_step;
+                }
+            }
+        } else {
+            int s = pl_seq_drag(&g.drag, m->seq[g.synth].pat[d->edit] + g.page * 16, x, y);
+            if (s >= 0) {
+                send_step(m, g.page * 16 + s);
+            }
         }
     } else if (g.id == PL_ST_BPM) {
         int bpm = pl_seq_bpm_drag(g.bpm0, x0, x); // вдоль кнопки: вверх пальцу некуда
