@@ -25,9 +25,9 @@ typedef struct {
 
 static const tool_t TOOLS[] = {
     {PL_ST_SYNTH,  4,   48,  0},
-    {PL_ST_VIEW,   52,  106, 0},
-    {PL_ST_BPM,    110, 168, 0},
-    {PL_ST_SETTINGS, 172, 322, 1},
+    {PL_ST_VIEW,   52,  132, 0},
+    {PL_ST_BPM,    136, 210, 0},
+    {PL_ST_SETTINGS, 214, 322, 1},
     {PL_ST_VOICES,   326, 406, 0},
     {PL_ST_BRUSH,    410, 476, 1},
 };
@@ -203,4 +203,18 @@ int pl_seq_bpm_drag(int bpm0, int x0, int x)
 uint32_t pl_seq_cap_color(uint8_t step, uint32_t synth_color)
 {
     return step & PL_SEQ_ACC ? CAP_ACC : synth_color;
+}
+
+static const uint8_t VOICE_ROUTES[4][2] = {{0, 1}, {0, 4}, {0, 0}, {4, 4}};
+
+int pl_seq_voice_preset(int route3, int route4)
+{
+    for (int i = 0; i < 4; i++)
+        if (VOICE_ROUTES[i][0] == route3 && VOICE_ROUTES[i][1] == route4) return i;
+    return -1;
+}
+
+int pl_seq_voice_route(int preset, int extra)
+{
+    return preset >= 0 && preset < 4 && extra >= 0 && extra < 2 ? VOICE_ROUTES[preset][extra] : -1;
 }

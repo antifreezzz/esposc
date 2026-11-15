@@ -57,3 +57,7 @@ int pl_seq_slides(uint8_t step); // шаг тянется слайдом (бит
 int pl_seq_bpm_drag(int bpm0, int x0, int x);
 // Цвет шапки полосы: у акцента - кремовый, иначе цвет синта (у синта 1 он совпадает с оранжевым акцентом).
 uint32_t pl_seq_cap_color(uint8_t step, uint32_t synth_color);
+
+// Общая схема четырёх голосов, -1 для произвольной маршрутизации.
+int pl_seq_voice_preset(int route3, int route4);
+int pl_seq_voice_route(int preset, int extra);

@@ -1,0 +1,89 @@
+ESP-ROM:esp32s3-20210327
+Build:Mar 27 2021
+rst:0x1 (POWERON),boot:0x18 (SPI_FAST_FLASH_BOOT)
+SPIWP:0xee
+mode:DIO, clock div:1
+load:0x3fce2820,len:0x1664
+load:0x403c8700,len:0xf7c
+load:0x403cb700,len:0x31ec
+entry 0x403c892c
+I (25) boot: ESP-IDF v6.1 2nd stage bootloader
+I (25) boot: compile time Nov 11 2026 18:09:11
+I (25) boot: Multicore bootloader
+I (25) boot: chip revision: v0.2
+I (28) boot: efuse block revision: v1.3
+I (31) qio_mode: Enabling default flash chip QIO
+I (36) boot.esp32s3: Boot SPI Speed : 80MHz
+I (40) boot.esp32s3: SPI Mode       : QIO
+I (43) boot.esp32s3: SPI Flash Size : 16MB
+I (47) boot: Enabling RNG early entropy source...
+I (52) boot: Partition Table:
+I (54) boot: ## Label            Usage          Type ST Offset   Length
+I (61) boot:  0 nvs              WiFi data        01 02 00009000 00006000
+I (67) boot:  1 phy_init         RF data          01 01 0000f000 00001000
+I (74) boot:  2 factory          factory app      00 00 00010000 00177000
+I (80) boot: End of partition table
+I (83) esp_image: segment 0: paddr=00010020 vaddr=3c090020 size=275f8h (161272) map
+I (116) esp_image: segment 1: paddr=00037620 vaddr=3fc9b800 size=03ae8h ( 15080) load
+I (119) esp_image: segment 2: paddr=0003b110 vaddr=40378000 size=04f08h ( 20232) load
+I (124) esp_image: segment 3: paddr=00040020 vaddr=42000020 size=86844h (550980) map
+I (212) esp_image: segment 4: paddr=000c686c vaddr=4037cf08 size=0e7f8h ( 59384) load
+I (225) esp_image: segment 5: paddr=000d506c vaddr=50000000 size=00024h (    36) load
+I (233) boot: Loaded app from partition at offset 0x10000
+I (233) boot: Disabling RNG early entropy source...
+I (244) octal_psram: vendor id    : 0x0d (AP)
+I (244) octal_psram: dev id       : 0x02 (generation 3)
+I (244) octal_psram: density      : 0x03 (64 Mbit)
+I (246) octal_psram: good-die     : 0x01 (Pass)
+I (250) octal_psram: Latency      : 0x01 (Fixed)
+I (255) octal_psram: VCC          : 0x01 (3V)
+I (259) octal_psram: SRF          : 0x01 (Fast Refresh)
+I (264) octal_psram: BurstType    : 0x01 (Hybrid Wrap)
+I (269) octal_psram: BurstLen     : 0x01 (32 Byte)
+I (273) octal_psram: Readlatency  : 0x02 (10 cycles@Fixed)
+I (278) octal_psram: DriveStrength: 0x00 (1/1)
+I (282) MSPI Timing: Enter psram timing tuning
+I (287) esp_psram: Found 8MB PSRAM device
+I (290) esp_psram: Speed: 80MHz
+I (305) mmu_psram: Read only data copied and mapped to SPIRAM
+I (344) mmu_psram: Instructions copied and mapped to SPIRAM
+I (344) cpu_start: Multicore app
+I (603) esp_psram: SPI SRAM memory test OK
+I (611) cpu_start: GPIO 44 and 43 are used as console UART I/O pins
+I (611) cpu_start: Pro cpu start user code
+I (611) cpu_start: cpu freq: 240000000 Hz
+I (613) app_init: Application information:
+I (617) app_init: Project name:     esposc_panel
+I (621) app_init: App version:      712e1a8-dirty
+I (626) app_init: Compile time:     Nov 15 2026 12:51:53
+I (631) app_init: ELF file SHA256:  6704b6448...
+I (635) app_init: ESP-IDF:          v6.1
+I (639) efuse_init: Min chip rev:     v0.0
+I (643) efuse_init: Max chip rev:     v0.99 
+I (647) efuse_init: Chip rev:         v0.2
+I (651) heap_init: Initializing. RAM available for dynamic allocation:
+I (657) heap_init: At 3FCC1AB0 len 00027C60 (159 KiB): RAM
+I (662) heap_init: At 3FCE9710 len 00005724 (21 KiB): RAM
+I (667) heap_init: At 600FE000 len 00001FE8 (7 KiB): RTCRAM
+I (673) esp_psram: Adding pool of 7424K of PSRAM memory to heap allocator
+I (679) esp_psram: Adding pool of 34K of PSRAM memory gap generated due to end address alignment of drom to the heap allocator
+I (690) spi_flash: detected chip: generic
+I (694) spi_flash: flash io: qio
+I (697) sleep_gpio: Configure to isolate all GPIO pins in sleep state
+I (703) sleep_gpio: Enable automatic switching of GPIO sleep configuration
+I (710) main_task: Started on CPU0
+I (723) esp_psram: Reserving pool of 32K of internal memory for DMA/internal allocations
+I (723) main_task: Calling app_main()
+I (724) lcd_panel.io.3wire_spi: Panel IO create success, version: 1.0.1
+I (730) st7701: version: 2.0.3
+W (880) st7701_rgb: The 3Ah command has been used and will be overwritten by external initialization sequence
+I (1014) LVGL: Starting LVGL task
+I (1014) GT911: I2C address initialization procedure skipped - using default GT9xx setup
+I (1016) GT911: TouchPad_ID:0x39,0x31,0x31
+I (1018) GT911: TouchPad_Config_Version:99
+W (1022) ledc: GPIO 38 is not usable, maybe conflict with others
+I (1254) panel: lvgl heap: used 57%, free 53640 of 122036, biggest 53504; internal RAM free 76039
+I (1254) panel: ready
+I (1286) link: synth link up, rx age 0 ms
+I (10676) panel: 10 s: frames 234, redraw mean 36259 worst 120809 us; ui step mean 605 worst 1130 us; touch 0
+I (10676) panel: scan: vsync period 23653 us, late 5 (worst 5, over 300 us: 0); frame copy period 23514 us, late 229 (worst 229, over 300 us: 0)

@@ -281,8 +281,23 @@ TEST(test_brush_lock_behavior)
     CHECK(d.done == 0);
 }
 
+TEST(test_voice_presets_and_pattern_width)
+{
+    const uint8_t routes[][2] = {{0,1}, {0,4}, {0,0}, {4,4}};
+    for (int i = 0; i < 4; i++) {
+        CHECK(pl_seq_voice_preset(routes[i][0], routes[i][1]) == i);
+        for (int k = 0; k < 2; k++) CHECK(pl_seq_voice_route(i, k) == routes[i][k]);
+    }
+    CHECK(pl_seq_voice_preset(2, 3) == -1);
+    CHECK(pl_seq_voice_preset(1, 0) == -1);
+    int x, y, w, h;
+    CHECK(pl_seq_rect(PL_SEQ_PATTERN, PL_ST_VIEW, 0, 0, &x, &y, &w, &h));
+    CHECK(w >= 76);
+}
+
 int main(void)
 {
+    RUN(test_voice_presets_and_pattern_width);
     RUN(test_bars_tile);
     RUN(test_level_edges);
     RUN(test_drag_draws_line);

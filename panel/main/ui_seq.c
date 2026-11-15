@@ -101,7 +101,8 @@ static void button(lv_layer_t *layer, const lv_area_t *a, const char *text, int 
     l.text = text;
     l.text_local = 1;
     l.color = lv_color_hex(on ? c : C_TEXT);
-    lv_area_t ta = {a->x1 + 2, a->y1 + (a->y2 - a->y1 + 1 - 16) / 2, a->x2 - 2, a->y2};
+    int text_h = strchr(text, '\n') ? 38 : 16;
+    lv_area_t ta = {a->x1 + 2, a->y1 + (a->y2 - a->y1 + 1 - text_h) / 2, a->x2 - 2, a->y2};
     lv_draw_label(layer, &l, &ta);
 }
 
@@ -323,7 +324,7 @@ static void pick_draw(lv_event_t *e)
     }
     lv_layer_t *layer = lv_event_get_layer(e);
     int n = pick_n();
-    int cur = 0;
+    int cur = -1;
     if (g.picking == PICK_SCALE) {
         cur = d->scale[d->edit];
     } else if (g.picking == PICK_CELL) {
@@ -335,10 +336,24 @@ static void pick_draw(lv_event_t *e)
         }
     } else if (g.picking == PICK_DIV) {
         cur = d->div[d->edit];
-    } else {
+    } else if (g.picking == PICK_VOICES) {
+        cur = pl_seq_voice_preset(g.m->layer_route[0], g.m->layer_route[1]);
+    } else if (g.picking == PICK_ROUTE1 || g.picking == PICK_ROUTE2) {
+        cur = g.m->layer_route[g.picking == PICK_ROUTE1 ? 0 : 1];
+    } else if (g.picking == PICK_REP) {
         cur = d->rep[g.pick_row] - 1;
     }
-    char buf[32];
+    if (g.picking == PICK_VOICES) {
+        lv_draw_label_dsc_t title;
+        lv_draw_label_dsc_init(&title);
+        title.font = &bc_17;
+        title.align = LV_TEXT_ALIGN_CENTER;
+        title.color = lv_color_hex(C_TEXT);
+        title.text = "GLOBAL VOICES - S1 + S2 + V3 + V4";
+        lv_area_t a = {6, 52, 473, 76};
+        lv_draw_label(layer, &title, &a);
+    }
+    char buf[64];
     for (int s = 0; s < n; s++) {
         int x, y, w, h;
         pl_pick_rect(n, s, &x, &y, &w, &h);
@@ -375,8 +390,12 @@ static void pick_draw(lv_event_t *e)
             static const char *const names[] = {"2+2", "2+1+1", "3+1", "1+1+1+1", "V3 ROUTE", "V4 ROUTE", "DONE"};
             if (s == 4 || s == 5) {
                 static const char *const route[] = {"S1", "S2", "DUO1", "DUO2", "OWN"};
-                snprintf(buf, sizeof buf, "V%d: %s", s - 1, route[g.m->layer_route[s - 4] % PL_ROUTES]);
-            } else snprintf(buf, sizeof buf, "%s", names[s]);
+                snprintf(buf, sizeof buf, "V%d: %s\n%s", s - 1, route[g.m->layer_route[s - 4] % PL_ROUTES], g.m->raw[PL_PAGE_LAYER1 + s - 4][1] == PL_LAYER_OFF ? "TYPE OFF" : "TYPE ON");
+            } else {
+                static const char *const mapping[] = {"V3>S1 V4>S2", "V3>S1 V4 OWN", "V3+V4>S1", "ALL OWN"};
+                if (s < 4) snprintf(buf, sizeof buf, "%s\n%s", names[s], mapping[s]);
+                else snprintf(buf, sizeof buf, "%s", names[s]);
+            }
         } else if (g.picking == PICK_ROUTE1 || g.picking == PICK_ROUTE2) {
             static const char *const names[] = {"LAYER S1", "LAYER S2", "DUO S1", "DUO S2", "OWN TRACK"};
             snprintf(buf, sizeof buf, "%s", names[s]);
@@ -525,7 +544,7 @@ void us_draw(const pl_model_t *m)
                                           d->scale[d->edit] << 12)
                                        : 0)
                               : 0;
-    if (g.picking == PICK_LOCK || g.picking == PICK_LOCK_VALUE) pick_key ^= (int)m->last_rx_ms;
+    if (g.picking == PICK_VOICES || g.picking == PICK_ROUTE1 || g.picking == PICK_ROUTE2 || g.picking == PICK_LOCK || g.picking == PICK_LOCK_VALUE) pick_key ^= (int)m->last_rx_ms;
     if (pick_key != g.drawn_pick) {
         g.drawn_pick = pick_key;
         lv_obj_invalidate(g.pick);
@@ -617,8 +636,14 @@ static void pick_input(pl_model_t *m, int x0, int y0)
     } else if (s >= 0 && g.picking == PICK_BRUSH) {
         g.brush = s;
     } else if (s >= 0 && g.picking == PICK_VOICES) {
-        static const uint8_t routes[4][2] = {{0, 1}, {0, 4}, {0, 0}, {4, 4}};
-        if (s < 4) for (int k = 0; k < 2; k++) { pl_model_layer_route(m, k, routes[s][k]); link_layer_route(k, routes[s][k]); }
+        if (s < 4) {
+            for (int k = 0; k < 2; k++) {
+                int route = pl_seq_voice_route(s, k);
+                pl_model_layer_route(m, k, route); link_layer_route(k, route);
+            }
+            g.drawn_pick = -1;
+            return;
+        }
         else if (s == 4 || s == 5) { g.picking = s == 4 ? PICK_ROUTE1 : PICK_ROUTE2; return; }
     } else if (s >= 0 && (g.picking == PICK_ROUTE1 || g.picking == PICK_ROUTE2)) {
         int k = g.picking == PICK_ROUTE1 ? 0 : 1;
