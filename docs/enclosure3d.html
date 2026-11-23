@@ -308,7 +308,7 @@ const FORMS = {
   plate: { title: 'Плита', sloped: 1, slope: 0, zf: 15, X: 160, Y: 114, by: 40, uaX: 124, pwrX: 143, dacX: 83, low: 1, panelU: T, rot180: 1,
     panelRear: 1, enc: 1, bosses: [[89.6, 4], [156, 4], [89.6, 110], [156, 110]], bossR: 3.4 },
   plateFrame: { title: 'Плита↑ + каркас', sloped: 1, slope: 0, zf: 35, X: 160, Y: 114, by: 40, uaX: 114, pwrX: 143, dacX: 33.5, low: 1, panelU: T, rot180: 1,
-    panelRear: 1, enc: 1, bosses: [[89.6, 4], [156, 4], [89.6, 110], [156, 110]], bossR: 3.4, frame: 1, comX: 96, pwrRound: 11.5, pwrZ: 12, usbPocket: 1.6 },
+    panelRear: 1, enc: 1, bosses: [[89.6, 4], [156, 4], [89.6, 110], [156, 110]], bossR: 3.4, frame: 1, comX: 96, pwrRound: 11.5, pwrZ: 9.5, usbPocket: 1.6 },
   plateTall: { title: 'Плита +20 мм', sloped: 1, slope: 0, zf: 35, X: 160, Y: 114, by: 40, uaX: 114, pwrX: 143, dacX: 33.5, low: 1, panelU: T, rot180: 1,
     panelRear: 1, enc: 1, bosses: [[89.6, 4], [156, 4], [89.6, 110], [156, 110]], bossR: 3.4, pwrRound: 11.5, pwrZ: 12, usbPocket: 1.6 },
   wedge: { title: 'Клин 6°', sloped: 1, slope: 6, zf: 15, X: 160, Y: 114, by: 40, uaX: 124, pwrX: 143, dacX: 93, low: 1, panelU: T, rot180: 1,
@@ -616,7 +616,7 @@ function buildScene(form, vk, ins = 'blank') {
     extrude(pwr.g(MAT.dark), FY(-T - 1.5), stad(pwrX, pwrZ, 8.1, 2.5), [], 8.5);
     box(pwr.g(MAT.chip), pwrX - 3.3, -T - 1.8, pwrZ - .35, pwrX + 3.3, 4.5, pwrZ + .35);
     holes.rear.push({ a: pwrX, b: pwrZ, inner: circ(0, 0, fc.pwrRound / 2, 32), name: 'PWR 5V (USB-C M11)', cut: `⌀${f1(fc.pwrRound)}` });
-    labels.push({ t: '5V USB-C M11', p: [pwrX, -T, pwrZ + fc.pwrRound / 2 + 4.5], part: pwr });
+    labels.push({ t: '5V USB-C M11', p: [pwrX, -T, fc.frame ? pwrZ - fc.pwrRound / 2 - 4.5 : pwrZ + fc.pwrRound / 2 + 4.5], part: pwr });
   } else {
     for (const x of [pwrX - 5, pwrX + 5]) cylZ(pwr.g(MAT.brass), x, 12, 0, ZC0, 1.8, 6);
     box(pwr.g(MAT.greenPcb), pwrX - 7, .5, ZC0, pwrX + 7, 14.5, ZC1);
@@ -637,8 +637,8 @@ function buildScene(form, vk, ins = 'blank') {
     tube(comExt.g(MAT.dark), catmull([[bx + L + .4, comY, usbZ], [X - 2, comY, usbZ], [X - 2, 30, 4], [comX + 8, 22, 4], [comX, 8, usbZ]], 10), 1.8, 10);
     usbcHole('rear', comX, usbZ); holes.rear[holes.rear.length - 1].name = 'COM (USB-C)'; holes.rear[holes.rear.length - 1].cut = '9.4 x 3.8, карман 12.8 x 7.2 x 1.8';
     labels.push({ t: 'COM USB-C', p: [comX, -T, usbZ + 4.9], part: comExt, c2: 1 });
-    const switchX = 73, switchZ = 24;
-    const powerSwitch = P('Кнопка включения KCD11', `Круглая KCD11 с кольцом подсветки, отверстие ⌀12.2 мм. Внутри кольца клавиша-коромысло с метками I/O, верхняя половина выступает. Размыкает плюсовой провод от USB-C 5V к шине носителя; подсветка запитана после контактов кнопки.`, [0, -30, 18], 'in');
+    const switchX = 143, switchZ = 24.5;
+    const powerSwitch = P('Кнопка включения KCD11', `Круглая KCD11 с кольцом подсветки, отверстие ⌀12.2 мм, стоит прямо над входом 5V. Внутри кольца клавиша-коромысло с метками I/O, верхняя половина выступает. Размыкает плюсовой провод от USB-C 5V к шине носителя; подсветка запитана после контактов кнопки.`, [0, -30, 18], 'in');
     cylY(powerSwitch.g(MAT.panelShell), switchX, switchZ, -T, 12, 5.8, 28);
     extrude(powerSwitch.g(MAT.panelShell), FY(-T - 2.2), circ(switchX, switchZ, 7.2, 32), [circ(switchX, switchZ, 6.1, 32)], 2.2);
     extrude(powerSwitch.g(MAT.pipe), FY(-T - 2.25), circ(switchX, switchZ, 6, 32), [circ(switchX, switchZ, 5.2, 32)], .3);

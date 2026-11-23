@@ -42,7 +42,8 @@
   else {
     const fs = buildScene('plateFrame', 'dac', 'combo'), ft = templateSheets(fs), fb = n => ft.find(s => s.name === n);
     ok(/171 x 125/.test(fs.dims), `каркас: габарит ${fs.dims}, ждали 171 x 125`);
-    for (const k of ['zf', 'uaX', 'dacX', 'pwrRound', 'pwrZ', 'usbPocket']) ok(FORMS.plateFrame[k] === FORMS.plateTall[k], `каркас: ${k} не совпадает с Плитой↑`);
+    for (const k of ['zf', 'uaX', 'dacX', 'pwrRound', 'usbPocket']) ok(FORMS.plateFrame[k] === FORMS.plateTall[k], `каркас: ${k} не совпадает с Плитой↑`);
+    ok(FORMS.plateFrame.pwrZ < FORMS.plateTall.pwrZ, 'каркас: вход 5V не опущен под KCD11');
     ok(FRAME.SKIN === 3 && near(FRAME.SKIN + 2 * FRAME.CLEAR, 3.6), 'паз не 3.6 под лист 3 мм');
     ok(fb('Нижний каркас') && fb('Задняя панель') && fb('Крышка'), 'каркас: нет нижней рамки, задней или верхней панели');
     const fr = fs.parts.find(p => p.name === 'Нижний каркас');
@@ -52,7 +53,11 @@
     const rearF = fb('Задняя панель');
     ok(rearF && near(rearF.w, 165) && near(rearF.h, 38) && near(rearF.thick, 2.5), 'каркас: неверная задняя панель');
     ok(rearF && rearF.through.length === 5, `каркас: на задней панели ${rearF?.through.length} отверстий вместо пяти`);
-    ok(rearF && rearF.through.some(h => near(h.round, 12.2)), 'каркас: нет круглого отверстия KCD11 ⌀12.2');
+    const swHole = rearF && rearF.through.find(h => near(h.round, 12.2));
+    const pwrHole = rearF && rearF.through.find(h => near(h.round, 11.5));
+    ok(swHole, 'каркас: нет круглого отверстия KCD11 ⌀12.2');
+    ok(swHole && pwrHole && near(swHole.cx, pwrHole.cx, .1) && swHole.cy > pwrHole.cy + 12,
+      `каркас: KCD11 не над входом 5V (${swHole?.cx.toFixed(1)}, ${swHole?.cy.toFixed(1)})`);
     const sw = fs.parts.find(p => p.name === 'Кнопка включения KCD11');
     const swGeo = sw && sw.geos.get(MAT.dark);
     let swY = 1e9;
