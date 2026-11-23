@@ -21,6 +21,11 @@
   .seg button { flex: 1; background: none; border: 0; color: #c9ccd3; padding: 6px 4px; font: inherit; font-size: 12.5px; cursor: pointer; }
   .seg button + button { border-left: 1px solid #353945; }
   .seg button.on { background: #ffb547; color: #15161a; font-weight: 600; }
+  #segForm { display: grid; grid-template-columns: repeat(4, 1fr); }
+  #segForm button { flex: none; padding: 6px 3px; font-size: 12px; }
+  #segForm button + button { border-left: 0; }
+  #segForm button:not(:nth-child(4n+1)) { border-left: 1px solid #353945; }
+  #segForm button:nth-child(n+5) { border-top: 1px solid #353945; }
   input[type=range] { width: 100%; accent-color: #ffb547; }
   label.chk { display: inline-flex; gap: 6px; align-items: center; margin-right: 14px; font-size: 13px; cursor: pointer; }
   #dims { font: 12px ui-monospace, monospace; color: #ffb547; margin-top: 8px; }
@@ -60,7 +65,7 @@
   <h1>esposc: корпус 3D</h1>
   <div class="sub">миллиметры, PETG, стенка 2.5</div>
   <div class="row"><span>Форма</span>
-    <div class="seg" id="segForm"><button data-v="plate">Плита</button><button data-v="wedge">Клин 6°</button><button data-v="pult">Пульт</button><button data-v="cube">Куб</button><button data-v="box">1.9"</button></div></div>
+    <div class="seg" id="segForm"><button data-v="plate">Плита</button><button data-v="plateFrame" title="Верхняя панель, задняя панель разъёмов и каркас с пазами под листовые стенки 3 мм">Каркас</button><button data-v="plateTall" title="Плита: корпус выше на 20 мм, аудиовыход по центру панели, M11 5V, BSP левее на 10 мм, карман OTG">Плита↑</button><button data-v="wedge">Клин 6°</button><button data-v="wedgeTall" title="Клин 6°: корпус выше на 20 мм, аудиовыход по центру панели, M11 5V, BSP левее на 10 мм, карман OTG">Клин↑</button><button data-v="pult">Пульт</button><button data-v="pultLid" title="Обычный корпус, крышка толще на 15 мм">Пульт↑</button><button data-v="cube">Куб</button><button data-v="box">1.9"</button></div></div>
   <div class="row"><span>Начинка</span>
     <div class="seg" id="segVar"><button data-v="dac">I2S ЦАП, без хаба</button><button data-v="hub">Мини-хаб + свисток</button></div></div>
   <div class="row" id="insRow"><span>Вставка справа</span>
@@ -267,7 +272,7 @@ function tube(g, pts, r, seg = 8) {
 const hex = h => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16) / 255);
 const MAT = {};
 function mat(name, c, o = {}) { MAT[name] = { name, col: hex(c), metal: o.m || 0, rough: o.r ?? .5, alpha: o.a ?? 1, emis: o.e || [0, 0, 0], unlit: !!o.unlit }; }
-mat('shell', '#2c2f36', { r: .62 }); mat('lid', '#30333b', { r: .55 }); mat('rubber', '#111113', { r: .95 });
+mat('shell', '#2c2f36', { r: .62 }); mat('lid', '#30333b', { r: .55 }); mat('foam', '#d9d3b8', { r: .85, a: .78 }); mat('rubber', '#111113', { r: .95 });
 mat('brass', '#c99f4c', { m: 1, r: .3 }); mat('screw', '#1d1e21', { m: .7, r: .35 }); mat('dark', '#060607', { r: .9 });
 mat('pcbBlack', '#15171c', { r: .4 }); mat('perf', '#43603a', { r: .6 }); mat('header', '#141416', { r: .5 });
 mat('steel', '#cfd3d9', { m: 1, r: .2 }); mat('gold', '#d6ae58', { m: 1, r: .28 }); mat('chip', '#1b1b1d', { r: .45 });
@@ -300,19 +305,28 @@ const J3 = ['G', 'TX', 'RX', '1', '2', '42', '41', '40', '39', '38', '37', '36',
 // Координаты внутри: x вправо (вид спереди), y от задней стенки к передней, z вверх, 0 - верх дна.
 const FORMS = {
   box:  { title: 'Коробка + 1.9"' },
-  plate: { title: 'Плита', sloped: 1, slope: 0, zf: 15, X: 160, Y: 114, by: 40, uaX: 124, pwrX: 143, dacX: 93, low: 1, panelU: T, rot180: 1,
+  plate: { title: 'Плита', sloped: 1, slope: 0, zf: 15, X: 160, Y: 114, by: 40, uaX: 124, pwrX: 143, dacX: 83, low: 1, panelU: T, rot180: 1,
     panelRear: 1, enc: 1, bosses: [[89.6, 4], [156, 4], [89.6, 110], [156, 110]], bossR: 3.4 },
+  plateFrame: { title: 'Плита↑ + каркас', sloped: 1, slope: 0, zf: 35, X: 160, Y: 114, by: 40, uaX: 114, pwrX: 143, dacX: 33.5, low: 1, panelU: T, rot180: 1,
+    panelRear: 1, enc: 1, bosses: [[89.6, 4], [156, 4], [89.6, 110], [156, 110]], bossR: 3.4, frame: 1, comX: 96, pwrRound: 11.5, pwrZ: 12, usbPocket: 1.6 },
+  plateTall: { title: 'Плита +20 мм', sloped: 1, slope: 0, zf: 35, X: 160, Y: 114, by: 40, uaX: 114, pwrX: 143, dacX: 33.5, low: 1, panelU: T, rot180: 1,
+    panelRear: 1, enc: 1, bosses: [[89.6, 4], [156, 4], [89.6, 110], [156, 110]], bossR: 3.4, pwrRound: 11.5, pwrZ: 12, usbPocket: 1.6 },
   wedge: { title: 'Клин 6°', sloped: 1, slope: 6, zf: 15, X: 160, Y: 114, by: 40, uaX: 124, pwrX: 143, dacX: 93, low: 1, panelU: T, rot180: 1,
     panelRear: 1, enc: 1, bosses: [[89.6, 4], [156, 4], [89.6, 110], [156, 110]], bossR: 3.4 },
-  pult: { title: 'Пульт + Guition', sloped: 1, X: 110, Y: 86, by: 28, uaX: 42, pwrX: 69, slope: 20, zf: 29 },
+  wedgeTall: { title: 'Клин 6° +20 мм', sloped: 1, slope: 6, zf: 35, X: 160, Y: 114, by: 40, uaX: 114, pwrX: 143, dacX: 33.5, low: 1, panelU: T, rot180: 1,
+    panelRear: 1, enc: 1, bosses: [[89.6, 4], [156, 4], [89.6, 110], [156, 110]], bossR: 3.4, pwrRound: 11.5, pwrZ: 12, usbPocket: 1.6 },
+  pult: { title: 'Пульт + Guition', sloped: 1, X: 110, Y: 86, by: 28, uaX: 52, pwrX: 79, slope: 20, zf: 44, panelShift: -2.4 },
+  pultLid: { title: 'Пульт + высокая крышка', sloped: 1, X: 110, Y: 86, by: 28, uaX: 52, pwrX: 79, slope: 20, zf: 29, lidT: T + 15, panelShift: 1.5 },
   cube: { title: 'Куб + Guition', X: 81, Y: 74, H: 81, by: 40, uaX: 40, pwrX: 62 },
 };
 const BOXV = {
   dac: { X: 110, Y: 72, H: 28, by: 28, disp: [10, 40], uaX: 42, pwrX: 69 },
   hub: { X: 122, Y: 82, H: 28, by: 40, disp: [10, 52], pwrX: 107 },
 };
-// панель Guition: 86 x 86, глубина с компонентами на обороте (оценка)
-const GP = { S: 86, R: 5, ACT: 71.8, PD: 12, H1: 15 }, CUBE_FR = 3;
+// панель Guition: 86 x 86 с почти прямыми углами R2, глубина с компонентами на обороте (оценка)
+const GP = { S: 86, R: 2, ACT: 71.8, PD: 12, H1: 15 }, CUBE_FR = 3;
+// Каркас плиты: листовые стенки зажаты между направляющими крышки и основания.
+const FRAME = { M: 3, SKIN: 3, CLEAR: .3, GUIDE: 1.6, DEPTH: 4, RAIL: 12, POST: 9, DOWEL: 3 };
 // съёмная вставка справа (плита и клин): проём в крышке, x и y внутри корпуса
 const INS = { X0: 94, X1: 152, Y0: 8, Y1: 106, P: 14, CX: [102, 116, 130, 144],
   TY: 97 };
@@ -337,13 +351,14 @@ function buildScene(form, vk, ins = 'blank') {
   // матрица кнопок над платой: поднимаем крышку на 5.5 мм (кнопка 3.5 + платка 1.6 над стеком платы)
   const hasM = ins === 'matrix' || ins === 'combo', hasT = ins === 'touch' || ins === 'combo';
   const fc = hasM ? { ...fc0, zf: fc0.zf + 5.5 } : fc0;
-  const { X, Y } = fc, by = fc.by, bx = X - L - 0.95, SL = !!fc.sloped;
+  const fm = fc.frame ? FRAME.M : 0;
+  const { X, Y } = fc, by = fc.by, bx = X - L - 0.95, SL = !!fc.sloped, LT = fc.lidT || T;
   [ZC0, ZC1, ZB0, ZB1] = fc.low ? [2, 3.6, 6.1, 7.7] : [5, 6.6, 15.1, 16.7];
   const wz = z => fc.low ? ZC1 + (z - 6.6) * .55 : z;          // высота проводов в низком стеке
   const slope = SL ? fc.slope * Math.PI / 180 : 0, tanA = Math.tan(slope), cosA = Math.cos(slope), sinA = Math.sin(slope);
-  // высота верха (снаружи) и низа крышки (изнутри) над точкой y
-  const zTop = y => SL ? fc.zf + (Y + T - y) * tanA : (form === 'cube' ? fc.H : fc.H) + T;
-  const zIn = y => zTop(y) - (SL ? T / cosA : T);
+  // дополнительная толщина крышки уходит наружу, не меняя высоту стенок корпуса
+  const zTop = y => SL ? fc.zf + (Y + T - y) * tanA + (LT - T) / cosA : fc.H + T;
+  const zIn = y => zTop(y) - (SL ? LT / cosA : T);
   const H = SL ? zIn(-T) : fc.H;                 // для стоек и камеры
   const pinX = i => bx + PIN1 + (i - 1) * PITCH, yJ3 = by + (W - ROWS) / 2, yJ1 = by + (W + ROWS) / 2;
   const rearY = yJ3 - 2 * PITCH, frontY = yJ1 + 2 * PITCH;
@@ -352,12 +367,13 @@ function buildScene(form, vk, ins = 'blank') {
   const uaX = fc.uaX, pwrX = fc.pwrX;
   const bossR = fc.bossR || 3.75;
   const bosses = fc.bosses ? fc.bosses : form === 'cube' ? [[4, 4], [X - 4, 4], [4, Y - 4], [X - 4, 27]] : [[4, 4], [X - 4, 4], [4, Y - 4], [X - 4, Y - 4]];
+  const lidBosses = fc.frame ? [[-1.4, -1.4], [161.4, -1.4], [-1.4, 115.4], [161.4, 115.4]] : bosses;
   const parts = [], labels = [], dimL = [], table = [];
   const H1_NEED = 2; // мм под гнездом H1: отогнутые хвосты с проводом
   const P = (name, info, ex = [0, 0, 0], group = 'body') => {
     const p = { name, info, ex, group, geos: new Map(), decals: [], id: parts.length + 1 };
     p.g = m => {
-      if (!p.geos.has(m)) { const g = new Geo(); if (m === MAT.shell || m === MAT.lid) g.rec = []; p.geos.set(m, g); }
+      if (!p.geos.has(m)) { const g = new Geo(); if (m === MAT.shell || m === MAT.lid || m === MAT.foam) g.rec = []; p.geos.set(m, g); }
       return p.geos.get(m);
     };
     parts.push(p); return p;
@@ -366,8 +382,8 @@ function buildScene(form, vk, ins = 'blank') {
   const f1 = v => (Math.round(v * 10) / 10).toString();
 
   // ----- габариты
-  let outW = X + 2 * T, outD, outH, dimsTxt;
-  if (SL) { outD = Y + 2 * T; outH = zTop(-T) + T; }
+  let outW = X + 2 * T + 2 * fm, outD, outH, dimsTxt;
+  if (SL) { outD = Y + 2 * T + 2 * fm; outH = zTop(-T) + T; }
   else if (form === 'cube') { outD = T + Y + CUBE_FR + GP.PD; outH = fc.H + 2 * T; }
   else { outD = Y + 2 * T; outH = fc.H + 2 * T; }
   dimsTxt = `снаружи ${f1(outW)} x ${f1(outD)} x ${f1(outH)} мм (+ ножки 2)`;
@@ -378,18 +394,24 @@ function buildScene(form, vk, ins = 'blank') {
     литьё штекера 12.8x7.2, у внутренней грани остаётся 0.7 мм с окном 9.4x3.8. Иначе штекер не дойдёт до упора через 2.5 мм стенки.`;
 
   // ===== дно, ножки, стойки =====
-  const floor = P('Дно', shellInfo, [0, 0, -40]);
-  const floorPoly = SL ? rrect(-T, -T, X + T, Y + T, 1.2, 3) : form === 'cube' ? rrectRear(-T, -T, X + T, Y, RC) : rrect(-T, -T, X + T, Y + T, RC, 8);
+  const floorInfo = fc.frame ? `<b>PETG</b>, рамка ${T} мм с монтажной полкой и двумя рёбрами под электронику.
+    Восемь направляющих ${FRAME.GUIDE} x ${FRAME.DEPTH} мм образуют пазы: ${f1(FRAME.SKIN + 2 * FRAME.CLEAR)} мм под боковые и переднюю стенки,
+    ${f1(T + 2 * FRAME.CLEAR)} мм под заднюю панель. Сплошного дна нет.` : shellInfo;
+  const floor = P(fc.frame ? 'Нижний каркас' : 'Дно', floorInfo, [0, 0, -40]);
+  const floorPoly = fc.frame ? rrect(-T - fm, -T - fm, X + T + fm, Y + T + fm, 0)
+    : SL ? rrect(-T, -T, X + T, Y + T, 1.2, 3) : form === 'cube' ? rrectRear(-T, -T, X + T, Y, RC) : rrect(-T, -T, X + T, Y + T, RC, 8);
   // дно строится в конце: под гнездом на H1 в плите может понадобиться карман
   let floorPocket = null;
   const feet = P('Ножки', 'Резиновые ножки ⌀10 x 2, клеятся в углубления дна.', [0, 0, -46]);
   const fy1 = form === 'cube' ? Y - 6 : Y - 8;
   for (const [x, y] of [[8, 8], [X - 8, 8], [8, fy1], [X - 8, fy1]]) cylZ(feet.g(MAT.rubber), x, y, -T - 2, -T, 5, 32);
-  const bossP = P('Стойки крышки', 'Колонны ⌀7.5 с латунными вставками M3 x 5: крышка снимается сколько угодно раз.', [0, 0, -40]);
-  for (const [x, y] of bosses) {
-    const top = SL ? zIn(y) - .2 : fc.H - .2;
-    extrude(bossP.g(MAT.shell), FZ(0), circ(x, y, bossR, 32), [circ(x, y, 2.1, 20)], top);
-    extrude(bossP.g(MAT.brass), FZ(top - 5), circ(x, y, 2.1, 20), [circ(x, y, 1.35, 16)], 5);
+  if (!fc.frame) {
+    const bossP = P('Стойки крышки', 'Колонны ⌀7.5 с латунными вставками M3 x 5: крышка снимается сколько угодно раз.', [0, 0, -40]);
+    for (const [x, y] of bosses) {
+      const top = SL ? zIn(y) - .2 : fc.H - .2;
+      extrude(bossP.g(MAT.shell), FZ(0), circ(x, y, bossR, 32), [circ(x, y, 2.1, 20)], top);
+      extrude(bossP.g(MAT.brass), FZ(top - 5), circ(x, y, 2.1, 20), [circ(x, y, 1.35, 16)], 5);
+    }
   }
 
   // ===== носитель =====
@@ -462,8 +484,8 @@ function buildScene(form, vk, ins = 'blank') {
 
   // ===== плата DevKitC-1 =====
   const brd = P('ESP32-S3-DevKitC-1 N8R2', `Плата ${L} x ${W}, стоит в гребёнках носителя.<br>
-    <b>USB (OTG)</b> упирается в глухую правую стенку: в него физически нечего воткнуть. D+/D- для ${vk === 'dac' ? 'BSP' : 'хаба'} взяты с пинов
-    <code>J3-19 IO20</code> и <code>J3-20 IO19</code> через носитель.<br><b>COM</b> выходит в правую стенку ступенчатым вырезом: прошивка и лог.
+    ${fc.usbPocket ? `<b>USB (OTG)</b> уходит в глухой карман 9.6 x 4.2 x ${f1(fc.usbPocket)} мм изнутри правой стенки (снаружи стенка закрыта): не мешает протолкнуть <code>COM</code> в слот.` : '<b>USB (OTG)</b> упирается в глухую правую стенку: в него физически нечего воткнуть.'} D+/D- для ${vk === 'dac' ? 'BSP' : 'хаба'} взяты с пинов
+    <code>J3-19 IO20</code> и <code>J3-20 IO19</code> через носитель.<br><b>COM</b> ${fc.frame ? 'подключён коротким удлинителем к задней панели' : 'выходит в правую стенку ступенчатым вырезом'}: прошивка и лог.
     ${panelOn ? '<br>Панель Guition: UART1, <code>TX J1-10 IO17</code> → H1 RXD IO40, <code>RX J1-11 IO18</code> ← H1 TXD IO2. RST и RGB наружу не выведены: состояние показывает панель, сброс по COM.'
       : '<br>RGB на IO48 (клоны, v1.0) или IO38 (v1.1), выведен световодом на крышку. RST - толкателем через крышку, BOOT не нужен (CH343 сам вводит в загрузку).'}`, [0, 0, 34], 'in');
   box(brd.g(MAT.pcbBlack), bx, by, ZB0, bx + L, by + W, ZB1);
@@ -508,11 +530,14 @@ function buildScene(form, vk, ins = 'blank') {
 
   // ===== I2S ЦАП или хаб со свистком =====
   if (vk === 'dac') {
-    const dac = P('ЦАП PCM5102A (модуль GY)', `Модуль ~19 x 31.5 (оценка), гнездо 3.5 прямо в задней стенке: удлинителей нет.<br>
+    const moduleStands = ['plate', 'plateFrame', 'pult', 'pultLid'].includes(form) ? P('Подставки USB и ЦАП', `Печатные опоры ⌀5 x ${ZC0} мм, по четыре под платками USB-A и ЦАП. Заодно с ${fc.frame ? 'каркасом' : 'дном'}, без латунных стоек.`, [0, 0, 8], 'in') : null;
+    const support = (part, x, y) => cylZ(moduleStands ? moduleStands.g(MAT.shell) : part.g(MAT.brass), x, y, 0, ZC0, moduleStands ? 2.5 : 2, moduleStands ? 24 : 6);
+    const dac = P('ЦАП PCM5102A (модуль GY)', `Модуль ~19 x 31.5 (оценка), гнездо 3.5 прямо в задней стенке: удлинителей нет.${form === 'plate' ? ' Сдвинут на 10 мм от USB-A: зазор между платами 13 мм.' : ['plateTall', 'plateFrame', 'wedgeTall'].includes(form) ? ' Гнездо 3.5 по центру панели (45.5 мм от левого края): в стороне от H1, зазор до USB-A 52.5 мм.' : ['pult', 'pultLid'].includes(form) ? ' USB-A сдвинут на 10 мм дальше: зазор между платами 15 мм.' : ''}<br>
       <code>VIN</code> J1-2 3V3 (проверено на железе 2026-11-07: тихо; от павербанка на 5 В щёлкало. Фон с экраном - ШИМ подсветки выше 20 кГц, иначе VIN на 5 В) · <code>G</code> J1-22 · <code>BCK</code> J1-4 IO4 · <code>LCK</code> J1-5 IO5 · <code>DIN</code> J1-6 IO6.
       <br>На модуле: <code>SCK</code> на землю (внутренний PLL), <code>FMT</code>=0 (I2S), <code>XSMT</code>=1 (без мьюта): перемычки H1L-H4L.`, [-10, -20, 20], 'in');
     const DX0 = fc.dacX || 9, DX1 = DX0 + 19, DY0 = .6, DY1 = 32.1, JX = DX0 + 9.5, pinLen = fc.low ? 2.5 : 8.5;
-    for (const [x, y] of [[DX0 + 2.5, DY1 - 2.5], [DX1 - 2.5, DY1 - 2.5]]) cylZ(dac.g(MAT.brass), x, y, 0, ZC0, 2, 6);
+    const dacSupports = moduleStands ? [[DX0 + 2.5, DY0 + 2.5], [DX1 - 2.5, DY0 + 2.5], [DX0 + 2.5, DY1 - 2.5], [DX1 - 2.5, DY1 - 2.5]] : [[DX0 + 2.5, DY1 - 2.5], [DX1 - 2.5, DY1 - 2.5]];
+    for (const [x, y] of dacSupports) support(dac, x, y);
     box(dac.g(MAT.dacPcb), DX0, DY0, ZC0, DX1, DY1, ZC1);
     box(dac.g(MAT.chip), JX - 3, 0, ZC1, JX + 3, 12, ZC1 + 5);
     cylY(dac.g(MAT.chip), JX, ZC1 + 2.5, -1.2, 0, 2.6, 28);
@@ -532,7 +557,8 @@ function buildScene(form, vk, ins = 'blank') {
 
     const ua = P('Гнездо USB-A для BSP', `USB-A на платке, стоит в задней стенке. Без кабеля от OTG: провода с носителя.<br>
       <code>D+</code> J3-19 IO20 · <code>D-</code> J3-20 IO19 · <code>G</code> J3-21 · <code>VBUS</code> прямо с шины 5 В, не через стабилизатор платы.`, [0, -30, 18], 'in');
-    for (const x of [uaX - 7, uaX + 7]) cylZ(ua.g(MAT.brass), x, 17, 0, ZC0, 2, 6);
+    const usbSupports = moduleStands ? [[uaX - 7, 4.5], [uaX + 7, 4.5], [uaX - 7, 17], [uaX + 7, 17]] : [[uaX - 7, 17], [uaX + 7, 17]];
+    for (const [x, y] of usbSupports) support(ua, x, y);
     box(ua.g(MAT.greenPcb), uaX - 9, 2, ZC0, uaX + 9, 20, ZC1);
     const uz = ZC1 + 2.9;
     extrude(ua.g(MAT.steel), FY(-T), rect2(uaX, uz, 13.2, 5.8), [rect2(uaX, uz, 12.4, 5.0)], 14);
@@ -576,27 +602,67 @@ function buildScene(form, vk, ins = 'blank') {
   }
 
   // ===== питание =====
-  const pwr = P('Вход питания USB-C', `Платка USB-C с резисторами 5.1к на CC: зарядка PD отдаёт 5 В без договора.
+  const pwrZ = fc.pwrZ ?? (ZC1 + 1.63);
+  const pwr = P('Вход питания USB-C', `${fc.pwrRound
+    ? `Закручиваемый панельный USB-C (резьба M11, отверстие ⌀${f1(fc.pwrRound)} мм, гайка изнутри) с резисторами 5.1к на CC: зарядка PD отдаёт 5 В без договора.`
+    : 'Платка USB-C с резисторами 5.1к на CC: зарядка PD отдаёт 5 В без договора.'}
     Провода на <code>5V IN</code> носителя, дальше шина 5 В: <code>J1-21 5V</code> платы, VBUS ${vk === 'dac' ? 'порта BSP' : 'хаба'}${panelOn ? ' и панель (подсветка 4" до ~300 мА)' : ''}.
     <br>Если COM воткнут в ПК одновременно, 5 В приходят с двух сторон: проверь диоды на своей плате.`, [0, -30, 14], 'in');
-  for (const x of [pwrX - 5, pwrX + 5]) cylZ(pwr.g(MAT.brass), x, 12, 0, ZC0, 1.8, 6);
-  box(pwr.g(MAT.greenPcb), pwrX - 7, .5, ZC0, pwrX + 7, 14.5, ZC1);
-  extrude(pwr.g(MAT.steel), FY(0), stad(pwrX, ZC1 + 1.63, 8.94, 3.26), [stad(pwrX, ZC1 + 1.63, 8.1, 2.5)], 7.35);
-  extrude(pwr.g(MAT.dark), FY(.6), stad(pwrX, ZC1 + 1.63, 8.1, 2.5), [], 6.6);
-  box(pwr.g(MAT.chip), pwrX - 3.3, .2, ZC1 + 1.28, pwrX + 3.3, 6.5, ZC1 + 1.98);
-  for (const x of [pwrX - 3, pwrX + 3]) box(pwr.g(MAT.gold), x - .9, 11.5, ZC1, x + .9, 13.3, ZC1 + .05);
-  usbcHole('rear', pwrX, ZC1 + 1.63); holes.rear[holes.rear.length - 1].name = 'PWR 5V (USB-C)'; holes.rear[holes.rear.length - 1].cut = '9.4 x 3.8, карман 12.8 x 7.2 x 1.8';
-  labels.push({ t: '5V USB-C PD', p: [pwrX, -T, ZC1 + 6.5], part: pwr });
-  usbcHole('right', comY, usbZ); holes.right[0].name = 'COM (USB-C)'; holes.right[0].cut = '9.4 x 3.8, карман 12.8 x 7.2 x 1.8';
-  labels.push({ t: 'COM', p: [X + T, comY, usbZ + 5], part: brd, c2: 1 });
+  if (fc.pwrRound) {
+    extrude(pwr.g(MAT.panelShell), FY(-T - 2.2), circ(pwrX, pwrZ, 7.2, 28), [stad(pwrX, pwrZ, 8.94, 3.26)], 2.2);
+    extrude(pwr.g(MAT.steel), FY(-T), circ(pwrX, pwrZ, 5.5, 28), [stad(pwrX, pwrZ, 8.94, 3.26)], 14);
+    extrude(pwr.g(MAT.brass), FY(0), circ(pwrX, pwrZ, 7.8, 6), [circ(pwrX, pwrZ, 5.5, 24)], 3.5);
+    extrude(pwr.g(MAT.steel), FY(-T - 2.1), stad(pwrX, pwrZ, 8.94, 3.26), [stad(pwrX, pwrZ, 8.1, 2.5)], 9.5);
+    extrude(pwr.g(MAT.dark), FY(-T - 1.5), stad(pwrX, pwrZ, 8.1, 2.5), [], 8.5);
+    box(pwr.g(MAT.chip), pwrX - 3.3, -T - 1.8, pwrZ - .35, pwrX + 3.3, 4.5, pwrZ + .35);
+    holes.rear.push({ a: pwrX, b: pwrZ, inner: circ(0, 0, fc.pwrRound / 2, 32), name: 'PWR 5V (USB-C M11)', cut: `⌀${f1(fc.pwrRound)}` });
+    labels.push({ t: '5V USB-C M11', p: [pwrX, -T, pwrZ + fc.pwrRound / 2 + 4.5], part: pwr });
+  } else {
+    for (const x of [pwrX - 5, pwrX + 5]) cylZ(pwr.g(MAT.brass), x, 12, 0, ZC0, 1.8, 6);
+    box(pwr.g(MAT.greenPcb), pwrX - 7, .5, ZC0, pwrX + 7, 14.5, ZC1);
+    extrude(pwr.g(MAT.steel), FY(0), stad(pwrX, pwrZ, 8.94, 3.26), [stad(pwrX, pwrZ, 8.1, 2.5)], 7.35);
+    extrude(pwr.g(MAT.dark), FY(.6), stad(pwrX, pwrZ, 8.1, 2.5), [], 6.6);
+    box(pwr.g(MAT.chip), pwrX - 3.3, .2, pwrZ - .35, pwrX + 3.3, 6.5, pwrZ + .35);
+    for (const x of [pwrX - 3, pwrX + 3]) box(pwr.g(MAT.gold), x - .9, 11.5, ZC1, x + .9, 13.3, ZC1 + .05);
+    usbcHole('rear', pwrX, pwrZ); holes.rear[holes.rear.length - 1].name = 'PWR 5V (USB-C)'; holes.rear[holes.rear.length - 1].cut = '9.4 x 3.8, карман 12.8 x 7.2 x 1.8';
+    labels.push({ t: '5V USB-C PD', p: [pwrX, -T, pwrZ + 4.9], part: pwr });
+  }
+  if (fc.frame) {
+    const comX = fc.comX;
+    const comExt = P('Удлинитель COM USB-C', `Короткий панельный удлинитель USB-C «папа → мама»: COM платы выведен на заднюю панель.
+      Гнездо стоит между ЦАП и USB-A, кабель проложен под носителем с петлёй для сборки. Наружный разъём USB OTG по-прежнему закрыт листовой стенкой.`, [0, -24, 16], 'in');
+    extrude(comExt.g(MAT.steel), FY(-T), stad(comX, usbZ, 8.94, 3.26), [stad(comX, usbZ, 8.1, 2.5)], 12);
+    extrude(comExt.g(MAT.dark), FY(-T + .6), stad(comX, usbZ, 8.1, 2.5), [], 10);
+    box(comExt.g(MAT.chip), comX - 3.3, .2, usbZ - .35, comX + 3.3, 6.5, usbZ + .35);
+    tube(comExt.g(MAT.dark), catmull([[bx + L + .4, comY, usbZ], [X - 2, comY, usbZ], [X - 2, 30, 4], [comX + 8, 22, 4], [comX, 8, usbZ]], 10), 1.8, 10);
+    usbcHole('rear', comX, usbZ); holes.rear[holes.rear.length - 1].name = 'COM (USB-C)'; holes.rear[holes.rear.length - 1].cut = '9.4 x 3.8, карман 12.8 x 7.2 x 1.8';
+    labels.push({ t: 'COM USB-C', p: [comX, -T, usbZ + 4.9], part: comExt, c2: 1 });
+    const switchX = 73, switchZ = 24;
+    const powerSwitch = P('Кнопка включения KCD11', `Круглая KCD11 с кольцом подсветки, отверстие ⌀12.2 мм. Размыкает плюсовой провод от USB-C 5V к шине носителя; подсветка запитана после контактов кнопки.`, [0, -30, 18], 'in');
+    cylY(powerSwitch.g(MAT.panelShell), switchX, switchZ, -T, 12, 5.8, 28);
+    extrude(powerSwitch.g(MAT.panelShell), FY(-T - 2.2), circ(switchX, switchZ, 7.2, 32), [circ(switchX, switchZ, 6.1, 32)], 2.2);
+    extrude(powerSwitch.g(MAT.pipe), FY(-T - 2.25), circ(switchX, switchZ, 6, 32), [circ(switchX, switchZ, 5.2, 32)], .3);
+    holes.rear.push({ a: switchX, b: switchZ, inner: circ(0, 0, 6.1, 32), name: 'Включение KCD11', cut: '⌀12.2' });
+    labels.push({ t: 'POWER KCD11', p: [switchX, -T, switchZ + 10], part: powerSwitch, c2: 1 });
+  } else {
+    usbcHole('right', comY, usbZ); holes.right[0].name = 'COM (USB-C)'; holes.right[0].cut = '9.4 x 3.8, карман 12.8 x 7.2 x 1.8';
+    if (fc.usbPocket) holes.right.push({ a: usbY, b: usbZ, inner: stad(0, 0, 9.6, 4.2), inDepth: fc.usbPocket, name: 'USB OTG (карман изнутри)', cut: `9.6 x 4.2 x ${f1(fc.usbPocket)} изнутри` });
+    labels.push({ t: 'COM', p: [X + T, comY, usbZ + 5], part: brd, c2: 1 });
+  }
 
   // ===== стенки =====
   const wallPart = (name, F, outer, hs, outerIsLow, ex) => {
     const part = P(name, shellInfo, ex);
     const mv = (poly, a, b) => poly.map(([x, y]) => [x + a, y + b]);
-    const hl = layer => hs.map(h => mv(layer === 'out' ? (h.outer || h.inner) : h.inner, h.a, h.b));
-    extrude(part.g(MAT.shell), F(outerIsLow ? 0 : .7), outer, hl('out'), 1.8);
-    extrude(part.g(MAT.shell), F(outerIsLow ? 1.8 : 0), outer, hl('in'), .7);
+    const cuts = [...new Set([0, .7, T, ...hs.filter(h => h.inDepth).map(h => h.inDepth)])].sort((a, b) => a - b);
+    for (let i = 0; i < cuts.length - 1; i++) {
+      const s0 = cuts[i], s1 = cuts[i + 1], sm = (s0 + s1) / 2, sh = [];
+      for (const h of hs) {
+        if (h.inDepth) { if (sm < h.inDepth) sh.push(mv(h.inner, h.a, h.b)); }
+        else sh.push(mv(sm > .7 ? (h.outer || h.inner) : h.inner, h.a, h.b));
+      }
+      extrude(part.g(MAT.shell), F(outerIsLow ? T - s1 : s0), outer, sh, s1 - s0);
+    }
     return part;
   };
   const FR = d => ({ o: [0, -T + d, 0], u: AX, v: AZ, w: AY }), FF = d => ({ o: [0, Y + d, 0], u: AX, v: AZ, w: AY });
@@ -608,7 +674,56 @@ function buildScene(form, vk, ins = 'blank') {
     extrude(P('Угол', shellInfo, [Math.sign(cx - X / 2) * 40, Math.sign(cy - Y / 2) * 40, 0]).g(MAT.shell), FZ(0), pts, [], h);
   };
   let rearP, rightP, leftP;
-  if (SL) {
+  const frameMounts = [];
+  const wallGuides = (part, material, z0, onLid = false) => {
+    const off = FRAME.SKIN / 2 + FRAME.CLEAR + FRAME.GUIDE / 2;
+    const rearOff = T / 2 + FRAME.CLEAR + FRAME.GUIDE / 2;
+    const strips = [];
+    for (const cx of [-T + FRAME.SKIN / 2, X + T - FRAME.SKIN / 2]) for (const sg of [-1, 1])
+      strips.push([cx + sg * off, Y / 2, FRAME.GUIDE, Y - 2 * (FRAME.POST + 1)]);
+    for (const [cy, d] of [[-T / 2, rearOff], [Y + FRAME.SKIN / 2, off]]) for (const sg of [-1, 1])
+      strips.push([X / 2, cy + sg * d, X + 2 * T - 2 * FRAME.SKIN - 2 * (FRAME.POST + 1), FRAME.GUIDE]);
+    const GF = onLid ? { o: [-T - fm, Y + T + fm, z0], u: AX, v: [0, -1, 0], w: AZ } : null;
+    for (const [cx, cy, w, h] of strips) {
+      if (!GF) box(part.g(material), cx - w / 2, cy - h / 2, z0, cx + w / 2, cy + h / 2, z0 + FRAME.DEPTH);
+      else {
+        const u0 = cx - w / 2 + T + fm, v0 = Y + T + fm - cy - h / 2;
+        extrude(part.g(material), GF, rect2(u0 + w / 2, v0 + h / 2, w, h), [], FRAME.DEPTH);
+      }
+    }
+  };
+  if (fc.frame) {
+    const wallH = zIn(-T), foamInfo = `Вспененный лист ${FRAME.SKIN} мм, например ПВХ или полистирол. Вставляется между верхней панелью и нижним каркасом.
+      Паз с допуском ${FRAME.CLEAR} мм на сторону, глубина направляющих ${FRAME.DEPTH} мм. В 3MF не входит: контур для раскроя есть в шаблоне 1:1.`;
+    rearP = wallPart('Задняя панель', FR, rect2(X / 2, wallH / 2, X + 2 * T, wallH), holes.rear, true, [0, -40, 0]);
+    const foamWall = (name, F, outer, ex) => {
+      const p = P(name, foamInfo, ex);
+      extrude(p.g(MAT.foam), F, outer, [], FRAME.SKIN);
+      return p;
+    };
+    foamWall('Стенка из листа — левая', FL(0), rect2(Y / 2, wallH / 2, Y, wallH), [-40, 0, 0]);
+    const rightOuter = rect2(Y / 2, wallH / 2, Y, wallH);
+    if (fc.usbPocket) {
+      const rightFoam = P('Стенка из листа — правая', `${foamInfo}<br>Изнутри выбран карман USB OTG 9.6 x 4.2 x ${f1(fc.usbPocket)} мм, снаружи стенка глухая.`, [40, 0, 0]);
+      extrude(rightFoam.g(MAT.foam), FRt(T - FRAME.SKIN), rightOuter, [stad(usbY, usbZ, 9.6, 4.2)], fc.usbPocket);
+      extrude(rightFoam.g(MAT.foam), FRt(T - FRAME.SKIN + fc.usbPocket), rightOuter, [], FRAME.SKIN - fc.usbPocket);
+    } else foamWall('Стенка из листа — правая', FRt(T - FRAME.SKIN), rightOuter, [40, 0, 0]);
+    foamWall('Стенка из листа — передняя', FF(0), rect2(X / 2, wallH / 2, X + 2 * T - 2 * FRAME.SKIN, wallH), [0, 40, 0]);
+    wallGuides(floor, MAT.shell, 0);
+    const mounts = [
+      [-5.5, -5.5, 3.5, 3.5, [-3.75, -3.75], [-1.4, -1.4]],
+      [156.5, -5.5, 165.5, 3.5, [163.75, -3.75], [161.4, -1.4]],
+      [-5.5, 110.5, 3.5, 119.5, [-3.75, 117.75], [-1.4, 115.4]],
+      [156.5, 110.5, 165.5, 119.5, [163.75, 117.75], [161.4, 115.4]],
+    ];
+    const postProfile = [[0, 0], [9, 0], [9, 2.7], [6, 2.7], [6, 5.8], [2.7, 5.8], [2.7, 9], [0, 9]];
+    mounts.forEach(([x0, y0, x1, y1, dowel, screw], i) => {
+      const post = P(`Стойка ${i + 1}`, `PETG, высота ${f1(wallH)} мм от каркаса до крышки. Открытые пазы под лист ${FRAME.SKIN} мм и панель ${T} мм. Винт M3 снизу и винт M3 сверху, направляющий штифт ⌀${FRAME.DOWEL}.`, [i % 2 ? 40 : -40, i > 1 ? 40 : -40, 0]);
+      const outline = ccw(postProfile.map(([x, y]) => [i % 2 ? x1 - x : x0 + x, i > 1 ? y1 - y : y0 + y]));
+      extrude(post.g(MAT.shell), FZ(0), outline, [circ(...dowel, FRAME.DOWEL / 2, 20), circ(...screw, 1.5, 20)], wallH);
+      frameMounts.push([...dowel, FRAME.DOWEL / 2], [...screw, 1.7]);
+    });
+  } else if (SL) {
     // острые рёбра: боковины на всю глубину с наклонным верхом, задняя и передняя между ними
     rearP = wallPart('Задняя стенка', FR, rect2(X / 2, zIn(-T) / 2, X, zIn(-T)), holes.rear, true, [0, -40, 0]);
     wallPart('Передняя стенка', FF, rect2(X / 2, zIn(Y) / 2, X, zIn(Y)), holes.front, false, [0, 40, 0]);
@@ -635,10 +750,11 @@ function buildScene(form, vk, ins = 'blank') {
   };
   const rText = (x, z, t, w = 14) => wallText(rearP, [x + w / 2, -T - .02, z], scl(AX, -1), w, 3.2, t);
   const tz = ZC1 + 8.9;
-  rText(pwrX, tz, '5V');
+  rText(pwrX, fc.pwrRound ? pwrZ + fc.pwrRound / 2 + 2.5 : tz, '5V');
   if (vk === 'dac') { rText(uaX, tz, 'BSP'); rText((fc.dacX || 9) + 9.5, tz, 'OUT'); }
   else { rText(76, 15.5, 'BSP'); wallText(leftP, [-T - .02, 16 - 7, 15.5], AY, 14, 3.2, 'OUT'); }
-  wallText(rightP, [X + T + .02, comY + 7, usbZ + 5.2], scl(AY, -1), 14, 3.2, 'COM');
+  if (fc.frame) { rText(fc.comX, tz, 'COM'); rText(73, 33, 'POWER'); }
+  else wallText(rightP, [X + T + .02, comY + 7, usbZ + 5.2], scl(AY, -1), 14, 3.2, 'COM');
 
   // ===== крышка, экран, панель =====
   const screen = document.createElement('canvas');
@@ -707,26 +823,33 @@ function buildScene(form, vk, ins = 'blank') {
   } else if (SL) {
     screen.width = 480; screen.height = 480;
     // наклонная крышка: кадр по нижней грани, v вверх по склону к задней стенке, w - нормаль наружу
-    const v = [0, -cosA, sinA], w = [0, sinA, cosA], Lv = (Y + 2 * T) / cosA;
-    const p0 = [-T, Y + T, zIn(Y + T)];
+    const v = [0, -cosA, sinA], w = [0, sinA, cosA], Lv = (Y + 2 * T + 2 * fm) / cosA;
+    const p0 = [-T - fm, Y + T + fm, zIn(Y + T)];
     const FP = { o: p0, u: AX, v, w };
-    const pU = fc.panelU ?? (X + 2 * T - GP.S) / 2, pV = fc.panelRear ? (Y + T) / cosA - GP.S : (Lv - GP.S) / 2;
-    const toUV = (x, y) => [x + T, (Y + T - y) / cosA];
+    const pU = (fc.panelU ?? (X + 2 * T - GP.S) / 2) + fm, pV = (fc.panelRear ? (Y + T + fm) / cosA - GP.S : (Lv - GP.S) / 2) + (fc.panelShift || 0);
+    const toUV = (x, y) => [x + T + fm, (Y + T + fm - y) / cosA];
     const LF = (x, y, c) => { const [uu, vv] = toUV(x, y); return add(p0, add(scl(AX, uu), add(scl(v, vv), scl(w, c)))); };
     const fr = (x, y, c) => ({ o: LF(x, y, c), u: AX, v, w });
     const insPoly = (d, r) => { const [u0, v1] = toUV(INS.X0 - d, INS.Y0 - d), [u1, v0] = toUV(INS.X1 + d, INS.Y1 + d); return rrect(u0, v0, u1, v1, r, 5); };
     const lid = P(fc.slope ? 'Наклонная крышка' : 'Крышка', `${fc.slope ? `Склон ${fc.slope}°, длина по склону ${f1(Lv)} мм.` : 'Плоская.'} Окно под панель ${GP.S + .4} x ${GP.S + .4} R${GP.R},
       панель стоит в нём на рамке-переходнике (повторяет защёлки снятого блока 220 В) и выступает на 0.6 мм.
+      ${['pult', 'pultLid'].includes(form) ? `Снизу печатная опорная рамка 92 x 92 мм, глубина ${GP.PD} мм, повторяет контур панели.` : ''}
+      ${LT > T ? `Крышка утолщена наружу до ${LT} мм; высота нижнего корпуса не изменена.` : ''}
+      ${fc.frame ? `Снизу восемь направляющих глубиной ${FRAME.DEPTH} мм: четыре паза удерживают заднюю панель и три листовые стенки.` : ''}
       ${fc.rot180 ? '4 винта M3: два у платы, два у стыка с панелью; левый край крышки держится шипом в пазу левой стенки.' : '4 винта M3 в стойки по углам.'}`, [0, 0, 110], 'lid');
-    const lidHoles = [rrect(pU - .2, pV - .2, pU + GP.S + .2, pV + GP.S + .2, GP.R + .2, 8), ...bosses.map(([x, y]) => circ(...toUV(x, y), 1.7, 18)),
+    const panelWindow = rrect(pU - .2, pV - .2, pU + GP.S + .2, pV + GP.S + .2, GP.R + .2, 8);
+    const lidHoles = [panelWindow, ...lidBosses.map(([x, y]) => circ(...toUV(x, y), 1.7, 18)),
       ...(fc.enc ? ENC.X.map(x => circ(...toUV(x, ENC.Y), 3.7, 24)) : []), ...(ins ? [insPoly(0, 3)] : [])];
-    extrude(lid.g(MAT.lid), FP, rrect(0, 0, X + 2 * T, Lv, 1.2, 3), lidHoles, T);
-    for (const [x, y] of bosses) {
-      const [uu, vv] = toUV(x, y), c = add(p0, add(scl(AX, uu), add(scl(v, vv), scl(w, T - .01))));
+    extrude(lid.g(MAT.lid), FP, rrect(0, 0, X + 2 * T + 2 * fm, Lv, 1.2, 3), lidHoles, LT);
+    if (fc.frame) wallGuides(lid, MAT.lid, zIn(Y + T) - FRAME.DEPTH, true);
+    if (['pult', 'pultLid'].includes(form)) extrude(lid.g(MAT.lid), { o: add(p0, scl(w, -GP.PD)), u: AX, v, w },
+      rrect(pU - 3, pV - 3, pU + GP.S + 3, pV + GP.S + 3, GP.R + 3, 8), [panelWindow], GP.PD);
+    for (const [x, y] of lidBosses) {
+      const [uu, vv] = toUV(x, y), c = add(p0, add(scl(AX, uu), add(scl(v, vv), scl(w, LT - .01))));
       extrude(lid.g(MAT.screw), { o: c, u: AX, v, w }, circ(0, 0, 2.9, 24), [], .5);
     }
     if (!ins) {
-      const lidLogo = add(p0, add(scl(AX, X + 2 * T - 24), add(scl(v, .5), scl(w, T + .01))));
+      const lidLogo = add(p0, add(scl(AX, X + 2 * T + 2 * fm - 24), add(scl(v, .5), scl(w, LT + .01))));
       lid.decals.push({ tex: logoTex(), build: g => quad(g, lidLogo, AX, v, 20, 4.5) });
     } else {
       // полка под вставку снизу крышки
@@ -734,7 +857,7 @@ function buildScene(form, vk, ins = 'blank') {
       buildInsert();
     }
     const pan = P('Панель Guition 4848S040', panelInfo, [0, 0, 150], 'lid');
-    buildPanel(pan, { o: add(p0, add(scl(AX, pU), add(scl(v, pV), scl(w, T + .6)))), u: AX, v, w }, fc.rot180);
+    buildPanel(pan, { o: add(p0, add(scl(AX, pU), add(scl(v, pV), scl(w, LT + .6)))), u: AX, v, w }, fc.rot180);
     cableOnLid = true;
     if (fc.low) {
       // низ гнезда на H1 над дном; если места под хвосты мало, карман в дне под гнездом и выходом проводов
@@ -848,7 +971,7 @@ function buildScene(form, vk, ins = 'blank') {
       });
       labels.push({ t: 'E1..E4', p: LF(ENC.X[0] - 9, ENC.Y, T + 16), part: enc, c2: 1 });
     }
-    if (fc.slope) labels.push({ t: `${fc.slope}°`, p: add(p0, add(scl(AX, -1), add(scl(v, Lv * .5), scl(w, T)))), part: lid, dim: 1 });
+    if (fc.slope) labels.push({ t: `${fc.slope}°`, p: add(p0, add(scl(AX, -1), add(scl(v, Lv * .5), scl(w, LT)))), part: lid, dim: 1 });
   } else {
     screen.width = 480; screen.height = 480;
     const h = fc.H;
@@ -884,8 +1007,8 @@ function buildScene(form, vk, ins = 'blank') {
     });
   }
   [[pwrX - 3, 1, 'red'], [pwrX + 3, 2, 'black']].forEach(([x, c, col], j) => {
-    const a = [x, 12.4, ZC1 + .3], b = rp(c), z = wz(8.5 + j * .9);
-    route(WIRE[col], [a, [x, 14, z], [(x + b[0]) / 2, (14 + b[1]) / 2 - 1, z + 1.5], [b[0], b[1] - 2, z], b]);
+    const a = fc.pwrRound ? [pwrX + (j ? 2.2 : -2.2), 11.5, pwrZ] : [x, 12.4, ZC1 + .3], b = rp(c), z = wz(8.5 + j * .9);
+    route(WIRE[col], [a, [a[0], 15, fc.pwrRound ? pwrZ : z], [(a[0] + b[0]) / 2, (15 + b[1]) / 2 - 1, fc.pwrRound ? (pwrZ + z) / 2 : z + 1.5], [b[0], b[1] - 2, z], b]);
   });
   // шлейф: экран 1.9" или кабель UART на H1 панели; пересобирается за крышкой
   const ribbon = P(panelOn ? 'Кабель UART к панели' : 'Шлейф экрана', panelOn
@@ -902,8 +1025,8 @@ function buildScene(form, vk, ins = 'blank') {
         const a = fp(c), b = add(h1Pin(k), ribbon.onLid ? off : [0, 0, 0]);
         // хвост гнезда отогнут к носителю: провод уходит вбок, а не вниз
         const back = add(b, [6 + j * .4, 0, -.4]);
-        if (fc.low) {
-          // плита: по дну к гнезду на H1
+        if (fc.low && back[2] < 12) {
+          // плита и низкий клин: по дну к гнезду на H1
           const gap = [back[0] + 3, back[1], 1.4 + j * .1];
           tube(ribbon.g(WIRE[col]), catmull([a, [a[0], a[1] + 1.5, a[2] + 1.2], [a[0] - 6, a[1] + 3 + j * .5, a[2] + .6], [gap[0] + 6, (a[1] + b[1]) / 2 + 4, 1.6], gap, back, b], 10), .45, 7);
         } else {
@@ -921,7 +1044,8 @@ function buildScene(form, vk, ins = 'blank') {
             const a = P(i), b = dst(c), lane = 1.2 + k * .5 + j * .15;
             const viaR = typeof c === 'string';
             // под платкой назад к панели, вдоль её края в коридор между панелью и носителем
-            const pts = [a, add(a, [0, 0, -1.5]), [a[0], a[1] - 3, lane], [a[0] + 1, 87.5 + j * .3 + k * .2, lane], [88.5 + k * .6, 87 - j * .3, lane],
+            const midE = a[2] - lane > 10 ? [[a[0], a[1] - 2, lane + 3]] : [];
+            const pts = [a, add(a, [0, 0, -1.5]), ...midE, [a[0], a[1] - 3, lane], [a[0] + 1, 87.5 + j * .3 + k * .2, lane], [88.5 + k * .6, 87 - j * .3, lane],
               [88.5 + k * .6, frontY + 4 + j * .3, lane + 1]];
             if (viaR) pts.push([88.5 + k * .6, carY0 - 1.5, lane + 1.2], [b[0], carY0 - 1.5 - j * .3, b[2] + 1.2]);
             else pts.push([b[0], frontY + 3 + j * .3, b[2] + 1.2]);
@@ -932,7 +1056,7 @@ function buildScene(form, vk, ins = 'blank') {
           [[1, 13, 'red'], [0, 14, 'black']].forEach(([i, c, col], j) => {
             const a = P(i), b = k === 0 ? fp(c) : add(encPads[k - 1][i], off), lane = .9 + j * .2;
             const pts = k === 0
-              ? [a, add(a, [0, 0, -1.5]), [a[0], a[1] - 3, lane], [a[0] + 1, 88.5 + j * .3, lane], [88 - j * .4, 87.5, lane], [88 - j * .4, frontY + 5, lane + 1], [b[0], frontY + 4 + j * .4, b[2] + 1], b]
+              ? [a, add(a, [0, 0, -1.5]), ...(a[2] - lane > 10 ? [[a[0], a[1] - 2, lane + 3]] : []), [a[0], a[1] - 3, lane], [a[0] + 1, 88.5 + j * .3, lane], [88 - j * .4, 87.5, lane], [88 - j * .4, frontY + 5, lane + 1], [b[0], frontY + 4 + j * .4, b[2] + 1], b]
               : [a, add(a, [0, 0, -1.5]), add(b, [0, 0, -1.5]), b];
             tube(ribbon.g(WIRE[col]), catmull(pts, 6), .4, 6);
           });
@@ -963,26 +1087,41 @@ function buildScene(form, vk, ins = 'blank') {
   }
 
   // ===== размеры =====
-  const zb = -T, yF = form === 'cube' ? Y + CUBE_FR + GP.PD : Y + T;
+  const zb = -T, xL = -T - fm, xR = X + T + fm, yF = form === 'cube' ? Y + CUBE_FR + GP.PD : Y + T + fm;
   const dimLine = (a, b, off, t) => dimL.push({ a, b, off, t });
-  dimLine([-T, yF, zb], [X + T, yF, zb], [0, 14, -4], `${f1(outW)}`);
-  dimLine([X + T, -T, zb], [X + T, yF, zb], [16, 0, -4], `${f1(outD)}`);
+  dimLine([xL, yF, zb], [xR, yF, zb], [0, 14, -4], `${f1(outW)}`);
+  dimLine([xR, -T - fm, zb], [xR, yF, zb], [16, 0, -4], `${f1(outD)}`);
   if (SL && fc.slope) {
-    dimLine([X + T, yF, zb], [X + T, yF, zTop(Y + T)], [14, 10, 0], `${f1(zTop(Y + T) + T)}`);
-    dimLine([X + T, -T, zb], [X + T, -T, zTop(-T)], [14, -10, 0], `${f1(zTop(-T) + T)}`);
+    dimLine([xR, yF, zb], [xR, yF, zTop(Y + T)], [14, 10, 0], `${f1(zTop(Y + T) + T)}`);
+    dimLine([xR, -T - fm, zb], [xR, -T - fm, zTop(-T)], [14, -10, 0], `${f1(zTop(-T) + T)}`);
   } else {
-    dimLine([X + T, yF, zb], [X + T, yF, outH - T], [14, 10, 0], `${f1(outH)}`);
+    dimLine([xR, yF, zb], [xR, yF, outH - T], [14, 10, 0], `${f1(outH)}`);
   }
   if (form === 'cube') dimLine([-T, -T, outH - T], [-T, Y, outH - T], [-12, 0, 8], `корпус ${f1(T + Y)}`);
   // таблица
-  const outerX = x => f1(x + T), outerZ = z => f1(z + T);
-  if (floorPocket && floorPocket[4]) {
+  const outerX = x => f1(x + T + fm), outerZ = z => f1(z + T);
+  if (fc.frame) {
+    const inner = rrect(-T - fm + FRAME.RAIL, -T - fm + FRAME.RAIL, X + T + fm - FRAME.RAIL, Y + T + fm - FRAME.RAIL, 1.2, 3);
+    const mountHoles = frameMounts.filter(([x, y]) => x >= -T - fm && x <= X + T + fm && y >= -T - fm && y <= Y + T + fm).map(([x, y, r]) => circ(x, y, r, 20));
+    extrude(floor.g(MAT.shell), FZ(-T), floorPoly, [inner, ...mountHoles], T);
+    const deck = rect2(X / 2, (-T + 35) / 2, X + 2 * T - 2 * FRAME.RAIL, 35 + T);
+    const deckHoles = [];
+    const pocket = floorPocket && floorPocket[4] ? rect2((floorPocket[0] + floorPocket[2]) / 2, (floorPocket[1] + floorPocket[3]) / 2,
+      floorPocket[2] - floorPocket[0], floorPocket[3] - floorPocket[1]) : null;
+    extrude(floor.g(MAT.shell), FZ(-T), deck, pocket ? [pocket, ...deckHoles] : deckHoles, T);
+    if (pocket) extrude(floor.g(MAT.shell), FZ(-T), pocket, [], T - floorPocket[4]);
+    for (const [x0, x1] of [[90, 99], [150, 159]]) box(floor.g(MAT.shell), x0, 32, -T, x1, Y + T + fm - FRAME.RAIL, 0);
+  } else if (floorPocket && floorPocket[4]) {
     const [x0, y0, x1, y1, d] = floorPocket;
     extrude(floor.g(MAT.shell), FZ(-T), floorPoly, [rect2((x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0)], T);
     extrude(floor.g(MAT.shell), FZ(-T), rect2((x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0), [], T - d);
   } else extrude(floor.g(MAT.shell), FZ(-T), floorPoly, [], T);
   table.push(['Габарит', `${f1(outW)} x ${f1(outD)} x ${f1(outH)}`, 'Ш x Г x В, без ножек 2']);
-  table.push(['Стенка, дно, крышка', `${T}`, 'PETG']);
+  table.push([fc.frame ? 'Верх, зад, каркас' : LT > T ? 'Стенка, дно / крышка' : 'Стенка, дно, крышка', LT > T ? `${T} / ${LT}` : `${T}`, 'PETG']);
+  if (fc.frame) {
+    table.push(['Листовые стенки', `${FRAME.SKIN}`, `левая и правая ${Y} x ${f1(zIn(-T))}, передняя ${X + 2 * T - 2 * FRAME.SKIN} x ${f1(zIn(-T))}; вспененный ПВХ или полистирол`]);
+    table.push(['Пазы под лист', `${f1(FRAME.SKIN + 2 * FRAME.CLEAR)} x ${FRAME.DEPTH}`, `допуск ${FRAME.CLEAR} на сторону; задняя панель ${f1(T + 2 * FRAME.CLEAR)} x ${FRAME.DEPTH}`]);
+  }
   if (SL && fc.slope) {
     table.push(['Высота спереди / сзади', `${f1(zTop(Y + T) + T)} / ${f1(zTop(-T) + T)}`, 'от низа дна до верха крышки']);
     table.push(['Наклон крышки', `${fc.slope}°`, `длина по склону ${f1((Y + 2 * T) / cosA)}`]);
@@ -999,6 +1138,20 @@ function buildScene(form, vk, ins = 'blank') {
     }
   }
   table.push(['Внутри', `${X} x ${Y} x ${f1(SL ? zIn(Y) : fc.H)}${SL && fc.slope ? '…' + f1(zIn(-T)) : ''}`, 'Ш x Г x В']);
+  if (fc.frame) {
+    table.push(['Детали в 3MF', 'Цельные каркас, крышка, зад + 4 стойки', 'листовые стенки не печатаются']);
+    table.push(['Крепёж стоек', '8 винтов M3 + 4 штифта ⌀3', 'стойки во всю высоту, крышка притягивается к ним четырьмя винтами']);
+  }
+  if (['plate', 'pult', 'pultLid'].includes(form)) {
+    table.push(['Разделение в 3MF', '2 половины корпуса + 2 крышки', `каждая ${f1(outW / 2)} мм вширину, плоский шов посередине`]);
+    if (vk === 'dac') table.push(['ЦАП ↔ USB-A', `${f1(uaX - 9 - ((fc.dacX || 9) + 19))} мм между платами`,
+      `${form === 'plate' ? 'ЦАП сдвинут на 10 мм влево' : 'USB-A сдвинут на 10 мм вправо'}; 8 печатных опор ⌀5 x ${ZC0}`]);
+  }
+  if (['plateTall', 'plateFrame', 'wedgeTall'].includes(form) && vk === 'dac') {
+    table.push(['ЦАП ↔ USB-A', `${f1(uaX - 9 - ((fc.dacX || 9) + 19))} мм между платами`, 'гнездо 3.5 по центру панели (в стороне от H1)']);
+    table.push(['USB-A ↔ 5V', `${f1(pwrX - uaX)} мм между центрами`, 'BSP отодвинут на 10 мм влево от питания M11']);
+  }
+  if (['pult', 'pultLid'].includes(form)) table.push(['Опорная рамка Guition', `92 x 92 x ${GP.PD}`, 'снизу наклонной крышки, стенка 2.8']);
   if (fc.enc) {
     table.push(['Энкодеры HW-040', '⌀7.4 x 4', `центры ${ENC.X.map(x => outerX(x)).join(', ')} от левого края, ${f1(ENC.Y + T)} от задней грани, шаг 21.5`]);
     if (ins) table.push(['Вставка, проём', `${INS.X1 - INS.X0} x ${INS.Y1 - INS.Y0} R3`, `левый край ${outerX(INS.X0)}, от задней грани ${f1(INS.Y0 + T)}; полка 3 мм снизу, 4 винта M2`]);
@@ -1010,7 +1163,7 @@ function buildScene(form, vk, ins = 'blank') {
   for (const h of holes.left) table.push([h.name, h.cut, `левая: центр ${f1(h.a + T)} от задней грани, ${outerZ(h.b)} от низа`]);
   for (const h of holes.right) table.push([h.name, h.cut, `правая: центр ${f1(h.a + T)} от задней грани, ${outerZ(h.b)} от низа`]);
   table.push(['Плата на носителе', `${L} x ${W}`, `левый край ${outerX(bx)}, задний ${f1(by + T)}, низ платы ${outerZ(ZB0)}`]);
-  table.push(['Стойки крышки', '⌀7.5, вставка M3', bosses.map(([x, y]) => `(${outerX(x)}, ${f1(y + T)})`).join(' ')]);
+  table.push([fc.frame ? 'Крепление крышки' : 'Стойки крышки', fc.frame ? '4 винта M3 в угловые стойки' : '⌀7.5, вставка M3', lidBosses.map(([x, y]) => `(${outerX(x)}, ${f1(y + T)})`).join(' ')]);
 
   const dimP = P('Размеры', 'Размерные линии, мм.', [0, 0, 0], 'dim');
   for (const d of dimL) {
@@ -1020,7 +1173,7 @@ function buildScene(form, vk, ins = 'blank') {
     labels.push({ t: d.t, p: scl(add(pa, pb), .5), part: dimP, dim: 1 });
   }
   const zc = SL ? zTop(Y / 2) / 2 : (form === 'cube' ? fc.H / 2 : fc.H / 2);
-  return { form, vk, ins, X, Y, H, parts, labels, dims: dimsTxt, dimL, table, screenCanvas: screen,
+  return { form, vk, ins, X, Y, H, frame: !!fc.frame, parts, labels, dims: dimsTxt, dimL, table, screenCanvas: screen,
     center: [X / 2, (form === 'cube' ? (Y + CUBE_FR + GP.PD) / 2 : Y / 2), zc], size: Math.max(outW, outD, outH) };
 }
 function rrectRear(x0, y0, x1, y1, r) {
@@ -1032,7 +1185,7 @@ function rrectRear(x0, y0, x1, y1, r) {
   return clean(p);
 }
 // ---------- шаблон 1:1 ----------
-// Плоские детали корпуса (дно, стенки, крышка, вставка) как вид снаружи в мм: для картона, ручки и печати пластинами.
+// Плоские детали корпуса (дно или рамка, стенки, крышка, вставка) как вид снаружи в мм: для картона, ручки и печати пластинами.
 // Углы R4 коробки и куба гнутые, в шаблон не идут; стойки крышки отмечены на дне.
 const TPL_SKIP = ['Угол', 'Стойки крышки', 'Ножки'];
 function bbox2(p) {
@@ -1082,7 +1235,7 @@ function templateSheets(sc) {
         (thru ? through : pockets).push(desc(h));
       });
       for (const l of L) if (bbKey(l.ob) !== bbKey(ob) && !seen.has(bbKey(l.ob))) ribs.push(desc(l.outer));
-      const marks = p.name === 'Дно' ? bossRec.filter(r => fkey(r.F) === fkey(main.F)).map(r => desc(loc(r.F, r.outer))) : [];
+      const marks = ['Дно', 'Нижний каркас'].includes(p.name) ? bossRec.filter(r => fkey(r.F) === fkey(main.F)).map(r => desc(loc(r.F, r.outer))) : [];
       const name = groups.size > 1 ? `${p.name} (${sheets.filter(q => q.part === p.name).length + 1})` : p.name;
       sheets.push({ name, part: p.name, w: ob.x1 - ob.x0, h: ob.y1 - ob.y0, outline: norm(out0), through, pockets, ribs, marks,
         thick: (F => Math.max(...F.map(l => l.t1)) - Math.min(...F.map(l => l.t0)))(L.filter(l => bbKey(l.ob) === bbKey(ob))) });
@@ -1122,7 +1275,7 @@ function templateHTML(sc) {
     <g transform="translate(0 2)"><path class="ol" d="M0 0h100"/>${ticks}<text class="nm" x="102" y="2.5">100 мм: сверь линейкой</text></g>
     <text class="lg" x="0" y="10">Печатать «фактический размер» / 100%, без «вписать в страницу». Сплошная с заливкой - вырез насквозь,</text>
     <text class="lg" x="0" y="14">штрих - карман или ступень (не насквозь), точки - ребро или полка с изнанки, кружок с крестом - стойка M3.</text>
-    <text class="lg" x="0" y="18">Размеры под PETG 2.5 мм.${['box', 'cube'].includes(sc.form) ? ' Углы R4 гнутые, в шаблоне их нет: стенки короче на 1.5 мм с каждого края.' : ''} esposc · ${title} · вставка: ${sc.ins || 'нет'} · лист ${i + 1} из ${n}</text></g>`;
+    <text class="lg" x="0" y="18">${sc.frame ? `Печатные детали PETG ${T} мм; стенки из листа ${FRAME.SKIN} мм раскроить по контурам, направляющие показаны пунктиром.` : `Размеры под PETG ${T} мм.`}${['box', 'cube'].includes(sc.form) ? ' Углы R4 гнутые, в шаблоне их нет: стенки короче на 1.5 мм с каждого края.' : ''} esposc · ${title} · вставка: ${sc.ins || 'нет'} · лист ${i + 1} из ${n}</text></g>`;
   const css = `@page { size: A4; margin: 10mm; } body { margin: 0; background: #888; }
     svg { display: block; background: #fff; margin: 10px auto; break-after: page; }
     @media print { body { background: none; } svg { margin: 0; } .np { display: none; } }
@@ -1140,7 +1293,8 @@ function templateHTML(sc) {
 }
 // ---------- 3MF для печати ----------
 // Пластиковые детали (материалы shell и lid) сетками в мм для слайсера. Дно, стенки, углы и стойки печатаются
-// одной ванной «Корпус», остальное (крышка, вставка, рамка куба) отдельными объектами лицом вниз.
+// вместе в «Корпус», остальное (крышка, вставка, рамка куба) отдельными объектами лицом вниз. Листовые стенки не экспортируются.
+// У плиты и пульта корпус и крышка дополнительно делятся по ширине на две замкнутые половины. Каркас и его крышка остаются цельными.
 // Сцена левая (x вправо, y от задней стенки вперёд, z вверх): на выходе y -> -y, иначе слайсер получит зеркальную копию.
 // Деталь собрана из перекрывающихся призм: каждая замкнута, объединение делает слайсер. Допусков на посадку нет.
 const PRINT_OWN = ['Рамка-переходник'], PRINT_GAP = 10;
@@ -1157,7 +1311,7 @@ function rotTo(a, b) {
 // Т-стыки: earclip выкидывает вершины на одной прямой, и ребро крышки призмы проходит через вершины её боковой стенки.
 // Такой треугольник делим веером по лежащим на ребре вершинам, пока каждое ребро a->b не встретится с парным b->a.
 function fixTJunctions(verts, tris) {
-  for (let pass = 0; pass < 8; pass++) {
+  for (let pass = 0; pass < 32; pass++) {
     const m = new Map(), key = (p, q) => p * 1e6 + q;
     for (const [a, b, c] of tris) for (const [p, q] of [[a, b], [b, c], [c, a]]) m.set(key(p, q), (m.get(key(p, q)) || 0) + 1);
     const cand = new Set();
@@ -1192,13 +1346,66 @@ function fixTJunctions(verts, tris) {
     if (!changed) return;
   }
 }
+// Разрез замкнутой сетки плоскостью x = cut. Контуры сечения закрываются, поэтому обе половины остаются телами.
+function clipMeshX(verts, tris, cut, left) {
+  const outV = [], outT = [], cutEdges = [], index = new Map();
+  const vid = p => {
+    const k = p.map(c => c.toFixed(4)).join();
+    let i = index.get(k);
+    if (i === undefined) { i = outV.length; index.set(k, i); outV.push(p); }
+    return i;
+  };
+  const inside = p => left ? p[0] <= cut + 1e-7 : p[0] >= cut - 1e-7;
+  const onCut = p => Math.abs(p[0] - cut) < 1e-5;
+  for (const tri of tris) {
+    const src = tri.map(i => verts[i]), poly = [];
+    for (let i = 0; i < 3; i++) {
+      const a = src[i], b = src[(i + 1) % 3], ai = inside(a), bi = inside(b);
+      if (ai) poly.push(a);
+      if (ai !== bi) poly.push(lerp3(a, b, (cut - a[0]) / (b[0] - a[0])));
+    }
+    const clean3 = [];
+    for (const p of poly) if (!clean3.length || Math.hypot(...sub(p, clean3[clean3.length - 1])) > 1e-6) clean3.push(p);
+    if (clean3.length > 1 && Math.hypot(...sub(clean3[0], clean3[clean3.length - 1])) < 1e-6) clean3.pop();
+    if (clean3.length < 3) continue;
+    const ids = clean3.map(vid);
+    for (let i = 1; i + 1 < ids.length; i++) outT.push([ids[0], ids[i], ids[i + 1]]);
+    for (let i = 0; i < ids.length; i++) {
+      const a = ids[i], b = ids[(i + 1) % ids.length];
+      if (a !== b && onCut(outV[a]) && onCut(outV[b])) cutEdges.push([b, a]);
+    }
+  }
+  const next = new Map(), used = new Set(), ekey = (a, b) => a + ',' + b;
+  for (const [a, b] of cutEdges) { if (!next.has(a)) next.set(a, []); next.get(a).push(b); }
+  for (const [start, end] of cutEdges) {
+    if (used.has(ekey(start, end))) continue;
+    const loop = [start];
+    let a = start, b = end, closed = false;
+    for (let guard = 0; guard <= cutEdges.length; guard++) {
+      used.add(ekey(a, b));
+      if (b === start) { closed = true; break; }
+      loop.push(b);
+      const n = (next.get(b) || []).find(q => !used.has(ekey(b, q)));
+      if (n === undefined) break;
+      a = b; b = n;
+    }
+    if (!closed || loop.length < 3) continue;
+    const p2 = loop.map(i => [outV[i][1], outV[i][2]]), cap = earclip(ccw(p2));
+    for (let i = 0; i < cap.length; i += 3) {
+      const t = cap.slice(i, i + 3).map(p => vid([cut, p[0], p[1]]));
+      outT.push(left ? t : [t[0], t[2], t[1]]);
+    }
+  }
+  fixTJunctions(outV, outT);
+  return { verts: outV, tris: outT };
+}
 function printModel(sc) {
   const objs = new Map();
   const take = (name, g) => { if (!objs.has(name)) objs.set(name, []); objs.get(name).push(g); };
   for (const p of sc.parts) {
     if (p.group === 'dim') continue;
     for (const [m, g] of p.geos) {
-      if (m === MAT.shell) take(PRINT_OWN.includes(p.name) ? p.name : 'Корпус', g);
+      if (m === MAT.shell) take(sc.frame ? (p.name === 'Задняя панель' || p.name.startsWith('Стойка ') ? p.name : 'Каркас') : PRINT_OWN.includes(p.name) ? p.name : 'Корпус', g);
       else if (m === MAT.lid) take(p.name, g);
     }
   }
@@ -1222,29 +1429,43 @@ function printModel(sc) {
       tris.push(dot(crs(sub(P[1], P[0]), sub(P[2], P[0])), N) < 0 ? [t[0], t[2], t[1]] : t);
     }
     fixTJunctions(verts, tris);
-    if (name !== 'Корпус') {
-      // самая большая плоскость детали ложится на стол той стороной, что смотрит наружу корпуса
-      const acc = new Map(), cen = [0, 0, 0];
-      for (const v of verts) for (let k = 0; k < 3; k++) cen[k] += v[k] / verts.length;
-      for (const [a, b, c] of tris) {
-        const cr = crs(sub(verts[b], verts[a]), sub(verts[c], verts[a])), ar = Math.hypot(...cr) / 2;
-        if (ar < 1e-9) continue;
-        let n = scl(cr, .5 / ar);
-        const lead = n.find(x => Math.abs(x) > 1e-6);
-        if (lead < 0) n = scl(n, -1);
-        const key = n.map(x => x.toFixed(2)).join(), e = acc.get(key) || { n, a: 0 };
-        e.a += ar; acc.set(key, e);
+    const pieces = ['plate', 'pult', 'pultLid'].includes(sc.form) && ['Корпус', 'Каркас', 'Крышка', 'Наклонная крышка'].includes(name)
+      ? ['левая', 'правая'].map((side, i) => ({ name: `${name} — ${side} половина`, ...clipMeshX(verts, tris, sc.X / 2, i === 0) }))
+      : [{ name, verts, tris }];
+    for (const piece of pieces) {
+      verts = piece.verts;
+      const tris = piece.tris;
+      if (!piece.name.startsWith('Корпус')) {
+        let n;
+        if (piece.name.startsWith('Наклонная крышка')) {
+          const a = FORMS[sc.form].slope * Math.PI / 180;
+          n = [0, -Math.sin(a), Math.cos(a)];
+        } else if (piece.name.startsWith('Крышка') || piece.name.startsWith('Стойка ')) n = AZ;
+        else {
+          // у вставок самая большая плоскость ложится на стол той стороной, что смотрит наружу корпуса
+          const acc = new Map(), cen = [0, 0, 0];
+          for (const v of verts) for (let k = 0; k < 3; k++) cen[k] += v[k] / verts.length;
+          for (const [a, b, c] of tris) {
+            const cr = crs(sub(verts[b], verts[a]), sub(verts[c], verts[a])), ar = Math.hypot(...cr) / 2;
+            if (ar < 1e-9) continue;
+            let fn = scl(cr, .5 / ar);
+            const lead = fn.find(x => Math.abs(x) > 1e-6);
+            if (lead < 0) fn = scl(fn, -1);
+            const key = fn.map(x => x.toFixed(2)).join(), e = acc.get(key) || { n: fn, a: 0 };
+            e.a += ar; acc.set(key, e);
+          }
+          n = [...acc.values()].reduce((x, y) => y.a > x.a ? y : x).n;
+          if (dot(n, sub(cen, ctr)) < 0) n = scl(n, -1);
+        }
+        const R = rotTo(n, [0, 0, -1]);
+        verts = verts.map(R);
       }
-      let n = [...acc.values()].reduce((x, y) => y.a > x.a ? y : x).n;
-      if (dot(n, sub(cen, ctr)) < 0) n = scl(n, -1);
-      const R = rotTo(n, [0, 0, -1]);
-      verts = verts.map(R);
+      const mn = [0, 1, 2].map(k => Math.min(...verts.map(v => v[k])));
+      const mx0 = Math.max(...verts.map(v => v[0]));
+      verts = verts.map(v => [v[0] - mn[0] + cursor, v[1] - mn[1], v[2] - mn[2]]);
+      cursor += mx0 - mn[0] + PRINT_GAP;
+      out.push({ name: piece.name, verts, tris });
     }
-    const mn = [0, 1, 2].map(k => Math.min(...verts.map(v => v[k])));
-    const mx0 = Math.max(...verts.map(v => v[0]));
-    verts = verts.map(v => [v[0] - mn[0] + cursor, v[1] - mn[1], v[2] - mn[2]]);
-    cursor += mx0 - mn[0] + PRINT_GAP;
-    out.push({ name, verts, tris });
   }
   return { objects: out };
 }
@@ -1653,7 +1874,7 @@ function frame(now) {
     if (p.group === 'dim' && (!showDims || explodeAnim > .03 || lidAnim > .02)) return false;
     return true;
   };
-  const isShell = p => ['Дно', 'Стойки крышки', 'Задняя стенка', 'Передняя стенка', 'Левая стенка', 'Правая стенка', 'Угол', 'Крышка', 'Наклонная крышка', 'Рамка-переходник', 'Ножки'].includes(p.name);
+  const isShell = p => p.name.startsWith('Стенка из листа') || p.name.startsWith('Стойка ') || ['Дно', 'Нижний каркас', 'Задняя панель', 'Стойки крышки', 'Подставки USB и ЦАП', 'Задняя стенка', 'Передняя стенка', 'Левая стенка', 'Правая стенка', 'Угол', 'Крышка', 'Наклонная крышка', 'Рамка-переходник', 'Ножки'].includes(p.name);
   const off = p => partOffset(p, lo);
 
   // тени
