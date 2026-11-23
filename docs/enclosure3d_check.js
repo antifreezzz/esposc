@@ -93,14 +93,32 @@
     const posts = fs.parts.filter(p => p.name.startsWith('Стойка '));
     ok(posts.length === 4, `каркас: ${posts.length} полноразмерных стоек вместо четырёх`);
     ok(!fs.parts.some(p => p.name.startsWith('Уголок ')), 'каркас: остались старые уголки');
+    const wallMin = s => {
+      let m = 1e9;
+      for (const h of s.through) {
+        if (!h.round) continue;
+        for (let i = 0; i < s.outline.length; i++) {
+          const [ax, ay] = s.outline[i], [bx, by] = s.outline[(i + 1) % s.outline.length];
+          const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy || 1;
+          const t = Math.max(0, Math.min(1, ((h.cx - ax) * dx + (h.cy - ay) * dy) / L));
+          m = Math.min(m, Math.hypot(h.cx - ax - t * dx, h.cy - ay - t * dy) - h.round / 2);
+        }
+      }
+      return m;
+    };
     for (const p of posts) {
       const rec = p.geos.get(MAT.shell)?.rec || [];
       ok(rec.length === 1 && near(rec[0].d, fs.H) && rec[0].outer.length === 8, `${p.name}: нет C-образной стойки на всю высоту ${fs.H}`);
-      ok(rec.flatMap(r => r.holes).length === 2, `${p.name}: нет отверстий M3 и под направляющий штифт`);
+      const s = fb(p.name), hs = s ? s.through.filter(h => h.round) : [];
+      ok(hs.length === 1, `${p.name}: ${hs.length} отверстий вместо одного M3`);
+      if (s) {
+        const w = wallMin(s);
+        ok(w >= 1.2, `${p.name}: стенка ${w.toFixed(2)} мм у отверстий, нужно не меньше 1.2`);
+      }
     }
     const frameSheet = fb('Нижний каркас');
     ok(frameSheet && frameSheet.through.filter(h => near(h.round, 3.4)).length === 4, 'каркас: нет четырёх сквозных отверстий M3 под стойки');
-    ok(frameSheet && frameSheet.through.filter(h => near(h.round, 3)).length === 4, 'каркас: нет четырёх отверстий ⌀3 под направляющие штифты');
+    ok(frameSheet && !frameSheet.through.some(h => near(h.round, 3)), 'каркас: остались отверстия под направляющие штифты');
     const lidSheet = fb('Крышка');
     ok(lidSheet && lidSheet.through.filter(h => near(h.round, 3.4)).length === 4, 'каркас: крышка не крепится четырьмя винтами к полноразмерным стойкам');
   }
