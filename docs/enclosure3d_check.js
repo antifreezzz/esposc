@@ -63,6 +63,19 @@
     let swY = 1e9;
     if (swGeo) for (let i = 1; i < swGeo.d.length; i += 8) swY = Math.min(swY, swGeo.d[i]);
     ok(swGeo && swY < -2.6, 'каркас: у KCD11 нет клавиши-коромысла, торчащей из кольца');
+    // задние направляющие не должны пересекать колонку 5V/KCD11: нужен вырез под фланцы
+    const guideAt = (part, x) => {
+      if (!part) return false;
+      for (const g of part.geos.values()) for (const r of g.rec || []) {
+        if (!near(r.d, FRAME.DEPTH)) continue;
+        const wx = r.outer.map(([a, b]) => r.F.o[0] + a * r.F.u[0] + b * r.F.v[0]);
+        const wy = r.outer.map(([a, b]) => r.F.o[1] + a * r.F.u[1] + b * r.F.v[1]);
+        if (Math.max(...wy) > 10) continue;
+        if (x > Math.min(...wx) + .01 && x < Math.max(...wx) - .01) return true;
+      }
+      return false;
+    };
+    ok(!guideAt(fr, 143) && !guideAt(fl, 143), 'каркас: направляющие перекрывают 5V/KCD11, нужны вырезы');
     const com = rearF && rearF.through.find(h => near(h.bw, 9.4) && near(h.bh, 3.8) && near(h.cx, fs.X + 2.5 - 96, .1));
     ok(com, 'каркас: COM не перенесён на заднюю панель');
     ok(fs.parts.some(p => p.name === 'Удлинитель COM USB-C'), 'каркас: нет внутреннего удлинителя COM');

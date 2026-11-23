@@ -637,7 +637,7 @@ function buildScene(form, vk, ins = 'blank') {
     tube(comExt.g(MAT.dark), catmull([[bx + L + .4, comY, usbZ], [X - 2, comY, usbZ], [X - 2, 30, 4], [comX + 8, 22, 4], [comX, 8, usbZ]], 10), 1.8, 10);
     usbcHole('rear', comX, usbZ); holes.rear[holes.rear.length - 1].name = 'COM (USB-C)'; holes.rear[holes.rear.length - 1].cut = '9.4 x 3.8, карман 12.8 x 7.2 x 1.8';
     labels.push({ t: 'COM USB-C', p: [comX, -T, usbZ + 4.9], part: comExt, c2: 1 });
-    const switchX = 143, switchZ = 24.5;
+    const switchX = pwrX, switchZ = 24.5;
     const powerSwitch = P('Кнопка включения KCD11', `Круглая KCD11 с кольцом подсветки, отверстие ⌀12.2 мм, стоит прямо над входом 5V. Внутри кольца клавиша-коромысло с метками I/O, верхняя половина выступает. Размыкает плюсовой провод от USB-C 5V к шине носителя; подсветка запитана после контактов кнопки.`, [0, -30, 18], 'in');
     cylY(powerSwitch.g(MAT.panelShell), switchX, switchZ, -T, 12, 5.8, 28);
     extrude(powerSwitch.g(MAT.panelShell), FY(-T - 2.2), circ(switchX, switchZ, 7.2, 32), [circ(switchX, switchZ, 6.1, 32)], 2.2);
@@ -691,11 +691,19 @@ function buildScene(form, vk, ins = 'blank') {
   const wallGuides = (part, material, z0, onLid = false) => {
     const off = FRAME.SKIN / 2 + FRAME.CLEAR + FRAME.GUIDE / 2;
     const rearOff = T / 2 + FRAME.CLEAR + FRAME.GUIDE / 2;
+    const span = X + 2 * T - 2 * FRAME.SKIN - 2 * (FRAME.POST + 1);
     const strips = [];
     for (const cx of [-T + FRAME.SKIN / 2, X + T - FRAME.SKIN / 2]) for (const sg of [-1, 1])
       strips.push([cx + sg * off, Y / 2, FRAME.GUIDE, Y - 2 * (FRAME.POST + 1)]);
-    for (const [cy, d] of [[-T / 2, rearOff], [Y + FRAME.SKIN / 2, off]]) for (const sg of [-1, 1])
-      strips.push([X / 2, cy + sg * d, X + 2 * T - 2 * FRAME.SKIN - 2 * (FRAME.POST + 1), FRAME.GUIDE]);
+    // вырез под фланцы 5V и KCD11: задние направляющие не заходят на колонку входа питания
+    for (const cy of [-T / 2 + rearOff, -T / 2 - rearOff]) {
+      let segs = [[X / 2 - span / 2, X / 2 + span / 2]];
+      for (const [c0, c1] of [[pwrX - 8.5, pwrX + 8.5]])
+        segs = segs.flatMap(([a, b]) => c1 <= a || c0 >= b ? [[a, b]] : [[a, c0], [c1, b]].filter(([p, q]) => q > p));
+      for (const [a, b] of segs) strips.push([(a + b) / 2, cy, b - a, FRAME.GUIDE]);
+    }
+    for (const sg of [-1, 1])
+      strips.push([X / 2, Y + FRAME.SKIN / 2 + sg * off, span, FRAME.GUIDE]);
     const GF = onLid ? { o: [-T - fm, Y + T + fm, z0], u: AX, v: [0, -1, 0], w: AZ } : null;
     for (const [cx, cy, w, h] of strips) {
       if (!GF) box(part.g(material), cx - w / 2, cy - h / 2, z0, cx + w / 2, cy + h / 2, z0 + FRAME.DEPTH);
