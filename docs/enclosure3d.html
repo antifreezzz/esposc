@@ -82,6 +82,7 @@
   <div id="dims"></div>
   <div class="row"><button id="tplBtn" class="btn">Шаблон 1:1 для печати (A4)</button></div>
   <div class="row"><button id="printBtn" class="btn">3MF для 3D-принтера</button></div>
+  <div class="row"><button id="stlBtn" class="btn">STL по деталям (zip)</button></div>
   <details id="dimBox"><summary>Все размеры, мм</summary><table id="dimTable"></table></details>
 </div>
 
@@ -1543,6 +1544,58 @@ function make3mf(sc) {
     ['3D/3dmodel.model', enc.encode(model)],
   ]);
 }
+// ---------- STL по деталям ----------
+// Те же печатные объекты, что в 3MF, но бинарным STL по файлу на элемент (внутри zip: отдельные файлы удобнее пачки автозагрузок).
+const STL_SLUG = {
+  'Корпус': 'body', 'Каркас': 'frame', 'Крышка': 'lid', 'Наклонная крышка': 'lid-sloped',
+  'Задняя панель': 'rear-panel', 'Рамка-переходник': 'adapter-frame',
+  'Вставка: глухая': 'insert-blank', 'Вставка: тач-кнопки TTP223': 'insert-touch',
+  'Вставка: кнопки 2x4': 'insert-buttons', 'Вставка: матрица 4x4': 'insert-matrix',
+  'Вставка: матрица 4x4 + тач': 'insert-matrix-touch',
+};
+const STL_TRANSLIT = {
+  а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l',
+  м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh',
+  щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya',
+};
+// имя печатного объекта -> ASCII-слаг файла; половины плиты и пульта получают суффикс -left / -right
+function stlSlug(name) {
+  const half = / \u2014 (левая|правая) половина$/.exec(name);
+  const base = half ? name.slice(0, half.index) : name;
+  const side = !half ? '' : half[1] === 'левая' ? '-left' : '-right';
+  let slug = STL_SLUG[base];
+  if (!slug) { const m = /^Стойка (\d+)$/.exec(base); if (m) slug = 'post-' + m[1]; }
+  if (!slug) slug = base.toLowerCase().split('').map(ch => STL_TRANSLIT[ch] !== undefined ? STL_TRANSLIT[ch] : ch).join('');
+  return slug.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') + side;
+}
+function stlName(name, i) { return String(i + 1).padStart(2, '0') + '-' + stlSlug(name) + '.stl'; }
+const stlZipName = sc => `esposc-${sc.form}${sc.form === 'box' ? '-' + sc.vk : ''}${sc.ins ? '-' + sc.ins : ''}-stl.zip`;
+// бинарный STL: заголовок 80 Б, число треугольников, на грань нормаль, три вершины и атрибут; деталь к началу координат
+function stlBinary(obj) {
+  const n = obj.tris.length, buf = new ArrayBuffer(84 + 50 * n), dv = new DataView(buf), u8 = new Uint8Array(buf);
+  u8.set(new TextEncoder().encode('esposc ' + obj.name).subarray(0, 80), 0);
+  dv.setUint32(80, n, true);
+  const mn = [0, 1, 2].map(k => { let m = Infinity; for (const v of obj.verts) if (v[k] < m) m = v[k]; return m; });
+  let o = 84;
+  for (const t of obj.tris) {
+    const p = t.map(i => [obj.verts[i][0] - mn[0], obj.verts[i][1] - mn[1], obj.verts[i][2] - mn[2]]);
+    const nr = crs(sub(p[1], p[0]), sub(p[2], p[0])), l = Math.hypot(nr[0], nr[1], nr[2]) || 1;
+    dv.setFloat32(o, nr[0] / l, true); dv.setFloat32(o + 4, nr[1] / l, true); dv.setFloat32(o + 8, nr[2] / l, true); o += 12;
+    for (const q of p) { dv.setFloat32(o, q[0], true); dv.setFloat32(o + 4, q[1], true); dv.setFloat32(o + 8, q[2], true); o += 12; }
+    dv.setUint16(o, 0, true); o += 2;
+  }
+  return u8;
+}
+function makeStlZip(sc) {
+  const used = new Set();
+  const files = printModel(sc).objects.map((o, i) => {
+    let name = stlName(o.name, i);
+    while (used.has(name)) name = name.replace(/\.stl$/, `-${i + 1}.stl`);
+    used.add(name);
+    return [name, stlBinary(o)];
+  });
+  return zipStore(files);
+}
 function logoTex() {
   return canvasTex(40, 9, 20, (c, w, h) => {
     c.fillStyle = 'rgba(255,181,71,.9)'; c.font = '700 6px system-ui, sans-serif'; c.textBaseline = 'middle'; c.fillText('esposc', 0, h / 2);
@@ -1846,6 +1899,12 @@ document.getElementById('printBtn').onclick = () => {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([make3mf(S)], { type: 'model/3mf' }));
   a.download = `esposc-${S.form}${S.form === 'box' ? '-' + S.vk : ''}${S.ins ? '-' + S.ins : ''}.3mf`;
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+document.getElementById('stlBtn').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([makeStlZip(S)], { type: 'application/zip' }));
+  a.download = stlZipName(S);
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
 seg('segLid', v => { lidState = +v; });
