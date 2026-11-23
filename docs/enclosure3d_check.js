@@ -53,6 +53,11 @@
     ok(rearF && near(rearF.w, 165) && near(rearF.h, 38) && near(rearF.thick, 2.5), 'каркас: неверная задняя панель');
     ok(rearF && rearF.through.length === 5, `каркас: на задней панели ${rearF?.through.length} отверстий вместо пяти`);
     ok(rearF && rearF.through.some(h => near(h.round, 12.2)), 'каркас: нет круглого отверстия KCD11 ⌀12.2');
+    const sw = fs.parts.find(p => p.name === 'Кнопка включения KCD11');
+    const swGeo = sw && sw.geos.get(MAT.dark);
+    let swY = 1e9;
+    if (swGeo) for (let i = 1; i < swGeo.d.length; i += 8) swY = Math.min(swY, swGeo.d[i]);
+    ok(swGeo && swY < -2.6, 'каркас: у KCD11 нет клавиши-коромысла, торчащей из кольца');
     const com = rearF && rearF.through.find(h => near(h.bw, 9.4) && near(h.bh, 3.8) && near(h.cx, fs.X + 2.5 - 96, .1));
     ok(com, 'каркас: COM не перенесён на заднюю панель');
     ok(fs.parts.some(p => p.name === 'Удлинитель COM USB-C'), 'каркас: нет внутреннего удлинителя COM');

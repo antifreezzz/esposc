@@ -638,10 +638,23 @@ function buildScene(form, vk, ins = 'blank') {
     usbcHole('rear', comX, usbZ); holes.rear[holes.rear.length - 1].name = 'COM (USB-C)'; holes.rear[holes.rear.length - 1].cut = '9.4 x 3.8, карман 12.8 x 7.2 x 1.8';
     labels.push({ t: 'COM USB-C', p: [comX, -T, usbZ + 4.9], part: comExt, c2: 1 });
     const switchX = 73, switchZ = 24;
-    const powerSwitch = P('Кнопка включения KCD11', `Круглая KCD11 с кольцом подсветки, отверстие ⌀12.2 мм. Размыкает плюсовой провод от USB-C 5V к шине носителя; подсветка запитана после контактов кнопки.`, [0, -30, 18], 'in');
+    const powerSwitch = P('Кнопка включения KCD11', `Круглая KCD11 с кольцом подсветки, отверстие ⌀12.2 мм. Внутри кольца клавиша-коромысло с метками I/O, верхняя половина выступает. Размыкает плюсовой провод от USB-C 5V к шине носителя; подсветка запитана после контактов кнопки.`, [0, -30, 18], 'in');
     cylY(powerSwitch.g(MAT.panelShell), switchX, switchZ, -T, 12, 5.8, 28);
     extrude(powerSwitch.g(MAT.panelShell), FY(-T - 2.2), circ(switchX, switchZ, 7.2, 32), [circ(switchX, switchZ, 6.1, 32)], 2.2);
     extrude(powerSwitch.g(MAT.pipe), FY(-T - 2.25), circ(switchX, switchZ, 6, 32), [circ(switchX, switchZ, 5.2, 32)], .3);
+    const halfDisc = (cx, cz, r, n, up) => {
+      const p = [];
+      for (let i = 0; i <= n; i++) {
+        const a = (up ? 0 : Math.PI) + Math.PI * i / n;
+        p.push([cx + r * Math.cos(a), cz + r * Math.sin(a)]);
+      }
+      return p;
+    };
+    cylY(powerSwitch.g(MAT.dark), switchX, switchZ, -T - 2.2, -T + .1, 5.2, 32);
+    extrude(powerSwitch.g(MAT.dark), FY(-T - 2.6), halfDisc(switchX, switchZ + .07, 5.05, 24, true), [], .4);
+    extrude(powerSwitch.g(MAT.dark), FY(-T - 2.38), halfDisc(switchX, switchZ - .07, 5.05, 24, false), [], .4);
+    box(powerSwitch.g(MAT.white), switchX - .5, -T - 2.66, switchZ + 1.5, switchX + .5, -T - 2.6, switchZ + 3.1);
+    extrude(powerSwitch.g(MAT.white), FY(-T - 2.44), circ(switchX, switchZ - 2.4, 1.15, 20), [circ(switchX, switchZ - 2.4, .55, 20)], .06);
     holes.rear.push({ a: switchX, b: switchZ, inner: circ(0, 0, 6.1, 32), name: 'Включение KCD11', cut: '⌀12.2' });
     labels.push({ t: 'POWER KCD11', p: [switchX, -T, switchZ + 10], part: powerSwitch, c2: 1 });
   } else {
