@@ -50,6 +50,10 @@
     const fl = fs.parts.find(p => p.name === 'Крышка');
     ok(fr && fr.geos.get(MAT.shell).rec.filter(r => near(r.d, FRAME.DEPTH)).length === 8, 'в нижнем каркасе нет восьми обрезанных у стоек направляющих');
     ok(fl && fl.geos.get(MAT.lid).rec.filter(r => near(r.d, FRAME.DEPTH)).length === 8, 'в верхней панели нет восьми направляющих пазов');
+    ok(fr && fr.geos.get(MAT.shell).rec.some(r => near(r.d, 1.5)), 'в нижнем каркасе нет тонкой перемычки дна 1.5 мм');
+    const fsSheet = fb('Нижний каркас');
+    ok(fsSheet && !fsSheet.through.some(h => h.bw > 140 && h.bh > 95), 'каркас: дно всё ещё сквозное');
+    ok(fsSheet && fsSheet.pockets.some(h => h.bw > 140 && h.bh > 95), 'каркас: вырез дна не перекрыт тонкой перемычкой');
     const rearF = fb('Задняя панель');
     ok(rearF && near(rearF.w, 165) && near(rearF.h, 38) && near(rearF.thick, 2.5), 'каркас: неверная задняя панель');
     ok(rearF && rearF.through.length === 5, `каркас: на задней панели ${rearF?.through.length} отверстий вместо пяти`);

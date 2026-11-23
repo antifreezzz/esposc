@@ -394,9 +394,10 @@ function buildScene(form, vk, ins = 'blank') {
     литьё штекера 12.8x7.2, у внутренней грани остаётся 0.7 мм с окном 9.4x3.8. Иначе штекер не дойдёт до упора через 2.5 мм стенки.`;
 
   // ===== дно, ножки, стойки =====
-  const floorInfo = fc.frame ? `<b>PETG</b>, рамка ${T} мм с монтажной полкой и двумя рёбрами под электронику.
+  const floorInfo = fc.frame ? `<b>PETG</b>, рамка ${T} мм с монтажной полкой, двумя рёбрами под электронику
+    и дном 1.5 мм по вырезу, снаружи заподлицо: мелочь не проваливается, а рамка остаётся лёгкой.
     Восемь направляющих ${FRAME.GUIDE} x ${FRAME.DEPTH} мм образуют пазы: ${f1(FRAME.SKIN + 2 * FRAME.CLEAR)} мм под боковые и переднюю стенки,
-    ${f1(T + 2 * FRAME.CLEAR)} мм под заднюю панель. Сплошного дна нет.` : shellInfo;
+    ${f1(T + 2 * FRAME.CLEAR)} мм под заднюю панель.` : shellInfo;
   const floor = P(fc.frame ? 'Нижний каркас' : 'Дно', floorInfo, [0, 0, -40]);
   const floorPoly = fc.frame ? rrect(-T - fm, -T - fm, X + T + fm, Y + T + fm, 0)
     : SL ? rrect(-T, -T, X + T, Y + T, 1.2, 3) : form === 'cube' ? rrectRear(-T, -T, X + T, Y, RC) : rrect(-T, -T, X + T, Y + T, RC, 8);
@@ -1125,6 +1126,10 @@ function buildScene(form, vk, ins = 'blank') {
     const inner = rrect(-T - fm + FRAME.RAIL, -T - fm + FRAME.RAIL, X + T + fm - FRAME.RAIL, Y + T + fm - FRAME.RAIL, 1.2, 3);
     const mountHoles = frameMounts.filter(([x, y]) => x >= -T - fm && x <= X + T + fm && y >= -T - fm && y <= Y + T + fm).map(([x, y, r]) => circ(x, y, r, 20));
     extrude(floor.g(MAT.shell), FZ(-T), floorPoly, [inner, ...mountHoles], T);
+    // тонкое дно 1.5 мм по всему вырезу, заподлицо снаружи: ничего не проваливается, но рамка остаётся лёгкой
+    const skin = rrect(-T - fm + FRAME.RAIL - .6, -T - fm + FRAME.RAIL - .6,
+      X + T + fm - FRAME.RAIL + .6, Y + T + fm - FRAME.RAIL + .6, 1.2, 3);
+    extrude(floor.g(MAT.shell), FZ(-T), skin, [], 1.5);
     const deck = rect2(X / 2, (-T + 35) / 2, X + 2 * T - 2 * FRAME.RAIL, 35 + T);
     const deckHoles = [];
     const pocket = floorPocket && floorPocket[4] ? rect2((floorPocket[0] + floorPocket[2]) / 2, (floorPocket[1] + floorPocket[3]) / 2,
