@@ -741,9 +741,9 @@ function buildScene(form, vk, ins = 'blank') {
     ];
     const postProfile = [[0, 0], [9, 0], [9, 2.7], [7.1, 2.7], [7.1, 7.1], [2.7, 7.1], [2.7, 9], [0, 9]];
     mounts.forEach(([x0, y0, x1, y1, screw], i) => {
-      const post = P(`Стойка ${i + 1}`, `PETG, высота ${f1(wallH)} мм от каркаса до крышки. Открытые пазы под лист ${FRAME.SKIN} мм и панель ${T} мм. Винт M3 снизу в каркас и винт M3 сверху в крышку; внутренний угол расширен, чтобы у винта были стенки не тоньше 1.5 мм.`, [i % 2 ? 40 : -40, i > 1 ? 40 : -40, 0]);
+      const post = P(`Стойка ${i + 1}`, `PETG, высота ${f1(wallH)} мм от каркаса до крышки. Открытые пазы под лист ${FRAME.SKIN} мм и панель ${T} мм. Сквозное отверстие Ø2.5 под M3: винт M3 снизу в каркас и винт M3 сверху в крышку; внутренний угол расширен, чтобы у винта были стенки не тоньше 1.5 мм.`, [i % 2 ? 40 : -40, i > 1 ? 40 : -40, 0]);
       const outline = ccw(postProfile.map(([x, y]) => [i % 2 ? x1 - x : x0 + x, i > 1 ? y1 - y : y0 + y]));
-      extrude(post.g(MAT.shell), FZ(0), outline, [circ(...screw, 1.5, 20)], wallH);
+      extrude(post.g(MAT.shell), FZ(0), outline, [circ(...screw, 1.25, 20)], wallH);
       frameMounts.push([...screw, 1.7]);
     });
   } else if (SL) {
