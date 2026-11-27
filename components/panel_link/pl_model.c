@@ -194,6 +194,19 @@ void pl_model_apply(pl_model_t *m, uint8_t type, const uint8_t *payload, size_t 
         m->mod_pos_ms = ms;
     } else if (type == PL_SCENE_STATE && len == sizeof(pl_scene_state_t)) {
         memcpy(&m->scene, payload, sizeof m->scene);
+        m->scene_data_have &= m->scene.used;
+    } else if (type == PL_SCENE_DATA && len == sizeof(pl_scene_data_t) && payload[0] < PL_SCENES) {
+        pl_scene_data_t sd;
+        memcpy(&sd, payload, sizeof sd);
+        memcpy(m->scene_knob[sd.idx], sd.knob, sizeof sd.knob);
+        memcpy(m->scene_user0[sd.idx], sd.user0, sizeof sd.user0);
+        if (sd.used) {
+            m->scene.used |= (uint8_t)(1u << sd.idx);
+            m->scene_data_have |= (uint8_t)(1u << sd.idx);
+        } else {
+            m->scene.used &= (uint8_t)~(1u << sd.idx);
+            m->scene_data_have &= (uint8_t)~(1u << sd.idx);
+        }
     } else if (type == PL_LOAD && len == sizeof(pl_load_t)) {
         memcpy(&m->load, payload, sizeof m->load);
         m->load_ms = ms;

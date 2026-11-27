@@ -4,6 +4,8 @@
 
 #include <string.h>
 
+_Static_assert(sizeof(pl_scene_data_t) <= PL_PAYLOAD_MAX, "scene data frame > 255");
+
 static uint8_t crc8(uint8_t c, const uint8_t *p, size_t n)
 {
     for (size_t i = 0; i < n; i++) {
@@ -74,6 +76,8 @@ static int payload_len(uint8_t type)
     case PL_SEQ_LOCK: return 5;
     case PL_SEQ_HOLD: return 3;
     case PL_SEQ_COPY: return 4;
+    case PL_SCENE_DATA: return (int)sizeof(pl_scene_data_t);
+    case PL_PROJ_CTL: return 1;
     default: return -1;
     }
 }

@@ -7,6 +7,7 @@
 #include "link.h"
 #include "petri_bench.h"
 #include "petri_task.h"
+#include "pstore.h"
 #include "ui.h"
 #include "ui_bench.h"
 #ifdef SEQ_UI_BENCH
@@ -73,6 +74,7 @@ void app_main(void)
     ESP_ERROR_CHECK(s_model ? ESP_OK : ESP_ERR_NO_MEM);
     pl_model_init(s_model);
     ui_start();
+    pstore_init();
 #ifdef PETRI_BENCH
     petri_bench_start();
 #else

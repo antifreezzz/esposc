@@ -176,6 +176,41 @@ static void to_panel(int n, acid_link_ev_t *lev)
     }
 }
 
+static int s_proj_loading;
+static int s_proj_finalize;
+
+static void reset_project_state(void)
+{
+    acid_synth_notes_off(&s_synth);
+    acid_synth_init(&s_synth, (float)SR);
+    acid_synth_set_bank(&s_synth, s_bank);
+    acid_custom_init(&s_custom);
+    acid_scene_init(&s_scene);
+    acid_seq_init(&s_seq);
+    acid_mod_init(&s_mod, (float)CHUNK / (float)SR);
+    pl_grids_user_init(s_gpat);
+    if (!s_live && (s_demo_on || s_drone)) {
+        s_demo_on = 0;
+        s_drone = 0;
+        s_seq_mode = 1;
+        s_demo_song = MODE_SEQ;
+    } else if (s_live && s_drone) {
+        s_drone = 0;
+    }
+    acid_synth_use_seq(&s_synth, (s_live || s_seq_mode) ? &s_seq : NULL);
+    acid_synth_use_grids(&s_synth, s_gpat);
+    acid_synth_set_drone(&s_synth, 0);
+    acid_seq_clk_init(&s_seq_clk);
+    if (s_seq_mode) {
+        acid_midi_event_t st = {.type = ACID_MIDI_START};
+        acid_synth_midi(&s_synth, &st);
+    }
+    acid_link_init(&s_link);
+    acid_link_use_custom(&s_link, &s_custom);
+    acid_link_use_mod(&s_link, &s_mod);
+    acid_link_use_seq(&s_link, &s_seq);
+}
+
 // Правки своих страниц, целей модуляторов и сцены с панели, шаг перехода сцены. Перед каждым куском, как события MIDI.
 static void custom_and_scenes(void)
 {
@@ -194,8 +229,30 @@ static void custom_and_scenes(void)
     while (panel_uart_receive_scene(&sq)) {
         if (sq.op == PL_SCENE_STORE) {
             acid_scene_store(&s_scene, sq.n, &s_synth, &s_custom);
+            panel_uart_scene_data_due(1u << sq.n);
         } else {
             acid_scene_recall(&s_scene, sq.n, sq.bars);
+        }
+    }
+    pl_scene_data_t sd;
+    while (panel_uart_receive_scene_data(&sd)) {
+        if (sd.idx < ACID_SCENES) {
+            if (sd.used) {
+                s_scene.used |= (uint8_t)(1u << sd.idx);
+                for (int pg = 0; pg < ACID_PAGES; pg++) {
+                    s_scene.knob[sd.idx][pg][0] = 0;
+                    for (int enc = 1; enc < ACID_KNOBS; enc++) {
+                        s_scene.knob[sd.idx][pg][enc] = sd.knob[pg][enc - 1];
+                    }
+                }
+                memset(s_scene.user[sd.idx], 0, sizeof s_scene.user[sd.idx]);
+                for (int enc = 1; enc < ACID_KNOBS; enc++) {
+                    s_scene.user[sd.idx][0][enc] = sd.user0[enc - 1];
+                }
+            } else {
+                s_scene.used &= (uint8_t)~(1u << sd.idx);
+            }
+            s_scene.save = 1;
         }
     }
     if (acid_scene_step(&s_scene, &s_link, &s_synth)) {
@@ -260,6 +317,16 @@ static void seq_frames(void)
         }
         s_seq_save = 1;
     }
+    pl_seq_chunk_t sc;
+    while (panel_uart_receive_seq_chunk(&sc)) {
+        if (sc.synth < ACID_SEQ_SYNTHS && sc.pat < ACID_SEQ_PATS &&
+            sc.offset + PL_SEQ_CHUNK_STEPS <= ACID_SEQ_STEPS) {
+            for (int i = 0; i < PL_SEQ_CHUNK_STEPS; i++) {
+                acid_seq_set_step(&s_seq, sc.synth, sc.pat, sc.offset + i, sc.steps[i]);
+            }
+            s_seq_save = 1;
+        }
+    }
 }
 
 // Свои рисунки Grids с панели: в фазе событий, барабанщик читает их на тике клока в этой же задаче.
@@ -281,6 +348,7 @@ static void render_block(float *l, float *r)
 {
     static acid_midi_event_t demo_ev[DEMO_EVENTS];
     static acid_synth_src_t src;
+    static int s_pending_proj_end;
     for (int off = 0; off < BLOCK; off += CHUNK) {
         acid_midi_event_t ev;
         acid_link_ev_t lev;
@@ -312,6 +380,21 @@ static void render_block(float *l, float *r)
                 }
             }
         }
+        uint8_t proj_op;
+        while (panel_uart_receive_proj_ctl(&proj_op)) {
+            if (proj_op == PL_PROJ_INIT) {
+                reset_project_state();
+                s_pending_proj_end = 0;
+                s_proj_loading = 0;
+                s_proj_finalize = 1;
+            } else if (proj_op == PL_PROJ_BEGIN) {
+                reset_project_state();
+                s_pending_proj_end = 0;
+                s_proj_loading = 1;
+            } else if (proj_op == PL_PROJ_END) {
+                s_pending_proj_end = 1;
+            }
+        }
         pl_set_t set;
         while (panel_uart_receive(&set)) {
             to_panel(acid_link_panel_set(&s_link, &s_synth, set.page, set.enc, set.value, &lev), &lev);
@@ -337,6 +420,11 @@ static void render_block(float *l, float *r)
         if (s_link.snapshot_due) {
             s_link.snapshot_due = 0; // сменился тип синта: у типа своя память, страница новая целиком
             panel_uart_snapshot_due();
+        }
+        if (s_pending_proj_end && s_link.dq_n == 0) {
+            s_pending_proj_end = 0;
+            s_proj_loading = 0;
+            s_proj_finalize = 1;
         }
         int ready = s_slot1_next;
         s_slot1_next ^= 1;
@@ -691,8 +779,15 @@ static void synth_task(void *arg)
         last_seq_run = seq_run;
         scene_pending |= s_scene.save;
         s_custom.save = s_scene.save = 0;
+        if (s_proj_finalize) {
+            s_proj_finalize = 0;
+            acid_synth_export(&s_synth, blob, sizeof blob);
+            blob_ok = 1;
+            save_pending = custom_pending = mod_pending = seq_pending = gpat_pending = scene_pending = 1;
+            panel_uart_snapshot_due();
+        }
         quiet = block_peak(out_l, out_r) < QUIET_PEAK ? quiet + 1 : 0;
-        if (!BENCH && quiet >= QUIET_BLOCKS) {
+        if (!BENCH && !s_proj_loading && quiet >= QUIET_BLOCKS) {
             if (save_pending) {
                 store_save(STORE_KNOBS, blob, acid_synth_export(&s_synth, blob, sizeof blob));
                 blob_ok = 1;

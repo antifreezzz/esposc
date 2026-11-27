@@ -57,3 +57,7 @@ int panel_uart_receive_petri(acid_petri_frame_t *out);
 uint32_t panel_uart_petri_count(void);
 // Загрузка ядер для панели: последнее значение уходит при следующем обороте задачи связи (новое затирает).
 void panel_uart_send_load(const pl_load_t *l);
+int panel_uart_receive_seq_chunk(pl_seq_chunk_t *out);
+int panel_uart_receive_scene_data(pl_scene_data_t *out);
+int panel_uart_receive_proj_ctl(uint8_t *op);
+void panel_uart_scene_data_due(unsigned mask);

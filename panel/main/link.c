@@ -210,6 +210,17 @@ void link_layer_route(int layer_idx, int route)
     }
 }
 
+void link_raw(uint8_t type, const void *payload, size_t len)
+{
+    send(type, payload, len);
+}
+
+void link_proj_ctl(int op)
+{
+    uint8_t b = (uint8_t)op;
+    send(PL_PROJ_CTL, &b, 1);
+}
+
 
 void link_seq_copy(int synth, int pat, int src_page, int dst_page)
 {

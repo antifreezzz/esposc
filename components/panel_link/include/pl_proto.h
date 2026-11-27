@@ -87,7 +87,12 @@ enum {
     PL_SEQ_LOCK = 37,    // 5 байт: synth, pat, step, enc, val (val == 0xFF - удалить лок)
     PL_SEQ_COPY = 39, // synth, pat, source page, destination page
     PL_SEQ_HOLD = 38,    // 3 байта: synth, pat, step (panel -> synth, synth == 0xFF - отпустить)
+    PL_SCENE_DATA = 40,  // обе стороны: полные данные одной сцены (pl_scene_data_t)
+    PL_PROJ_CTL = 41,    // панель -> синт: инициализация или границы пакета проекта (PL_PROJ_*)
 };
+
+#define PL_SCENES 8
+enum { PL_PROJ_INIT = 0, PL_PROJ_BEGIN = 1, PL_PROJ_END = 2 };
 
 #define PL_ROUTES 5
 
@@ -230,6 +235,13 @@ typedef struct {
 typedef struct {
     uint8_t used, cur, state; // cur PL_NONE - не вызывали; state 0 нет, 1 ждём такт, 2 идёт
 } pl_scene_state_t;
+
+typedef struct {
+    uint8_t idx;                          // слот сцены 0..PL_SCENES-1
+    uint8_t used;                         // 1 - занята, 0 - пуста
+    uint8_t knob[PL_PAGES][PL_KNOBS - 1]; // страницы 0..13, энкодеры 1..15 (0xFF - UNSET)
+    uint8_t user0[PL_KNOBS - 1];          // USER 1 (MACRO), энкодеры 1..15
+} pl_scene_data_t;
 
 // Кадр в out (не меньше 4 + len), возвращает его длину; len больше PL_PAYLOAD_MAX - 0.
 // Номер страницы, как на экране BSP: свои 10-15, слои 16-17, чашка 18, у Grids нет (-1); номера страниц в кадрах -

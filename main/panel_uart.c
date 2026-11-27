@@ -75,6 +75,8 @@ static volatile int s_snapshot_due;
 static unsigned s_custom_due; // бит своей страницы; ставит ядро 1, забирает задача связи (атомарно)
 static unsigned s_mod_due;    // бит модулятора; так же
 static volatile int s_scene_due;
+static unsigned s_scene_data_due;
+static QueueHandle_t s_seq_chunk_q, s_scene_data_q, s_proj_ctl_q;
 
 int panel_uart_receive_edit(pl_custom_edit_t *out)
 {
@@ -104,6 +106,26 @@ void panel_uart_mod_due(unsigned mask)
 void panel_uart_scene_due(void)
 {
     s_scene_due = 1;
+}
+
+int panel_uart_receive_seq_chunk(pl_seq_chunk_t *out)
+{
+    return s_seq_chunk_q && xQueueReceive(s_seq_chunk_q, out, 0) == pdTRUE;
+}
+
+int panel_uart_receive_scene_data(pl_scene_data_t *out)
+{
+    return s_scene_data_q && xQueueReceive(s_scene_data_q, out, 0) == pdTRUE;
+}
+
+int panel_uart_receive_proj_ctl(uint8_t *op)
+{
+    return s_proj_ctl_q && xQueueReceive(s_proj_ctl_q, op, 0) == pdTRUE;
+}
+
+void panel_uart_scene_data_due(unsigned mask)
+{
+    __atomic_fetch_or(&s_scene_data_due, mask, __ATOMIC_RELAXED);
 }
 
 int panel_uart_receive_petri(acid_petri_frame_t *out)
@@ -292,6 +314,22 @@ static void send_scene_state(void)
     send(PL_SCENE_STATE, &st, sizeof st);
 }
 
+static void send_scene_data(int idx)
+{
+    pl_scene_data_t sd;
+    sd.idx = (uint8_t)idx;
+    sd.used = (uint8_t)((s_scene->used >> idx) & 1);
+    for (int p = 0; p < PL_PAGES; p++) {
+        for (int e = 1; e < PL_KNOBS; e++) {
+            sd.knob[p][e - 1] = s_scene->knob[idx][p][e];
+        }
+    }
+    for (int e = 1; e < PL_KNOBS; e++) {
+        sd.user0[e - 1] = s_scene->user[idx][0][e];
+    }
+    send(PL_SCENE_DATA, &sd, sizeof sd);
+}
+
 // Всё секвенсера синта k: ядро 1 может править посреди копии - старое значение до следующего HELLO, звук не трогает.
 static void send_seq_meta(int k)
 {
@@ -355,6 +393,12 @@ static void link_task(void *arg)
                     xQueueSend(s_mod_edit_q, p, 0);
                 } else if (type == PL_SCENE && len == sizeof(pl_scene_t)) {
                     xQueueSend(s_scene_q, p, 0);
+                } else if (type == PL_SEQ_PAT_CHUNK && len == sizeof(pl_seq_chunk_t)) {
+                    xQueueSend(s_seq_chunk_q, p, 0);
+                } else if (type == PL_SCENE_DATA && len == sizeof(pl_scene_data_t)) {
+                    xQueueSend(s_scene_data_q, p, 0);
+                } else if (type == PL_PROJ_CTL && len == 1) {
+                    xQueueSend(s_proj_ctl_q, p, 0);
                 } else if (type >= PL_PETRI_0 && type <= PL_PETRI_3) {
                     if (pl_petri_collect(&prx, type, p, len)) {
                         memcpy(pf.tab, prx.tab, sizeof pf.tab);
@@ -402,6 +446,7 @@ static void link_task(void *arg)
             due = (1u << ACID_USER_PAGES) - 1; // за снимком - свои страницы, модуляторы и сцены
             mdue = (1u << ACID_MODS) - 1;
             s_scene_due = 1;
+            __atomic_fetch_or(&s_scene_data_due, s_scene->used, __ATOMIC_RELAXED);
             for (int k = 0; k < ACID_SEQ_SYNTHS; k++) {
                 send_seq_meta(k);
             }
@@ -511,6 +556,21 @@ static void link_task(void *arg)
             s_scene_due = 0;
             send_scene_state();
         }
+        unsigned sd_due = __atomic_load_n(&s_scene_data_due, __ATOMIC_RELAXED);
+        if (sd_due) {
+            int sd_sent = 0;
+            unsigned sd_clear = 0;
+            for (int k = 0; k < PL_SCENES && sd_sent < 2; k++) {
+                if (sd_due & (1u << k)) {
+                    send_scene_data(k);
+                    sd_clear |= 1u << k;
+                    sd_sent++;
+                }
+            }
+            if (sd_clear) {
+                __atomic_fetch_and(&s_scene_data_due, ~sd_clear, __ATOMIC_RELAXED);
+            }
+        }
         if (s_load_due) {
             s_load_due = 0;
             pl_load_t l = s_load;
@@ -580,8 +640,11 @@ esp_err_t panel_uart_start(const acid_synth_t *s, const acid_link_t *l, const ac
     s_petri_q = xQueueCreate(1, sizeof(acid_petri_frame_t));
     s_seq_q = xQueueCreate(32, sizeof(seq_frame_t)); // рисование пальцем: шаг за шагом, кадр на шаг
     s_grids_q = xQueueCreate(8, sizeof(grids_frame_t)); // тапы по клеткам редактора и целые рисунки
+    s_seq_chunk_q = xQueueCreate(8, sizeof(pl_seq_chunk_t));
+    s_scene_data_q = xQueueCreate(8, sizeof(pl_scene_data_t));
+    s_proj_ctl_q = xQueueCreate(4, 1);
     if (!s_set_q || !s_knob_q || !s_page_q || !s_edit_q || !s_mod_edit_q || !s_scene_q || !s_petri_q || !s_seq_q ||
-        !s_grids_q) {
+        !s_grids_q || !s_seq_chunk_q || !s_scene_data_q || !s_proj_ctl_q) {
         return ESP_ERR_NO_MEM;
     }
     // Ниже slot1 и USB: связь с экраном подождёт, звук нет.

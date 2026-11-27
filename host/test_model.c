@@ -610,8 +610,35 @@ TEST(test_panel_locks_copy_and_capacity)
     CHECK(!pl_model_seq_lock(&m, 0, 0, 255, 6, 80));
 }
 
+TEST(test_scene_data_applied)
+{
+    pl_model_init(&m);
+    linked();
+    static pl_scene_data_t sd;
+    memset(&sd, 0xFF, sizeof sd);
+    sd.idx = 2;
+    sd.used = 1;
+    sd.knob[6][0] = 5;  // page 6, enc 1 (stored at enc - 1)
+    sd.knob[8][4] = 88; // page 8, enc 5
+    sd.user0[3] = 77;   // USER 1 enc 4
+    pl_model_apply(&m, PL_SCENE_DATA, (const uint8_t *)&sd, sizeof sd, 120);
+    CHECK((m.scene.used & (1u << 2)) != 0);
+    CHECK((m.scene_data_have & (1u << 2)) != 0);
+    CHECK(m.scene_knob[2][6][0] == 5 && m.scene_knob[2][8][4] == 88);
+    CHECK(m.scene_user0[2][3] == 77);
+    CHECK(m.last_rx_ms == 120);
+
+    pl_model_apply(&m, PL_SCENE_DATA, (const uint8_t *)&sd, sizeof sd - 1, 130);
+    CHECK(m.last_rx_ms == 120);
+
+    pl_scene_state_t st = {0x00, PL_NONE, 0};
+    pl_model_apply(&m, PL_SCENE_STATE, (const uint8_t *)&st, sizeof st, 140);
+    CHECK(m.scene.used == 0 && m.scene_data_have == 0);
+}
+
 int main(void)
 {
+    RUN(test_scene_data_applied);
     RUN(test_panel_locks_copy_and_capacity);
     RUN(test_mod_frame_applied);
     RUN(test_mod_frame_wrong_skipped);

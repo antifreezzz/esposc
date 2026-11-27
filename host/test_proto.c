@@ -337,9 +337,42 @@ TEST(test_seq_lock_hold_pack)
     CHECK(buf[0] == 1 && buf[1] == 3 && buf[2] == 15);
 }
 
+TEST(test_scene_data_and_proj_ctl)
+{
+    CHECK(sizeof(pl_scene_data_t) == 227);
+    CHECK(sizeof(pl_scene_data_t) <= PL_PAYLOAD_MAX);
+    static pl_scene_data_t sd;
+    memset(&sd, 0xFF, sizeof sd);
+    sd.idx = 3;
+    sd.used = 1;
+    sd.knob[6][1] = 42;
+    sd.user0[5] = 99;
+    static uint8_t f[PL_FRAME_MAX];
+    size_t n = pl_encode(PL_SCENE_DATA, &sd, sizeof sd, f);
+    CHECK(n == sizeof sd + 4);
+    start();
+    feed(f, n);
+    CHECK(frames == 1 && got_type == PL_SCENE_DATA && got_len == sizeof sd);
+    if (frames == 1) CHECK(memcmp(got_pl, &sd, sizeof sd) == 0);
+    start();
+    feed(f, pl_encode(PL_SCENE_DATA, &sd, sizeof sd - 1, f));
+    CHECK(frames == 0);
+
+    uint8_t ops[3] = {PL_PROJ_INIT, PL_PROJ_BEGIN, PL_PROJ_END};
+    for (int i = 0; i < 3; i++) {
+        start();
+        feed(f, pl_encode(PL_PROJ_CTL, &ops[i], 1, f));
+        CHECK(frames == 1 && got_type == PL_PROJ_CTL && got_len == 1 && got_pl[0] == ops[i]);
+    }
+    uint8_t two[2] = {0, 0};
+    start();
+    feed(f, pl_encode(PL_PROJ_CTL, two, 2, f));
+    CHECK(frames == 0);
+}
 
 int main(void)
 {
+    RUN(test_scene_data_and_proj_ctl);
     RUN(test_grids_pat_frames);
     RUN(test_roundtrip);
     RUN(test_bad_crc_dropped);

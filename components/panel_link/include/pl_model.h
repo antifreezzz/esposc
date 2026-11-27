@@ -33,6 +33,9 @@ typedef struct {
     uint8_t user_val[PL_USER_PAGES][PL_KNOBS], user_held[PL_USER_PAGES][PL_KNOBS];
     int user_have; // бит up: кадр определений пришёл
     pl_scene_state_t scene;
+    uint8_t scene_knob[PL_SCENES][PL_PAGES][PL_KNOBS - 1];
+    uint8_t scene_user0[PL_SCENES][PL_KNOBS - 1];
+    uint8_t scene_data_have; // бит сцены 0..7: кадр PL_SCENE_DATA пришёл
     pl_load_t load; // загрузка ядер синта, последний кадр
     uint32_t load_ms;
     int have_load;

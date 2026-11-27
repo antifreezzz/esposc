@@ -1,0 +1,6 @@
+# Флэш 16 МБ на Guition ESP32-S3-4848S040. pstore хранит патчи U01..U16 и проекты P01..P16 между прошивками.
+# Name,    Type, SubType, Offset,   Size
+nvs,       data, nvs,     0x9000,   0x6000
+phy_init,  data, phy,     0xf000,   0x1000
+factory,   app,  factory, 0x10000,  0x300000
+pstore,    data, 0x41,    0x310000, 0x400000
