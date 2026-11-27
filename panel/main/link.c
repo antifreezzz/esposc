@@ -190,6 +190,37 @@ void link_seq_lock(int synth, int pat, int step, int enc, int val)
     }
 }
 
+void link_dseq_step(int pat, int drum, int step, uint8_t v)
+{
+    uint8_t p[4] = {(uint8_t)pat, (uint8_t)drum, (uint8_t)step, v};
+    send(PL_DSEQ_STEP, p, sizeof p);
+}
+
+void link_dseq_pat_drum(int pat, int drum, const uint8_t steps[PL_DSEQ_STEPS])
+{
+    pl_dseq_pat_drum_t f;
+    f.pat = (uint8_t)pat;
+    f.drum = (uint8_t)drum;
+    memcpy(f.steps, steps, PL_DSEQ_STEPS);
+    send(PL_DSEQ_PAT_DRUM, &f, sizeof f);
+}
+
+void link_dseq_ctrl(int run, int edit, int cfg_pat, int len, int div, int swing)
+{
+    uint8_t p[5] = {(uint8_t)run, (uint8_t)edit, (uint8_t)cfg_pat, (uint8_t)len,
+                    (uint8_t)((div & 0x0F) | ((swing & 0x03) << 4))};
+    send(PL_DSEQ_CTRL, p, sizeof p);
+}
+
+void link_dseq_row(int row, const uint8_t cell[PL_DSEQ_CELLS], int rep)
+{
+    uint8_t p[1 + PL_DSEQ_CELLS + 1];
+    p[0] = (uint8_t)row;
+    memcpy(p + 1, cell, PL_DSEQ_CELLS);
+    p[1 + PL_DSEQ_CELLS] = (uint8_t)rep;
+    send(PL_DSEQ_ROW, p, sizeof p);
+}
+
 void link_grids_cell(int slot, int part, int step, int lv)
 {
     uint8_t p[4] = {(uint8_t)slot, (uint8_t)part, (uint8_t)step, (uint8_t)lv};

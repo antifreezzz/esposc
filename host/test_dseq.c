@@ -449,65 +449,83 @@ TEST(test_dseq_stamp_grids_pedal_ride)
 TEST(test_dseq_rect_at_drag)
 {
     int x, y, w, h;
+    // Каждый существующий элемент обоих видов лежит в рабочей области 480x480: x 0..480, y 116..432.
+    for (int view = PL_DSEQ_PATTERN; view <= PL_DSEQ_SONG; view++) {
+        for (int id = PL_DST_RUN; id < PL_DST_IDS; id++) {
+            int imax = id == PL_DST_BAR    ? 16
+                       : id == PL_DST_PAT  ? 8
+                       : id == PL_DST_PAGE ? 2
+                       : id == PL_DST_CELL ? 8
+                                           : 2;
+            int rmax = (id == PL_DST_CELL || id == PL_DST_REP) ? PL_DSEQ_ROWS : 1;
+            for (int idx = 0; idx < imax; idx++) {
+                for (int row = 0; row < rmax; row++) {
+                    if (!pl_dseq_rect(view, id, idx, row, &x, &y, &w, &h)) {
+                        continue;
+                    }
+                    CHECK(x >= 0 && x + w <= 480 && y >= 116 && y + h <= 432);
+                }
+            }
+        }
+    }
+
     CHECK(pl_dseq_rect(PL_DSEQ_PATTERN, PL_DST_RUN, 0, -1, &x, &y, &w, &h));
-    CHECK(x == 8 && y == 8 && w == 64 && h == 28);
+    CHECK(x == 4 && y == 118 && w == 56 && h == 32);
     CHECK(!pl_dseq_rect(PL_DSEQ_PATTERN, PL_DST_BRUSH, 2, -1, &x, &y, &w, &h));
     CHECK(!pl_dseq_rect(PL_DSEQ_SONG, PL_DST_PAGE, 0, -1, &x, &y, &w, &h));
     CHECK(!pl_dseq_rect(PL_DSEQ_PATTERN, PL_DST_REP, 0, 0, &x, &y, &w, &h));
     CHECK(!pl_dseq_rect(PL_DSEQ_PATTERN, PL_DST_CELL, 16, 0, &x, &y, &w, &h));
 
     int arg = -1, row = -1;
-    CHECK(pl_dseq_at(PL_DSEQ_PATTERN, 8 + 3 * 44 + 20, 160 + 2 * 34 + 15, &arg, &row) == PL_DST_CELL);
-    CHECK(arg == 3 && row == 2);
-    CHECK(pl_dseq_at(PL_DSEQ_PATTERN, 20, 20, &arg, &row) == PL_DST_RUN);
-    CHECK(arg == 0 && row == -1);
-    CHECK(pl_dseq_at(PL_DSEQ_PATTERN, 8 + 5 * 46 + 10, 90, &arg, &row) == PL_DST_PAT);
+    CHECK(pl_dseq_at(PL_DSEQ_PATTERN, 210, PL_DSEQ_TIER1_Y + 57, &arg, &row) == PL_DST_BAR);
+    CHECK(arg == 11 && row == -1);
+    CHECK(pl_dseq_at(PL_DSEQ_PATTERN, 4 + 5 * 44 + 20, 154 + 15, &arg, &row) == PL_DST_PAT);
     CHECK(arg == 5 && row == -1);
+    CHECK(pl_dseq_at(PL_DSEQ_PATTERN, 364 + 56 + 26, 154 + 15, &arg, &row) == PL_DST_PAGE);
+    CHECK(arg == 1 && row == -1);
+    CHECK(pl_dseq_at(PL_DSEQ_PATTERN, 20, 130, &arg, &row) == PL_DST_RUN);
+    CHECK(arg == 0 && row == -1);
     CHECK(pl_dseq_at(PL_DSEQ_PATTERN, 500, 470, &arg, &row) == PL_DST_NONE);
-    CHECK(pl_dseq_at(PL_DSEQ_SONG, 8 + 2 * 44 + 20, 120 + 1 * 40 + 18, &arg, &row) == PL_DST_CELL);
+    CHECK(pl_dseq_at(PL_DSEQ_SONG, 4 + 2 * 50 + 20, 156 + 1 * 34 + 15, &arg, &row) == PL_DST_CELL);
     CHECK(arg == 2 && row == 1);
-    CHECK(pl_dseq_at(PL_DSEQ_SONG, 760 + 16, 120 + 3 * 40 + 18, &arg, &row) == PL_DST_REP);
-    CHECK(arg == 3 && row == 3);
+    CHECK(pl_dseq_at(PL_DSEQ_SONG, 408 + 34, 156 + 3 * 34 + 15, &arg, &row) == PL_DST_REP);
+    CHECK(arg == 0 && row == 3);
 
-    CHECK(pl_dseq_bar_lv(-1) == PL_DSEQ_OFF);
-    CHECK(pl_dseq_bar_lv(0) == PL_DSEQ_OFF && pl_dseq_bar_lv(7) == PL_DSEQ_OFF);
-    CHECK(pl_dseq_bar_lv(8) == PL_DSEQ_GHOST && pl_dseq_bar_lv(16) == PL_DSEQ_HIT);
-    CHECK(pl_dseq_bar_lv(24) == PL_DSEQ_ACCENT && pl_dseq_bar_lv(100) == PL_DSEQ_ACCENT);
+    CHECK(pl_dseq_bar_lv(10) == PL_DSEQ_ACCENT);
+    CHECK(pl_dseq_bar_lv(45) == PL_DSEQ_HIT);
+    CHECK(pl_dseq_bar_lv(75) == PL_DSEQ_GHOST);
+    CHECK(pl_dseq_bar_lv(95) == PL_DSEQ_OFF);
 
     uint8_t steps[16] = {0};
     pl_dseq_drag_t dr;
+    // Тап переключает шаг, неподвижный повтор после него ничего не трогает.
     pl_dseq_drag_begin(&dr, PL_DSEQ_BRUSH_VEL, 0);
-    CHECK(pl_dseq_drag(&dr, steps, 0, 0, 0) == 1);
-    CHECK(pl_dseq_step_lv(steps[0]) == PL_DSEQ_HIT);
-    pl_dseq_drag_begin(&dr, PL_DSEQ_BRUSH_VEL, 0);
-    CHECK(pl_dseq_drag(&dr, steps, 0, 0, 0) == 1);
-    CHECK(steps[0] == 0);
+    CHECK(pl_dseq_drag(&dr, steps, 30, PL_DSEQ_TIER0_Y + 45, 0) == 1);
+    CHECK(steps[0] == pl_dseq_make_step(PL_DSEQ_HIT, 0, 0));
+    CHECK(pl_dseq_drag(&dr, steps, 30, PL_DSEQ_TIER0_Y + 45, 0) == 0);
+    CHECK(steps[0] == pl_dseq_make_step(PL_DSEQ_HIT, 0, 0));
 
+    // Протяжка по двум ярусам: высота задаёт уровень, дробь шага сохраняется.
     pl_dseq_drag_begin(&dr, PL_DSEQ_BRUSH_VEL, 1);
-    CHECK(pl_dseq_drag(&dr, steps, 0, 8, 1) == 1);
-    CHECK(steps[0] == pl_dseq_make_step(PL_DSEQ_GHOST, 1, 0));
-    CHECK(pl_dseq_drag(&dr, steps, 0, 24, 1) == 1);
-    CHECK(steps[0] == pl_dseq_make_step(PL_DSEQ_ACCENT, 1, 0));
+    CHECK(pl_dseq_drag(&dr, steps, 3 * PL_DSEQ_BAR_W + 10, PL_DSEQ_TIER1_Y + 10, 1) == 1);
+    CHECK(steps[11] == pl_dseq_make_step(PL_DSEQ_ACCENT, 1, 0));
+    CHECK(pl_dseq_drag(&dr, steps, 3 * PL_DSEQ_BAR_W + 10, PL_DSEQ_TIER1_Y + 45, 1) == 1);
+    CHECK(steps[11] == pl_dseq_make_step(PL_DSEQ_HIT, 1, 0));
+    CHECK(pl_dseq_drag(&dr, steps, 3 * PL_DSEQ_BAR_W + 10, PL_DSEQ_TIER1_Y + 95, 1) == 1);
+    CHECK(steps[11] == 0);
+    CHECK(pl_dseq_drag(&dr, steps, 2 * PL_DSEQ_BAR_W + 10, PL_DSEQ_TIER0_Y + 75, 1) == 1);
+    CHECK(steps[2] == pl_dseq_make_step(PL_DSEQ_GHOST, 1, 0));
 
-    steps[0] = pl_dseq_make_step(PL_DSEQ_HIT, 0, 1);
-    pl_dseq_drag_begin(&dr, PL_DSEQ_BRUSH_VEL, 0);
-    CHECK(pl_dseq_drag(&dr, steps, 0, 24, 1) == 1);
-    CHECK(steps[0] == pl_dseq_make_step(PL_DSEQ_ACCENT, 0, 1)); // дробь сохраняется
-    pl_dseq_drag_begin(&dr, PL_DSEQ_BRUSH_VEL, 0);
-    CHECK(pl_dseq_drag(&dr, steps, 0, 0, 1) == 1);
-    CHECK(steps[0] == 0);
-
-    steps[1] = pl_dseq_make_step(PL_DSEQ_HIT, 0, 0);
+    // ROLL листает дробь и не стирает уже выбранный вариант (sub) шага.
+    steps[1] = pl_dseq_make_step(PL_DSEQ_HIT, PL_DSEQ_HAT_SUB_OPEN, 0);
     pl_dseq_drag_begin(&dr, PL_DSEQ_BRUSH_ROLL, 0);
-    CHECK(pl_dseq_drag(&dr, steps, 40, 0, 1) == 1);
-    CHECK(pl_dseq_step_roll(steps[1]) == 1);
-    CHECK(pl_dseq_drag(&dr, steps, 40, 0, 1) == 0); // один оборот на шаг
-    CHECK(pl_dseq_drag(&dr, steps, 80, 0, 1) == 0); // пустой шаг не трогаем
-    CHECK(pl_dseq_drag(&dr, steps, 40, 0, 1) == 1);
+    CHECK(pl_dseq_drag(&dr, steps, PL_DSEQ_BAR_W + 10, PL_DSEQ_TIER0_Y + 45, 1) == 1);
+    CHECK(steps[1] == pl_dseq_make_step(PL_DSEQ_HIT, PL_DSEQ_HAT_SUB_OPEN, 1));
+    CHECK(pl_dseq_drag(&dr, steps, PL_DSEQ_BAR_W + 10, PL_DSEQ_TIER0_Y + 45, 1) == 0); // один оборот на шаг
+    CHECK(pl_dseq_drag(&dr, steps, 0, PL_DSEQ_TIER0_Y + 45, 1) == 1); // пустой шаг переключился тапом ранее
+    CHECK(pl_dseq_drag(&dr, steps, PL_DSEQ_BAR_W + 10, PL_DSEQ_TIER0_Y + 45, 1) == 1);
     CHECK(pl_dseq_step_roll(steps[1]) == 2);
-    CHECK(pl_dseq_drag(&dr, steps, 80, 0, 1) == 0); // ушли с шага и вернулись: новый оборот
-    CHECK(pl_dseq_drag(&dr, steps, 40, 0, 1) == 1);
-    CHECK(pl_dseq_step_roll(steps[1]) == 0);
+    CHECK(pl_dseq_step_sub(steps[1]) == PL_DSEQ_HAT_SUB_OPEN);
 }
 
 int main(void)

@@ -12,64 +12,63 @@ static void set_rect(int *x, int *y, int *w, int *h, int rx, int ry, int rw, int
 
 int pl_dseq_rect(int view, int id, int idx, int row, int *x, int *y, int *w, int *h)
 {
+    *x = *y = *w = *h = 0;
+    int pattern = view == PL_DSEQ_PATTERN, song = view == PL_DSEQ_SONG;
     switch (id) {
     case PL_DST_RUN:
-        set_rect(x, y, w, h, 8, 8, 64, 28);
+        set_rect(x, y, w, h, 4, 118, 56, 32);
         return 1;
     case PL_DST_VIEW:
-        set_rect(x, y, w, h, 80, 8, 88, 28);
+        set_rect(x, y, w, h, 64, 118, 84, 32);
         return 1;
     case PL_DST_SETTINGS:
-        set_rect(x, y, w, h, 176, 8, 92, 28);
+        if (!pattern) {
+            return 0;
+        }
+        set_rect(x, y, w, h, 152, 118, 124, 32);
         return 1;
     case PL_DST_VAR:
-        set_rect(x, y, w, h, 276, 8, 64, 28);
+        if (!pattern) {
+            return 0;
+        }
+        set_rect(x, y, w, h, 280, 118, 104, 32);
         return 1;
     case PL_DST_BRUSH:
-        if (idx < 0 || idx >= PL_DSEQ_BRUSHES) {
+        if (!pattern || idx < 0 || idx >= PL_DSEQ_BRUSHES) {
             return 0;
         }
-        set_rect(x, y, w, h, 8 + idx * 84, 44, 80, 28);
+        set_rect(x, y, w, h, 388 + idx * 46, 118, 42, 32);
         return 1;
     case PL_DST_PAT:
-        if (idx < 0 || idx >= PL_DSEQ_PATS) {
+        if (!pattern || idx < 0 || idx >= PL_DSEQ_PATS) {
             return 0;
         }
-        set_rect(x, y, w, h, 8 + idx * 46, 80, 42, 28);
+        set_rect(x, y, w, h, 4 + idx * 44, 154, 40, 30);
         return 1;
     case PL_DST_PAGE:
-        if (view != PL_DSEQ_PATTERN || idx < 0 || idx >= 2) {
+        if (!pattern || idx < 0 || idx >= 2) {
             return 0;
         }
-        set_rect(x, y, w, h, 8 + idx * 44, 116, 40, 24);
+        set_rect(x, y, w, h, 364 + idx * 56, 154, 52, 30);
         return 1;
     case PL_DST_BAR:
-        if (view != PL_DSEQ_PATTERN || idx < 0 || idx >= 4) {
+        if (!pattern || idx < 0 || idx >= 16) {
             return 0;
         }
-        set_rect(x, y, w, h, 100 + idx * 46, 116, 42, 24);
+        set_rect(x, y, w, h, (idx % 8) * PL_DSEQ_BAR_W, idx < 8 ? PL_DSEQ_TIER0_Y : PL_DSEQ_TIER1_Y,
+                 PL_DSEQ_BAR_W, PL_DSEQ_TIER_H);
         return 1;
     case PL_DST_CELL:
-        if (view == PL_DSEQ_PATTERN) {
-            if (idx < 0 || idx >= 16 || row < 0 || row >= PL_DSEQ_DRUMS) {
-                return 0;
-            }
-            set_rect(x, y, w, h, 8 + idx * 44, 160 + row * PL_DSEQ_ROW_H, 40, 30);
-            return 1;
-        }
-        if (view == PL_DSEQ_SONG) {
-            if (idx < 0 || idx >= PL_DSEQ_CELLS || row < 0 || row >= PL_DSEQ_ROWS) {
-                return 0;
-            }
-            set_rect(x, y, w, h, 8 + idx * 44, 120 + row * 40, 40, 36);
-            return 1;
-        }
-        return 0;
-    case PL_DST_REP:
-        if (view != PL_DSEQ_SONG || row < 0 || row >= PL_DSEQ_ROWS) {
+        if (!song || idx < 0 || idx >= PL_DSEQ_CELLS || row < 0 || row >= PL_DSEQ_ROWS) {
             return 0;
         }
-        set_rect(x, y, w, h, 760, 120 + row * 40, 32, 36);
+        set_rect(x, y, w, h, 4 + idx * 50, 156 + row * 34, 46, 30);
+        return 1;
+    case PL_DST_REP:
+        if (!song || row < 0 || row >= PL_DSEQ_ROWS) {
+            return 0;
+        }
+        set_rect(x, y, w, h, 408, 156 + row * 34, 68, 30);
         return 1;
     default:
         return 0;
@@ -98,27 +97,26 @@ int pl_dseq_at(int view, int px, int py, int *arg, int *row)
     int a = 0, r = -1, id;
     if (view == PL_DSEQ_PATTERN) {
         for (int step = 0; step < 16; step++)
-            for (int drum = 0; drum < PL_DSEQ_DRUMS; drum++)
-                if ((id = probe(view, PL_DST_CELL, step, drum, px, py, &a, &r))) goto found;
-        for (int i = 0; i < 4; i++)
-            if ((id = probe(view, PL_DST_BAR, i, -1, px, py, &a, &r))) goto found;
+            if ((id = probe(view, PL_DST_BAR, step, -1, px, py, &a, &r))) goto found;
+        for (int i = 0; i < PL_DSEQ_PATS; i++)
+            if ((id = probe(view, PL_DST_PAT, i, -1, px, py, &a, &r))) goto found;
         for (int i = 0; i < 2; i++)
             if ((id = probe(view, PL_DST_PAGE, i, -1, px, py, &a, &r))) goto found;
+        for (int i = 0; i < PL_DSEQ_BRUSHES; i++)
+            if ((id = probe(view, PL_DST_BRUSH, i, -1, px, py, &a, &r))) goto found;
+        if ((id = probe(view, PL_DST_VAR, 0, -1, px, py, &a, &r))) goto found;
+        if ((id = probe(view, PL_DST_SETTINGS, 0, -1, px, py, &a, &r))) goto found;
+        if ((id = probe(view, PL_DST_VIEW, 0, -1, px, py, &a, &r))) goto found;
+        if ((id = probe(view, PL_DST_RUN, 0, -1, px, py, &a, &r))) goto found;
     } else {
         for (int c = 0; c < PL_DSEQ_CELLS; c++)
             for (int rr = 0; rr < PL_DSEQ_ROWS; rr++)
                 if ((id = probe(view, PL_DST_CELL, c, rr, px, py, &a, &r))) goto found;
         for (int rr = 0; rr < PL_DSEQ_ROWS; rr++)
-            if ((id = probe(view, PL_DST_REP, rr, rr, px, py, &a, &r))) goto found;
+            if ((id = probe(view, PL_DST_REP, 0, rr, px, py, &a, &r))) goto found;
+        if ((id = probe(view, PL_DST_VIEW, 0, -1, px, py, &a, &r))) goto found;
+        if ((id = probe(view, PL_DST_RUN, 0, -1, px, py, &a, &r))) goto found;
     }
-    for (int i = 0; i < PL_DSEQ_PATS; i++)
-        if ((id = probe(view, PL_DST_PAT, i, -1, px, py, &a, &r))) goto found;
-    for (int i = 0; i < PL_DSEQ_BRUSHES; i++)
-        if ((id = probe(view, PL_DST_BRUSH, i, -1, px, py, &a, &r))) goto found;
-    if ((id = probe(view, PL_DST_VAR, 0, -1, px, py, &a, &r))) goto found;
-    if ((id = probe(view, PL_DST_SETTINGS, 0, -1, px, py, &a, &r))) goto found;
-    if ((id = probe(view, PL_DST_VIEW, 0, -1, px, py, &a, &r))) goto found;
-    if ((id = probe(view, PL_DST_RUN, 0, -1, px, py, &a, &r))) goto found;
     if (arg) {
         *arg = 0;
     }
@@ -136,13 +134,18 @@ found:
     return id;
 }
 
-int pl_dseq_bar_lv(int y)
+int pl_dseq_bar_lv(int dy)
 {
-    if (y < 0) {
+    if (dy >= PL_DSEQ_TIER_H - PL_DSEQ_REST_H) {
         return PL_DSEQ_OFF;
     }
-    int lv = y / (PL_DSEQ_TIER_H / 4);
-    return lv > PL_DSEQ_ACCENT ? PL_DSEQ_ACCENT : lv;
+    if (dy < 30) {
+        return PL_DSEQ_ACCENT;
+    }
+    if (dy < 62) {
+        return PL_DSEQ_HIT;
+    }
+    return PL_DSEQ_GHOST;
 }
 
 void pl_dseq_drag_begin(pl_dseq_drag_t *d, int brush, int sub)
@@ -153,15 +156,17 @@ void pl_dseq_drag_begin(pl_dseq_drag_t *d, int brush, int sub)
     d->last_step = -1;
 }
 
-static int step_at(int x)
-{
-    int s = x / PL_DSEQ_STEP_W;
-    return s < 0 ? 0 : s > 15 ? 15 : s;
-}
-
 int pl_dseq_drag(pl_dseq_drag_t *d, uint8_t steps[16], int x, int y, int moved)
 {
-    int step = step_at(x);
+    int tier = (y >= 308) ? 1 : 0;
+    int col = x / PL_DSEQ_BAR_W;
+    if (col < 0) {
+        col = 0;
+    } else if (col > 7) {
+        col = 7;
+    }
+    int step = tier * 8 + col;
+    int dy = y - (tier ? PL_DSEQ_TIER1_Y : PL_DSEQ_TIER0_Y);
     if (d->brush == PL_DSEQ_BRUSH_ROLL) {
         if (d->started && d->last_step == step) {
             return 0;
@@ -174,8 +179,11 @@ int pl_dseq_drag(pl_dseq_drag_t *d, uint8_t steps[16], int x, int y, int moved)
             return 0;
         }
         int roll = (pl_dseq_step_roll(old) + 1) % 3;
-        steps[step] = pl_dseq_make_step(old & 3, d->sub, roll);
+        steps[step] = pl_dseq_make_step(old & 3, pl_dseq_step_sub(old), roll);
         return 1;
+    }
+    if (!moved && d->painted) {
+        return 0; // неподвижный повтор после первого тапа: шаг уже переключён
     }
     if (!moved && !d->painted) {
         d->started = 1;
@@ -189,7 +197,7 @@ int pl_dseq_drag(pl_dseq_drag_t *d, uint8_t steps[16], int x, int y, int moved)
         }
         return 1;
     }
-    int lv = pl_dseq_bar_lv(y);
+    int lv = pl_dseq_bar_lv(dy);
     uint8_t old = steps[step];
     uint8_t nv = 0;
     if (lv > 0) {

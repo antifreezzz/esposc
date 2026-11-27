@@ -109,6 +109,17 @@ void us_draw(const pl_model_t *m);
 void us_input(pl_model_t *m, int down, int x, int y, int x0, int y0, uint32_t ms);
 void us_release(void); // палец ушёл с экрана не отпусканием (смена вида)
 
+// ui_dseq.c: 8-дорожечный секвенсер ударки. Ввод - без лока LVGL.
+void ud_build(lv_obj_t *scr);
+void ud_show(int on);
+void ud_set_drum(int drum);
+int ud_picking(void);
+void ud_close_pick(void);
+void ud_draw(const pl_model_t *m);
+void ud_input(pl_model_t *m, int down, int x, int y, int x0, int y0, uint32_t ms);
+void ud_release(void);
+int ud_stamp_grids(pl_model_t *m, int seq_any_run);
+
 // ui_perf.c: экран PERF (дом панели). Ввод - без лока LVGL, каждый опрос тача.
 void upf_build(lv_obj_t *scr);
 void upf_show(int on);

@@ -25,16 +25,19 @@ enum {
     PL_DST_IDS
 };
 
-#define PL_DSEQ_STEP_W 40 // ширина клетки шага и шаг сетки по X для жеста
-#define PL_DSEQ_ROW_H 34
-#define PL_DSEQ_TIER_H 32 // высота полосы уровня внутри клетки: 0..3
+#define PL_DSEQ_BAR_W 60 // ширина полосы шага (8 * 60 = 480)
+#define PL_DSEQ_TIER0_Y 190
+#define PL_DSEQ_TIER1_Y 312
+#define PL_DSEQ_TIER_H 114
+#define PL_DSEQ_REST_H 22
 
 // Прямоугольник элемента; idx/row - его номер (для CELL row - барабан). 1 - есть, 0 - нет такого элемента.
 int pl_dseq_rect(int view, int id, int idx, int row, int *x, int *y, int *w, int *h);
 // Элемент под точкой; arg - его номер, row - строка (у CELL и REP), иначе -1. PL_DST_NONE - мимо.
 int pl_dseq_at(int view, int px, int py, int *arg, int *row);
-// Уровень 0..3 по координате внутри полосы клетки.
-int pl_dseq_bar_lv(int y);
+// Уровень 0..3 по смещению dy от верха яруса (0..PL_DSEQ_TIER_H-1): верх - самый громкий акцент,
+// нижние PL_DSEQ_REST_H px - пауза.
+int pl_dseq_bar_lv(int dy);
 
 typedef struct {
     int brush, sub, started, last_step, painted;

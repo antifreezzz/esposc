@@ -81,6 +81,7 @@ static struct {
     int drawn_drum;         // нарисованный выбор в полосе барабанов
     int drum_layout;        // раскладка карточек: 0 - обычная, 1+drum - SOUND, -1 - ещё не раскладывали
     int dish;               // 1 - на странице с чашкой открыт экран чашки вместо карточек
+    int drums_grids_view;   // DRUMS/SEQ: 0 - шаги секвенсера ударки, 1 - экран Grids (генератор)
     int overlay;            // OVL_* поверх экрана
     int sub;                // страница подэкрана OVL_SUB: PL_PAGE_REVERB, PL_PAGE_PITCH
     int val_back;           // куда вернуться из сетки значений OVL_VAL: OVL_NONE или OVL_SUB
@@ -180,7 +181,7 @@ static int editing(void)
 
 static int overlay_on(void)
 {
-    return editing() || u.overlay != OVL_NONE || us_picking();
+    return editing() || u.overlay != OVL_NONE || us_picking() || ud_picking();
 }
 
 static int bar_kind(void)
@@ -236,7 +237,8 @@ static int drums_sound_tab(void)
 
 static int drums_strip_on(void)
 {
-    return drum_tab() == DRTAB_SOUND; // на SEQ (Grids) полоса перекрыла бы верхний ряд, вернём в D2
+    // В виде STEPS полоса нужна (выбор барабана), в GRIDS - перекрыла бы верхний ряд.
+    return drum_tab() == DRTAB_SOUND || (drum_tab() == DRTAB_SEQ && !u.drums_grids_view && !ud_picking());
 }
 
 // Сетка SOUND показывает ручки выбранного барабана, остальные виды - страницу как раньше.
@@ -291,6 +293,13 @@ static int tab_actions(const pl_model_t *m, const char *acts[3], int on[3])
     if (t->kind == PL_TAB_MOD) {
         acts[0] = "M-", on[0] = 0;
         acts[1] = "M+", on[1] = 0;
+        return 2;
+    }
+    if (!u.dish && u.group == PL_GRP_DRUMS && drum_tab() == DRTAB_SEQ) {
+        acts[0] = "GRIDS GEN";
+        on[0] = 0;
+        acts[1] = u.drums_grids_view ? "STEPS" : "GRIDS";
+        on[1] = u.drums_grids_view;
         return 2;
     }
     int n = 0;
@@ -451,7 +460,7 @@ static void overlay_title(const pl_model_t *m, char nav[40], uint32_t *nc, const
         snprintf(nav, 40, "%s", pl_view_page_name(u.sub));
         *nc = pl_view_page_color(u.sub);
     } else {
-        snprintf(nav, 40, "SEQ");
+        snprintf(nav, 40, "%s", ud_picking() ? "DRUM SEQ" : "SEQ");
         *nc = group_color(u.group);
     }
 }
@@ -459,6 +468,7 @@ static void overlay_title(const pl_model_t *m, char nav[40], uint32_t *nc, const
 static int seq_running(const pl_model_t *m)
 {
     if (m) for (int s = 0; s < PL_SEQ_SYNTHS; s++) if ((m->seq_have >> s & 1) && m->seq[s].run) return 1;
+    if (m && m->dseq_have && m->dseq.run) return 1;
     return 0;
 }
 
@@ -715,12 +725,37 @@ static void tabs_draw(lv_event_t *e)
     }
 }
 
+// Бит барабана: в такте экрана есть хоть один удар в пределах длины.
+static int dseq_active_mask(const pl_model_t *m)
+{
+    if (!m || !m->dseq_have) {
+        return 0;
+    }
+    const pl_dseq_dump_t *d = &m->dseq;
+    int len = d->len[d->edit];
+    int mask = 0;
+    for (int dr = 0; dr < PL_DRUMS; dr++) {
+        for (int s = 0; s < len && s < PL_DSEQ_STEPS; s++) {
+            if (d->pat[d->edit][dr][s] & 3) {
+                mask |= 1 << dr;
+                break;
+            }
+        }
+    }
+    return mask;
+}
+
 static void drum_draw(lv_event_t *e)
 {
     lv_layer_t *layer = lv_event_get_layer(e);
     lv_area_t base;
     lv_obj_get_coords(u.drum_bar, &base);
     uint32_t pc = group_color(PL_GRP_DRUMS);
+    int active_mask = dseq_active_mask(pick_m);
+    lv_draw_fill_dsc_t f;
+    lv_draw_fill_dsc_init(&f);
+    f.radius = 2;
+    f.color = lv_color_hex(C_ACCENT);
     for (int d = 0; d < PL_DRUMS; d++) {
         int x0, x1;
         drum_rect(d, &x0, &x1);
@@ -729,6 +764,10 @@ static void drum_draw(lv_event_t *e)
         snprintf(nm, sizeof nm, "%s%s", pl_drum_name(d),
                  pl_drum_count(d) > DRUM_CARDS ? (d == u.drum && u.drum_pg ? "-" : "+") : "");
         draw_pill(layer, &a, nm, d == u.drum, pc, 8);
+        if ((active_mask >> d) & 1) {
+            lv_area_t dot = {a.x2 - 7, a.y1 + 4, a.x2 - 4, a.y1 + 7};
+            lv_draw_fill(layer, &f, &dot);
+        }
     }
 }
 
@@ -1320,6 +1359,7 @@ static void build(void)
     uc_build(scr);
     ug_build(scr);
     us_build(scr);
+    ud_build(scr);
     up_build(scr);
     upf_build(scr);
 
@@ -1647,6 +1687,7 @@ static void release_all(pl_model_t *m)
     uc_xy_release(m);
     ug_release(m);
     us_release();
+    ud_release();
     upf_release(m);
     u.grab = -1;
 }
@@ -1675,6 +1716,8 @@ static void select_tab(pl_model_t *m, int group, int tab, uint32_t ms, int from_
 {
     release_all(m);
     us_close_pick();
+    ud_close_pick();
+    ud_set_drum(u.drum);
     u.overlay = OVL_NONE;
     u.ed.state = PL_EDIT_OFF;
     u.dish = 0;
@@ -1695,8 +1738,8 @@ static void select_tab(pl_model_t *m, int group, int tab, uint32_t ms, int from_
     u.page = x->kind == PL_TAB_USER ? PL_USER_FIRST + u.user
            : x->kind == PL_TAB_MOD  ? PL_PAGE_MOD1 + u.mod
                                     : x->page;
-    if (drums_sound_tab()) {
-        u.page = pl_drum_page(u.drum); // SOUND - страница выбранного барабана
+    if (drums_sound_tab() || (drum_tab() == DRTAB_SEQ && !u.drums_grids_view)) {
+        u.page = pl_drum_page(u.drum); // SOUND и STEPS - страница выбранного барабана
     }
     if (!from_bsp) {
         link_page(u.page);
@@ -1716,8 +1759,9 @@ static void drum_select(pl_model_t *m, int drum, uint32_t ms)
         u.drum_pg = 0;
     }
     u.drum = drum;
+    ud_set_drum(drum);
     u.grab = -1;
-    if (drums_sound_tab()) {
+    if (drums_sound_tab() || (drum_tab() == DRTAB_SEQ && !u.drums_grids_view)) {
         u.grab = -1;
         u.page = pl_drum_page(drum);
         link_page(u.page);
@@ -2156,6 +2200,9 @@ static void toggle_seq_play(pl_model_t *m)
             link_seq_ctrl(s, m->seq[s].run, m->seq[s].edit);
         }
     }
+    if (m && m->dseq_have && pl_model_dseq_ctrl(m, !run, m->dseq.edit)) {
+        link_dseq_ctrl(m->dseq.run, m->dseq.edit, 0, 0, 0, 0);
+    }
 }
 
 static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
@@ -2185,6 +2232,14 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
             }
         } else {
             us_input(m, down, x, y, x0, y0, ms);
+        }
+    } else if (ud_picking()) {
+        if (y0 < TOP_H) {
+            if (nav == PL_NAV_CLOSE) {
+                ud_close_pick();
+            }
+        } else {
+            ud_input(m, down, x, y, x0, y0, ms);
         }
     } else {
         int has_tabs = pl_ia_tabs(u.group) > 0;
@@ -2269,6 +2324,20 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
                         u.overlay = OVL_KIT;
                     } else if (!strcmp(acts[a], "+MOD")) {
                         u.mod_arm = !u.mod_arm;
+                    } else if (!strcmp(acts[a], "GRIDS") || !strcmp(acts[a], "STEPS")) {
+                        release_all(m);
+                        u.drums_grids_view = !u.drums_grids_view;
+                        u.page = u.drums_grids_view ? PL_PAGE_GRIDS : pl_drum_page(u.drum);
+                        link_page(u.page);
+                        pl_model_page_sent(m, ms);
+                    } else if (!strcmp(acts[a], "GRIDS GEN")) {
+                        release_all(m);
+                        if (ud_stamp_grids(m, seq_running(m)) >= 0) {
+                            u.drums_grids_view = 0;
+                            u.page = pl_drum_page(u.drum);
+                            link_page(u.page);
+                            pl_model_page_sent(m, ms);
+                        }
                     } else if (!strcmp(acts[a], "DISH")) {
                         release_all(m);
                         u.dish = 1;
@@ -2297,7 +2366,11 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
             if (u.dish) {
                 up_input(down, x, y, x0, y0);
             } else if (t && t->kind == PL_TAB_GRIDS) {
-                ug_input(m, down, x, y, x0, y0, ms);
+                if (u.drums_grids_view) {
+                    ug_input(m, down, x, y, x0, y0, ms);
+                } else {
+                    ud_input(m, down, x, y, x0, y0, ms);
+                }
             } else if (t && t->kind == PL_TAB_SEQ) {
                 us_input(m, down, x, y, x0, y0, ms);
             } else if (xy_on()) {
@@ -2382,7 +2455,8 @@ static void check_bars_redraw(const pl_model_t *m, uint32_t ms)
             am |= 1 << i;
         }
     }
-    int tkey = u.group | u.tab[u.group] << 4 | u.mod << 8 | u.dish << 12 | n_acts << 14 | am << 16 | u.drum << 20;
+    int tkey = u.group | u.tab[u.group] << 4 | u.mod << 8 | u.dish << 12 | n_acts << 14 | am << 16 | u.drum << 20 |
+               (u.drums_grids_view << 24);
     if (tkey != u.drawn_tabs) {
         u.drawn_tabs = tkey;
         lv_obj_invalidate(u.tabs);
@@ -2512,7 +2586,8 @@ void ui_step2(pl_model_t *m, int n_touch, int x1, int y1, int x2, int y2, uint32
     int show_tabs = !ovl && pl_ia_tabs(u.group) > 0;
     int show_perf = !ovl && u.group == PL_GRP_PERF;
     int show_dish = !ovl && u.group != PL_GRP_PERF && u.dish;
-    int show_grids = !ovl && !u.dish && t && t->kind == PL_TAB_GRIDS;
+    int show_grids = !ovl && !u.dish && t && t->kind == PL_TAB_GRIDS && u.drums_grids_view;
+    int show_dseq = !ovl && !u.dish && t && t->kind == PL_TAB_GRIDS && !u.drums_grids_view;
     int show_seq = !ovl && !u.dish && t && t->kind == PL_TAB_SEQ;
     int show_xy = !ovl && !u.dish && xy_on();
     int show_grid = edit_grid || reverb_grid ||
@@ -2528,8 +2603,10 @@ void ui_step2(pl_model_t *m, int n_touch, int x1, int y1, int x2, int y2, uint32
     }
     int show_drums = !ovl && !u.dish && drums_strip_on();
     layout_cards();
-    if (u.drawn_drum != u.drum + 8 * u.drum_pg) {
-        u.drawn_drum = u.drum + 8 * u.drum_pg;
+    int drum_active = dseq_active_mask(m);
+    int dkey = u.drum | (u.drum_pg << 3) | (drum_active << 4);
+    if (u.drawn_drum != dkey) {
+        u.drawn_drum = dkey;
         lv_obj_invalidate(u.drum_bar);
     }
 
@@ -2541,6 +2618,7 @@ void ui_step2(pl_model_t *m, int n_touch, int x1, int y1, int x2, int y2, uint32
     upf_show(show_perf);
     uc_xy_show(show_xy);
     ug_show(show_grids);
+    ud_show(show_dseq || ud_picking());
     us_show(show_seq || us_picking());
     up_show(show_dish);
     um_show(show_mod);
@@ -2563,6 +2641,8 @@ void ui_step2(pl_model_t *m, int n_touch, int x1, int y1, int x2, int y2, uint32
         }
     } else if (show_grids) {
         ug_draw(m);
+    } else if (show_dseq || ud_picking()) {
+        ud_draw(m);
     } else if (show_seq || us_picking()) {
         us_draw(m);
     } else if (show_dish) {
