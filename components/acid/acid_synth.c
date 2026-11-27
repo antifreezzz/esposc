@@ -257,6 +257,7 @@ void acid_synth_init(acid_synth_t *s, float sr)
 {
     s->sr = sr;
     s->seq = NULL;
+    s->dseq = NULL;
     memset(s->bsp_held, 0, sizeof s->bsp_held);
     memset(s->lock_base, KNOB_NONE, sizeof s->lock_base);
     memset(s->lock_mask, 0, sizeof s->lock_mask);
@@ -1888,6 +1889,21 @@ void acid_synth_seq_run(acid_synth_t *s, int synth, int on)
     seq_notes(s, ev, acid_seq_run(s->seq, synth, on, !s->beat.stopped, ev));
 }
 
+void acid_synth_use_dseq(acid_synth_t *s, acid_dseq_t *dq)
+{
+    s->dseq = dq;
+    if (dq) {
+        acid_dseq_rewind(dq);
+    }
+}
+
+void acid_synth_dseq_run(acid_synth_t *s, int on)
+{
+    if (s->dseq) {
+        acid_dseq_run(s->dseq, on, !s->beat.stopped);
+    }
+}
+
 void acid_synth_midi(acid_synth_t *s, const acid_midi_event_t *ev)
 {
     switch (ev->type) {
@@ -1964,6 +1980,13 @@ void acid_synth_midi(acid_synth_t *s, const acid_midi_event_t *ev)
             }
             seq_notes(s, sev, nsev);
         }
+        if (s->dseq) {
+            acid_hit_t dhit[16];
+            int ndhit = acid_dseq_clock(s->dseq, beat_step, dhit);
+            for (int i = 0; i < ndhit; i++) {
+                drum_on(s, dhit[i].note, dhit[i].vel);
+            }
+        }
         break;
     }
     case ACID_MIDI_START:
@@ -1975,6 +1998,9 @@ void acid_synth_midi(acid_synth_t *s, const acid_midi_event_t *ev)
         acid_drummer_reset(&s->drummer);
         if (s->seq) {
             acid_seq_rewind(s->seq);
+        }
+        if (s->dseq) {
+            acid_dseq_rewind(s->dseq);
         }
         break;
     case ACID_MIDI_CONTINUE:
@@ -1993,6 +2019,9 @@ void acid_synth_midi(acid_synth_t *s, const acid_midi_event_t *ev)
                 acid_synth_seq_locks(s, k, NULL, 0, r);
             }
             acid_synth_seq_run(s, k, 0);
+        }
+        if (s->dseq) {
+            acid_dseq_run(s->dseq, 0, 0);
         }
         break;
 

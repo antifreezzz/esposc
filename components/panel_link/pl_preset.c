@@ -8,8 +8,38 @@
 #include "pl_pick.h"
 
 static const uint8_t PT_MAGIC[4] = {'P', 'T', '1', 1};
-static const uint8_t PJ_MAGIC[4] = {'P', 'J', '1', 1};
+static const uint8_t PJ_MAGIC[4] = {'P', 'J', '1', 2};
+static const uint8_t PJ_MAGIC_V1[4] = {'P', 'J', '1', 1};
 static const uint8_t KT_MAGIC[4] = {'K', 'T', '1', 1};
+
+// Прежний проект без секвенсера ударки: те же поля до crc32 подряд.
+typedef struct {
+    uint8_t magic[4];
+    uint8_t used;
+    uint8_t bpm;
+    uint8_t layer_route[2];
+    uint8_t raw[PL_PAGES][PL_KNOBS];
+    uint8_t reverb[PL_REVERB_KNOBS];
+    uint8_t pitch[PL_PITCH_KNOBS];
+    pl_target_t user0_t[PL_KNOBS][PL_TARGETS];
+    uint8_t user0_val[PL_KNOBS];
+    uint8_t mod_knob[PL_MOD_PAGES][PL_KNOBS];
+    pl_mod_target_t mod_t[PL_MOD_PAGES][PL_MOD_TARGETS];
+    pl_grids_pat_t gpat[PL_GRIDS_USER];
+    pl_seq_dump_t seq[PL_SEQ_SYNTHS];
+    pl_proj_lock_t seq_locks[PL_SEQ_SYNTHS][PL_SEQ_PATS][64];
+    uint8_t seq_nlocks[PL_SEQ_SYNTHS][PL_SEQ_PATS];
+    uint8_t scene_used;
+    uint8_t scene_knob[PL_SCENES][PL_PAGES][PL_KNOBS - 1];
+    uint8_t scene_user0[PL_SCENES][PL_KNOBS - 1];
+    uint32_t crc32;
+} pl_proj_blob_v1_t;
+
+_Static_assert(offsetof(pl_proj_blob_v1_t, crc32) == PL_PROJ_V1_CRC_OFF,
+               "v1 crc offset after the last common field");
+_Static_assert(offsetof(pl_proj_blob_t, dseq) <= PL_PROJ_V1_CRC_OFF &&
+                   PL_PROJ_V1_CRC_OFF - offsetof(pl_proj_blob_t, dseq) < 4,
+               "upgrade writes dseq over v1 padding and crc in place");
 
 enum {
     SYNC_IDLE = 0,
@@ -27,6 +57,10 @@ enum {
     SYNC_SEQ_ROW,
     SYNC_SEQ_CTRL,
     SYNC_SCENE,
+    SYNC_DSEQ_CFG,
+    SYNC_DSEQ_DRUM,
+    SYNC_DSEQ_ROW,
+    SYNC_DSEQ_CTRL,
     SYNC_END
 };
 
@@ -119,6 +153,24 @@ static void copy_seq_dump(pl_seq_dump_t *dst, const pl_seq_dump_t *src, int synt
     dst->bpm = src->bpm;
 }
 
+// Побайтовая нормализация секвенсера ударки: без мусора в выравнивании, CRC32 детерминирован.
+static void copy_dseq_dump(pl_dseq_dump_t *dst, const pl_dseq_dump_t *src)
+{
+    memset(dst, 0, sizeof *dst);
+    memcpy(dst->pat, src->pat, sizeof dst->pat);
+    for (int p = 0; p < PL_DSEQ_PATS; p++) {
+        dst->len[p] = src->len[p] >= 1 && src->len[p] <= PL_DSEQ_STEPS ? src->len[p] : 16;
+        dst->div[p] = src->div[p] < PL_DSEQ_DIVS ? src->div[p] : 0;
+        dst->swing[p] = src->swing[p] <= PL_DSEQ_SWING_MAX ? src->swing[p] : 0;
+    }
+    memcpy(dst->cell, src->cell, sizeof dst->cell);
+    for (int r = 0; r < PL_DSEQ_ROWS; r++) {
+        dst->rep[r] = src->rep[r] >= 1 && src->rep[r] <= 16 ? src->rep[r] : 1;
+    }
+    dst->run = src->run ? 1 : 0;
+    dst->edit = src->edit < PL_DSEQ_PATS ? src->edit : 0;
+}
+
 int pl_proj_capture(pl_proj_blob_t *out, const pl_model_t *m)
 {
     if (!out || !m || !m->have) {
@@ -159,6 +211,7 @@ int pl_proj_capture(pl_proj_blob_t *out, const pl_model_t *m)
     out->scene_used = m->scene.used;
     memcpy(out->scene_knob, m->scene_knob, sizeof out->scene_knob);
     memcpy(out->scene_user0, m->scene_user0, sizeof out->scene_user0);
+    copy_dseq_dump(&out->dseq, &m->dseq);
     out->crc32 = pl_crc32(out, offsetof(pl_proj_blob_t, crc32));
     return 1;
 }
@@ -169,6 +222,33 @@ int pl_proj_valid(const pl_proj_blob_t *b)
         return 0;
     }
     return pl_crc32(b, offsetof(pl_proj_blob_t, crc32)) == b->crc32;
+}
+
+int pl_proj_unpack(pl_proj_blob_t *b)
+{
+    if (!b) {
+        return 0;
+    }
+    if (memcmp(b->magic, PJ_MAGIC, sizeof PJ_MAGIC) == 0) {
+        return pl_proj_valid(b);
+    }
+    if (memcmp(b->magic, PJ_MAGIC_V1, sizeof PJ_MAGIC_V1) != 0) {
+        return 0;
+    }
+    const pl_proj_blob_v1_t *v1 = (const pl_proj_blob_v1_t *)b;
+    if (v1->used != 1 || pl_crc32(v1, offsetof(pl_proj_blob_v1_t, crc32)) != v1->crc32) {
+        return 0;
+    }
+    memset((uint8_t *)b + offsetof(pl_proj_blob_t, dseq), 0,
+           offsetof(pl_proj_blob_t, crc32) - offsetof(pl_proj_blob_t, dseq));
+    for (int p = 0; p < PL_DSEQ_PATS; p++) {
+        b->dseq.len[p] = 16;
+    }
+    memset(b->dseq.cell, PL_SEQ_EMPTY, sizeof b->dseq.cell);
+    memset(b->dseq.rep, 1, sizeof b->dseq.rep);
+    memcpy(b->magic, PJ_MAGIC, sizeof PJ_MAGIC);
+    b->crc32 = pl_crc32(b, offsetof(pl_proj_blob_t, crc32));
+    return 1;
 }
 
 void pl_proj_init_model(pl_model_t *m)
@@ -197,6 +277,7 @@ void pl_proj_init_model(pl_model_t *m)
     m->user_have = 1;
     m->mod_have = (1 << PL_MOD_PAGES) - 1;
     m->seq_have = (1 << PL_SEQ_SYNTHS) - 1;
+    m->dseq_have = 1;
     m->gpat_have = (1 << PL_GRIDS_USER) - 1;
 
     m->raw[PL_PAGE_SYNTH1 + 1][1] = 11;
@@ -257,8 +338,10 @@ int pl_proj_apply_model(pl_model_t *m, const pl_proj_blob_t *b)
     }
     m->scene.used = b->scene_used;
     m->scene_data_have = b->scene_used;
-    memcpy(m->scene_knob, b->scene_knob, sizeof b->scene_knob);
-    memcpy(m->scene_user0, b->scene_user0, sizeof b->scene_user0);
+    memcpy(m->scene_knob, b->scene_knob, sizeof m->scene_knob);
+    memcpy(m->scene_user0, b->scene_user0, sizeof m->scene_user0);
+    copy_dseq_dump(&m->dseq, &b->dseq);
+    m->dseq_have = 1;
     return 1;
 }
 
@@ -514,9 +597,106 @@ static int step_scene(pl_proj_sync_t *s, pl_proj_emit_fn emit, void *ctx)
         sent = 1;
     }
     if (++s->i >= PL_SCENES) {
-        s->stage = SYNC_END;
+        s->stage = SYNC_DSEQ_CFG;
+        s->i = s->j = s->k = s->sub = 0;
     }
     return sent;
+}
+
+static int step_dseq_cfg(pl_proj_sync_t *s, pl_proj_emit_fn emit, void *ctx)
+{
+    if (s->i >= PL_DSEQ_PATS) {
+        s->stage = SYNC_DSEQ_DRUM;
+        s->i = s->j = 0;
+        return 0;
+    }
+    int sent = 0;
+    const pl_dseq_dump_t *d = &s->blob->dseq;
+    int p = s->i;
+    if (d->len[p] != 16 || d->div[p] != 0 || d->swing[p] != 0) {
+        uint8_t b[5] = {PL_SEQ_KEEP, d->edit, (uint8_t)p, d->len[p],
+                        (uint8_t)((d->div[p] & 0x0F) | ((d->swing[p] & 0x03) << 4))};
+        emit(PL_DSEQ_CTRL, b, sizeof b, ctx);
+        sent = 1;
+    }
+    if (++s->i >= PL_DSEQ_PATS) {
+        s->stage = SYNC_DSEQ_DRUM;
+        s->i = s->j = 0;
+    }
+    return sent;
+}
+
+static int dseq_drum_nonempty(const pl_dseq_dump_t *d, int pat, int drum)
+{
+    for (int st = 0; st < PL_DSEQ_STEPS; st++) {
+        if (d->pat[pat][drum][st] != 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int step_dseq_drum(pl_proj_sync_t *s, pl_proj_emit_fn emit, void *ctx)
+{
+    if (s->i >= PL_DSEQ_PATS) {
+        s->stage = SYNC_DSEQ_ROW;
+        s->i = 0;
+        return 0;
+    }
+    int sent = 0;
+    const pl_dseq_dump_t *d = &s->blob->dseq;
+    if (dseq_drum_nonempty(d, s->i, s->j)) {
+        pl_dseq_pat_drum_t f = {.pat = (uint8_t)s->i, .drum = (uint8_t)s->j};
+        memcpy(f.steps, d->pat[s->i][s->j], PL_DSEQ_STEPS);
+        emit(PL_DSEQ_PAT_DRUM, &f, sizeof f, ctx);
+        sent = 1;
+    }
+    if (++s->j >= PL_DSEQ_DRUMS) {
+        s->j = 0;
+        if (++s->i >= PL_DSEQ_PATS) {
+            s->stage = SYNC_DSEQ_ROW;
+            s->i = 0;
+        }
+    }
+    return sent;
+}
+
+static int step_dseq_row(pl_proj_sync_t *s, pl_proj_emit_fn emit, void *ctx)
+{
+    if (s->i >= PL_DSEQ_ROWS) {
+        s->stage = SYNC_DSEQ_CTRL;
+        s->i = 0;
+        return 0;
+    }
+    int sent = 0;
+    const pl_dseq_dump_t *d = &s->blob->dseq;
+    int row = s->i;
+    int nonempty = d->rep[row] != 1;
+    for (int c = 0; !nonempty && c < PL_DSEQ_CELLS; c++) {
+        nonempty = d->cell[row][c] != PL_SEQ_EMPTY;
+    }
+    if (nonempty) {
+        uint8_t b[2 + PL_DSEQ_CELLS];
+        b[0] = (uint8_t)row;
+        memcpy(b + 1, d->cell[row], PL_DSEQ_CELLS);
+        b[1 + PL_DSEQ_CELLS] = d->rep[row];
+        emit(PL_DSEQ_ROW, b, sizeof b, ctx);
+        sent = 1;
+    }
+    if (++s->i >= PL_DSEQ_ROWS) {
+        s->stage = SYNC_DSEQ_CTRL;
+        s->i = 0;
+    }
+    return sent;
+}
+
+static int step_dseq_ctrl(pl_proj_sync_t *s, pl_proj_emit_fn emit, void *ctx)
+{
+    const pl_dseq_dump_t *d = &s->blob->dseq;
+    uint8_t b[5] = {(uint8_t)(d->run ? 1 : 0), d->edit, 0, 0, 0};
+    emit(PL_DSEQ_CTRL, b, sizeof b, ctx);
+    s->stage = SYNC_END;
+    return 1;
 }
 
 void pl_proj_sync_start(pl_proj_sync_t *s, const pl_proj_blob_t *blob)
@@ -584,6 +764,10 @@ int pl_proj_sync_step(pl_proj_sync_t *s, pl_proj_emit_fn emit, void *ctx)
         case SYNC_SEQ_ROW:   sent += step_seq_row(s, emit, ctx); break;
         case SYNC_SEQ_CTRL:  sent += step_seq_ctrl(s, emit, ctx); break;
         case SYNC_SCENE:     sent += step_scene(s, emit, ctx); break;
+        case SYNC_DSEQ_CFG:  sent += step_dseq_cfg(s, emit, ctx); break;
+        case SYNC_DSEQ_DRUM: sent += step_dseq_drum(s, emit, ctx); break;
+        case SYNC_DSEQ_ROW:  sent += step_dseq_row(s, emit, ctx); break;
+        case SYNC_DSEQ_CTRL: sent += step_dseq_ctrl(s, emit, ctx); break;
         default: s->stage = SYNC_END; break;
         }
     }

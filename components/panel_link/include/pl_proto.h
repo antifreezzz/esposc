@@ -89,6 +89,12 @@ enum {
     PL_SEQ_HOLD = 38,    // 3 байта: synth, pat, step (panel -> synth, synth == 0xFF - отпустить)
     PL_SCENE_DATA = 40,  // обе стороны: полные данные одной сцены (pl_scene_data_t)
     PL_PROJ_CTL = 41,    // панель -> синт: инициализация или границы пакета проекта (PL_PROJ_*)
+    PL_DSEQ_META = 42,     // синт -> панель: метаданные 8-дорожечного секвенсера ударки (pl_dseq_meta_t)
+    PL_DSEQ_PAT_DRUM = 43, // обе стороны: шаги одного барабана в паттерне (pl_dseq_pat_drum_t)
+    PL_DSEQ_STEP = 44,     // панель -> синт: {pat, drum, step, val}
+    PL_DSEQ_CTRL = 45,     // панель -> синт: {run, edit, pat, len, div_swing}
+    PL_DSEQ_ROW = 46,      // панель -> синт: {row, cell[8], rep}
+    PL_DSEQ_POS = 47,      // синт -> панель: позиция игры (pl_dseq_pos_t)
 };
 
 #define PL_SCENES 8
@@ -146,6 +152,65 @@ typedef struct {
 typedef struct {
     uint8_t synth, pat, step, row, cell, n, run, bpm; // n - проход строки; bpm - темп, по которому идём
 } pl_seq_pos_t;
+
+// 8-дорожечный секвенсер ударки: порядок как у pl_drum.h (KICK, SNARE, CLAP, HATS, CYM, TOMS, RIM, BELL).
+#define PL_DSEQ_DRUMS 8
+#define PL_DSEQ_PATS 8
+#define PL_DSEQ_STEPS 32
+#define PL_DSEQ_ROWS 8
+#define PL_DSEQ_CELLS 8
+#define PL_DSEQ_SWING_MAX 3
+#define PL_DSEQ_DIVS 6
+#define PL_DSEQ_DIV_16 0
+#define PL_DSEQ_DIV_8T 5
+// Байт шага: 0-1 уровень (OFF, GHOST, HIT, ACCENT), 2-4 вариант барабана, 5-6 дробь (1, 2 или 3 удара).
+#define PL_DSEQ_OFF 0
+#define PL_DSEQ_GHOST 1
+#define PL_DSEQ_HIT 2
+#define PL_DSEQ_ACCENT 3
+enum { PL_DSEQ_HAT_CLOSED = 0, PL_DSEQ_HAT_OPEN = 1, PL_DSEQ_HAT_MIX = 2 };
+enum { PL_DSEQ_TIME_HAT = 0, PL_DSEQ_TIME_RIDE = 1 };
+#define PL_DSEQ_HAT_SUB_CLOSED 0
+#define PL_DSEQ_HAT_SUB_OPEN 1
+#define PL_DSEQ_HAT_SUB_PEDAL 2
+#define PL_DSEQ_CYM_SUB_RIDE 0
+#define PL_DSEQ_CYM_SUB_BELL 1
+#define PL_DSEQ_CYM_SUB_CRASH 2
+#define pl_dseq_step_lv(v) ((int)((v) & 0x03))
+#define pl_dseq_step_sub(v) ((int)(((v) >> 2) & 0x07))
+#define pl_dseq_step_roll(v) ((int)(((v) >> 5) & 0x03))
+static inline uint8_t pl_dseq_make_step(int lv, int sub, int roll)
+{
+    return (uint8_t)((lv & 0x03) | ((sub & 0x07) << 2) | ((roll & 0x03) << 5));
+}
+
+typedef struct {
+    uint8_t len[PL_DSEQ_PATS];
+    uint8_t div[PL_DSEQ_PATS];
+    uint8_t swing[PL_DSEQ_PATS];
+    uint8_t cell[PL_DSEQ_ROWS][PL_DSEQ_CELLS];
+    uint8_t rep[PL_DSEQ_ROWS];
+    uint8_t run, edit;
+} pl_dseq_meta_t; // 98 байт
+
+typedef struct {
+    uint8_t pat, drum;
+    uint8_t steps[PL_DSEQ_STEPS];
+} pl_dseq_pat_drum_t; // 34 байта
+
+typedef struct {
+    uint8_t pat, step, row, cell, n, run;
+} pl_dseq_pos_t; // 6 байт
+
+typedef struct {
+    uint8_t pat[PL_DSEQ_PATS][PL_DSEQ_DRUMS][PL_DSEQ_STEPS];
+    uint8_t len[PL_DSEQ_PATS];
+    uint8_t div[PL_DSEQ_PATS];
+    uint8_t swing[PL_DSEQ_PATS];
+    uint8_t cell[PL_DSEQ_ROWS][PL_DSEQ_CELLS];
+    uint8_t rep[PL_DSEQ_ROWS];
+    uint8_t run, edit;
+} pl_dseq_dump_t; // 2146 байт
 
 // Таблица чашки (256 x int16, little-endian) в 4 кадрах по 64 точки: номер таблицы + точки; в последнем ещё
 // 6 модуляций, счётчик прыжков и флаги. Нагрузка кадра не больше 255 байт, вся таблица - 512.

@@ -47,6 +47,9 @@ typedef struct {
     uint8_t seq_has_lock[PL_SEQ_SYNTHS][PL_SEQ_PATS][PL_SEQ_STEPS];
     uint16_t seq_lock_mask[PL_SEQ_SYNTHS][PL_SEQ_PATS][PL_SEQ_STEPS];
     int seq_have; // бит синта: дамп пришёл
+    pl_dseq_dump_t dseq; // секвенсер ударки: копия с синта и свои правки
+    pl_dseq_pos_t dseq_pos;
+    int dseq_have; // метаданные пришли
     pl_grids_pat_t gpat[PL_GRIDS_USER]; // свои рисунки Grids: копия с синта и свои правки
     int gpat_have;                      // бит слота: рисунок пришёл
     // Модуляторы 0..3 (страницы 23..26): ручки с энкодера 0, цели, подхват BSP, последний выход out (int8, -127..127).
@@ -100,3 +103,10 @@ int pl_model_layer_route(pl_model_t *m, int layer_idx, int route);
 int pl_model_seq_lock_value(const pl_model_t *m, int synth, int pat, int step, int enc);
 
 int pl_model_seq_copy_steps(pl_model_t *m, int synth, int pat, int src, int dst, int count);
+
+// Правки секвенсера ударки с панели: сразу в модели. 1 - принято, 0 - метаданных ещё нет или вне диапазона.
+int pl_model_dseq_step(pl_model_t *m, int pat, int drum, int step, uint8_t v);
+int pl_model_dseq_pat_drum(pl_model_t *m, int pat, int drum, const uint8_t steps[PL_DSEQ_STEPS]);
+int pl_model_dseq_cfg(pl_model_t *m, int pat, int len, int div, int swing);
+int pl_model_dseq_ctrl(pl_model_t *m, int run, int edit); // run PL_SEQ_KEEP - как есть
+int pl_model_dseq_row(pl_model_t *m, int row, const uint8_t cell[PL_DSEQ_CELLS], int rep);

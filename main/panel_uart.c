@@ -42,6 +42,22 @@ _Static_assert(ACID_PAGE_MOD1 == PL_PAGE_MOD1 && ACID_BSP_MOD_FIRST == PL_BSP_MO
                    ACID_SHAPE_ENV == PL_MOD_SHAPE_ENV,
                "modulator numbers shared by synth and panel");
 _Static_assert((int)PL_ROUTES == (int)ACID_ROUTES, "routes");
+_Static_assert(ACID_DSEQ_DRUMS == PL_DSEQ_DRUMS && ACID_DSEQ_PATS == PL_DSEQ_PATS &&
+                   ACID_DSEQ_STEPS == PL_DSEQ_STEPS && ACID_DSEQ_ROWS == PL_DSEQ_ROWS &&
+                   ACID_DSEQ_CELLS == PL_DSEQ_CELLS && ACID_DSEQ_SWING_MAX == PL_DSEQ_SWING_MAX &&
+                   ACID_DSEQ_OFF == PL_DSEQ_OFF && ACID_DSEQ_GHOST == PL_DSEQ_GHOST &&
+                   ACID_DSEQ_HIT == PL_DSEQ_HIT && ACID_DSEQ_ACCENT == PL_DSEQ_ACCENT,
+               "drum step sequencer constants shared by synth and panel");
+_Static_assert(acid_dseq_step_lv(0xE5) == pl_dseq_step_lv(0xE5) &&
+                   acid_dseq_step_sub(0xE5) == pl_dseq_step_sub(0xE5) &&
+                   acid_dseq_step_roll(0xE5) == pl_dseq_step_roll(0xE5),
+               "drum step byte format shared by synth and panel");
+_Static_assert(ACID_DSEQ_DIVS == PL_DSEQ_DIVS && ACID_DSEQ_DIV_16 == PL_DSEQ_DIV_16 &&
+                   ACID_DSEQ_DIV_8T == PL_DSEQ_DIV_8T,
+               "drum sequencer dividers");
+_Static_assert(ACID_SEQ_DIV_16 == PL_DSEQ_DIV_16 && ACID_SEQ_DIV_8T == PL_DSEQ_DIV_8T &&
+                   ACID_SEQ_DIVS == PL_DSEQ_DIVS,
+               "grids stamping dividers shared with acid_seq");
 
 
 _Static_assert(sizeof(pl_grids_pat_frame_t) == 3 + PL_GRIDS_PARTS * PL_GRIDS_STEPS && ACID_BEAT_STEPS * 2 == PL_GRIDS_STEPS,
@@ -55,12 +71,19 @@ typedef struct {
     uint8_t type, p[PANEL_GRIDS_MAX];
 } grids_frame_t;
 
+typedef struct {
+    uint8_t type, p[PANEL_DSEQ_MAX];
+} dseq_frame_t;
+
 static QueueHandle_t s_set_q, s_knob_q, s_page_q, s_edit_q, s_mod_edit_q, s_scene_q, s_petri_q, s_seq_q, s_grids_q;
+static QueueHandle_t s_dseq_q, s_dseq_pat_q;
 static const pl_grids_pat_t *s_gpat;
 static const acid_seq_t *s_seq;
+static const acid_dseq_t *s_dseq;
 static const acid_mod_t *s_mod;
 static volatile int s_bsp_bpm;
 static volatile int s_seq_pos_due;
+static volatile int s_dseq_pos_due;
 static const volatile int *s_live;
 static volatile uint32_t s_petri_count;
 static const acid_synth_t *s_synth;
@@ -168,6 +191,32 @@ int panel_uart_receive_grids(uint8_t *type, uint8_t p[PANEL_GRIDS_MAX])
 void panel_uart_seq_pos_due(void)
 {
     s_seq_pos_due = 1;
+}
+
+void panel_uart_use_dseq(const acid_dseq_t *dq)
+{
+    s_dseq = dq;
+}
+
+void panel_uart_dseq_pos_due(void)
+{
+    s_dseq_pos_due = 1;
+}
+
+int panel_uart_receive_dseq(uint8_t *type, uint8_t p[PANEL_DSEQ_MAX])
+{
+    dseq_frame_t f;
+    if (!s_dseq_q || xQueueReceive(s_dseq_q, &f, 0) != pdTRUE) {
+        return 0;
+    }
+    *type = f.type;
+    memcpy(p, f.p, PANEL_DSEQ_MAX);
+    return 1;
+}
+
+int panel_uart_receive_dseq_pat(pl_dseq_pat_drum_t *out)
+{
+    return s_dseq_pat_q && xQueueReceive(s_dseq_pat_q, out, 0) == pdTRUE;
 }
 
 void panel_uart_set_bsp_bpm(int bpm)
@@ -415,6 +464,13 @@ static void link_task(void *arg)
                     grids_frame_t f = {.type = type};
                     memcpy(f.p, p, len);
                     xQueueSend(s_grids_q, &f, 0);
+                } else if ((type == PL_DSEQ_STEP || type == PL_DSEQ_CTRL || type == PL_DSEQ_ROW) &&
+                           len <= PANEL_DSEQ_MAX) {
+                    dseq_frame_t f = {.type = type};
+                    memcpy(f.p, p, len);
+                    xQueueSend(s_dseq_q, &f, 0);
+                } else if (type == PL_DSEQ_PAT_DRUM && len == sizeof(pl_dseq_pat_drum_t)) {
+                    xQueueSend(s_dseq_pat_q, p, 0);
                 } else if (type == PL_DEMO) {
                     s_demo_due = 1;
                 } else if (type == PL_MODE && len == 1) {
@@ -440,6 +496,8 @@ static void link_task(void *arg)
         static int s_lock_synth = -1;
         static int s_lock_pat = 0;
         static int s_lock_step = 0;
+        static int s_dseq_pat = -1;
+        static int s_dseq_drm = 0;
         if (s_snapshot_due) {
             s_snapshot_due = 0;
             send_snapshot();
@@ -449,6 +507,22 @@ static void link_task(void *arg)
             __atomic_fetch_or(&s_scene_data_due, s_scene->used, __ATOMIC_RELAXED);
             for (int k = 0; k < ACID_SEQ_SYNTHS; k++) {
                 send_seq_meta(k);
+            }
+            if (s_dseq) {
+                pl_dseq_meta_t meta;
+                meta.run = s_dseq->run;
+                meta.edit = s_dseq->edit;
+                memcpy(meta.len, s_dseq->len, sizeof meta.len);
+                memcpy(meta.div, s_dseq->div, sizeof meta.div);
+                memcpy(meta.swing, s_dseq->swing, sizeof meta.swing);
+                memcpy(meta.cell, s_dseq->cell, sizeof meta.cell);
+                memcpy(meta.rep, s_dseq->rep, sizeof meta.rep);
+                send(PL_DSEQ_META, &meta, sizeof meta);
+                s_dseq_pat = 0;
+                s_dseq_drm = 0;
+                s_dseq_pos_due = 1;
+            } else {
+                s_dseq_pat = -1;
             }
             for (int k = 0; k < 2; k++) {
                 uint8_t route_buf[2];
@@ -529,6 +603,34 @@ static void link_task(void *arg)
                 }
             }
         }
+        if (s_dseq && s_dseq_pat >= 0) {
+            int sent_pat = 0;
+            while (sent_pat < 4 && s_dseq_pat < PL_DSEQ_PATS) {
+                const uint8_t *steps = s_dseq->pat[s_dseq_pat][s_dseq_drm];
+                int nonempty = 0;
+                for (int st = 0; st < PL_DSEQ_STEPS; st++) {
+                    if (steps[st] != 0) {
+                        nonempty = 1;
+                        break;
+                    }
+                }
+                if (nonempty) {
+                    pl_dseq_pat_drum_t f;
+                    f.pat = (uint8_t)s_dseq_pat;
+                    f.drum = (uint8_t)s_dseq_drm;
+                    memcpy(f.steps, steps, PL_DSEQ_STEPS);
+                    send(PL_DSEQ_PAT_DRUM, &f, sizeof f);
+                    sent_pat++;
+                }
+                if (++s_dseq_drm >= PL_DSEQ_DRUMS) {
+                    s_dseq_drm = 0;
+                    if (++s_dseq_pat >= PL_DSEQ_PATS) {
+                        s_dseq_pat = -1;
+                        break;
+                    }
+                }
+            }
+        }
         for (int up = 0; up < ACID_USER_PAGES; up++) {
             if (due & (1u << up)) {
                 send_custom(up);
@@ -598,6 +700,18 @@ static void link_task(void *arg)
                 send(PL_SEQ_POS, &pos, sizeof pos);
             }
         }
+        static pl_dseq_pos_t dseq_pos_sent;
+        if (s_dseq_pos_due) {
+            s_dseq_pos_due = 0;
+            memset(&dseq_pos_sent, 0xFF, sizeof dseq_pos_sent); // такой позиции не бывает: уйдёт заново
+        }
+        if (s_dseq) {
+            pl_dseq_pos_t pos = {s_dseq->cur_pat, s_dseq->step, s_dseq->row, s_dseq->c, s_dseq->n, s_dseq->run};
+            if (memcmp(&pos, &dseq_pos_sent, sizeof pos) != 0) {
+                dseq_pos_sent = pos;
+                send(PL_DSEQ_POS, &pos, sizeof pos);
+            }
+        }
         acid_link_ev_t ev;
         while (xQueueReceive(s_knob_q, &ev, 0) == pdTRUE) {
             pl_knob_t k = {ev.page, ev.enc, ev.value, ev.src, ev.bsp_pos, ev.held};
@@ -643,8 +757,10 @@ esp_err_t panel_uart_start(const acid_synth_t *s, const acid_link_t *l, const ac
     s_seq_chunk_q = xQueueCreate(8, sizeof(pl_seq_chunk_t));
     s_scene_data_q = xQueueCreate(8, sizeof(pl_scene_data_t));
     s_proj_ctl_q = xQueueCreate(4, 1);
+    s_dseq_q = xQueueCreate(32, sizeof(dseq_frame_t));
+    s_dseq_pat_q = xQueueCreate(8, sizeof(pl_dseq_pat_drum_t));
     if (!s_set_q || !s_knob_q || !s_page_q || !s_edit_q || !s_mod_edit_q || !s_scene_q || !s_petri_q || !s_seq_q ||
-        !s_grids_q || !s_seq_chunk_q || !s_scene_data_q || !s_proj_ctl_q) {
+        !s_grids_q || !s_seq_chunk_q || !s_scene_data_q || !s_proj_ctl_q || !s_dseq_q || !s_dseq_pat_q) {
         return ESP_ERR_NO_MEM;
     }
     // Ниже slot1 и USB: связь с экраном подождёт, звук нет.

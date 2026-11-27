@@ -370,8 +370,34 @@ TEST(test_scene_data_and_proj_ctl)
     CHECK(frames == 0);
 }
 
+TEST(test_dseq_frames)
+{
+    CHECK(sizeof(pl_dseq_meta_t) == 98);
+    CHECK(sizeof(pl_dseq_pat_drum_t) == 34);
+    CHECK(sizeof(pl_dseq_pos_t) == 6);
+    CHECK(sizeof(pl_dseq_dump_t) == 2146);
+    static uint8_t pl[PL_PAYLOAD_MAX], f[PL_FRAME_MAX];
+    static const struct {
+        uint8_t type;
+        size_t len;
+    } T[] = {{PL_DSEQ_META, sizeof(pl_dseq_meta_t)}, {PL_DSEQ_PAT_DRUM, sizeof(pl_dseq_pat_drum_t)},
+             {PL_DSEQ_STEP, 4}, {PL_DSEQ_CTRL, 5}, {PL_DSEQ_ROW, 10}, {PL_DSEQ_POS, sizeof(pl_dseq_pos_t)}};
+    for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
+        start();
+        feed(f, pl_encode(T[i].type, pl, T[i].len, f));
+        CHECK(frames == 1 && got_type == T[i].type && got_len == T[i].len);
+        start();
+        feed(f, pl_encode(T[i].type, pl, T[i].len + 1, f));
+        CHECK(frames == 0);
+    }
+    CHECK(pl_dseq_step_lv(0xE5) == 1 && pl_dseq_step_sub(0xE5) == 1 && pl_dseq_step_roll(0xE5) == 3);
+    uint8_t v = pl_dseq_make_step(3, 5, 2);
+    CHECK(pl_dseq_step_lv(v) == 3 && pl_dseq_step_sub(v) == 5 && pl_dseq_step_roll(v) == 2);
+}
+
 int main(void)
 {
+    RUN(test_dseq_frames);
     RUN(test_scene_data_and_proj_ctl);
     RUN(test_grids_pat_frames);
     RUN(test_roundtrip);

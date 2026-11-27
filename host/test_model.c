@@ -636,8 +636,68 @@ TEST(test_scene_data_applied)
     CHECK(m.scene.used == 0 && m.scene_data_have == 0);
 }
 
+TEST(test_dseq_frame_applied_and_local)
+{
+    pl_model_t m;
+    pl_model_init(&m);
+    CHECK(m.dseq.len[0] == 16 && m.dseq.rep[0] == 1 && m.dseq.cell[0][0] == PL_SEQ_EMPTY);
+    CHECK(!m.dseq_have);
+    CHECK(pl_model_dseq_step(&m, 0, 0, 0, 2) == 0); // метаданных ещё нет
+
+    static pl_dseq_meta_t meta;
+    memset(&meta, 0, sizeof meta);
+    meta.len[0] = 24;
+    meta.div[0] = PL_DSEQ_DIV_8T;
+    meta.swing[0] = 2;
+    for (int p = 1; p < PL_DSEQ_PATS; p++) meta.len[p] = 16;
+    meta.cell[1][0] = 3;
+    meta.rep[1] = 4;
+    meta.run = 1;
+    meta.edit = 5;
+    pl_model_apply(&m, PL_DSEQ_META, (const uint8_t *)&meta, sizeof meta, 10);
+    CHECK(m.dseq_have && m.last_rx_ms == 10);
+    CHECK(m.dseq.len[0] == 24 && m.dseq.div[0] == PL_DSEQ_DIV_8T && m.dseq.swing[0] == 2);
+    CHECK(m.dseq.cell[1][0] == 3 && m.dseq.rep[1] == 4);
+    CHECK(m.dseq.run == 1 && m.dseq.edit == 5);
+
+    static pl_dseq_pat_drum_t f;
+    memset(&f, 0, sizeof f);
+    f.pat = 0;
+    f.drum = 1;
+    f.steps[5] = pl_dseq_make_step(PL_DSEQ_ACCENT, 2, 1);
+    pl_model_apply(&m, PL_DSEQ_PAT_DRUM, (const uint8_t *)&f, sizeof f, 11);
+    CHECK(m.dseq.pat[0][1][5] == pl_dseq_make_step(PL_DSEQ_ACCENT, 2, 1));
+    f.pat = PL_DSEQ_PATS;
+    pl_model_apply(&m, PL_DSEQ_PAT_DRUM, (const uint8_t *)&f, sizeof f, 12);
+    CHECK(m.last_rx_ms == 11);
+
+    static pl_dseq_pos_t pos = {2, 7, 1, 3, 0, 1};
+    pl_model_apply(&m, PL_DSEQ_POS, (const uint8_t *)&pos, sizeof pos, 13);
+    CHECK(m.dseq_pos.pat == 2 && m.dseq_pos.step == 7 && m.dseq_pos.cell == 3 && m.dseq.run == 1);
+
+    CHECK(pl_model_dseq_step(&m, 0, 2, 3, pl_dseq_make_step(PL_DSEQ_HIT, 0, 0)) == 1);
+    CHECK(m.dseq.pat[0][2][3] == pl_dseq_make_step(PL_DSEQ_HIT, 0, 0));
+    CHECK(pl_model_dseq_step(&m, PL_DSEQ_PATS, 0, 0, 2) == 0);
+    CHECK(pl_model_dseq_step(&m, 0, PL_DSEQ_DRUMS, 0, 2) == 0);
+    uint8_t steps[PL_DSEQ_STEPS];
+    memset(steps, 0, sizeof steps);
+    steps[0] = 3;
+    CHECK(pl_model_dseq_pat_drum(&m, 2, 4, steps) == 1 && m.dseq.pat[2][4][0] == 3);
+    CHECK(pl_model_dseq_pat_drum(&m, 2, PL_DSEQ_DRUMS, steps) == 0);
+    CHECK(pl_model_dseq_cfg(&m, 2, 12, PL_DSEQ_DIV_16, 1) == 1);
+    CHECK(m.dseq.len[2] == 12 && m.dseq.swing[2] == 1);
+    CHECK(pl_model_dseq_cfg(&m, 2, 0, 0, 0) == 0 && pl_model_dseq_cfg(&m, 2, 33, 0, 0) == 0);
+    CHECK(pl_model_dseq_ctrl(&m, 0, 4) == 1 && m.dseq.run == 0 && m.dseq.edit == 4);
+    CHECK(pl_model_dseq_ctrl(&m, PL_SEQ_KEEP, 6) == 1 && m.dseq.run == 0 && m.dseq.edit == 6);
+    uint8_t cells[PL_DSEQ_CELLS] = {1, PL_SEQ_EMPTY, PL_SEQ_EMPTY, PL_SEQ_EMPTY,
+                                    PL_SEQ_EMPTY, PL_SEQ_EMPTY, PL_SEQ_EMPTY, PL_SEQ_EMPTY};
+    CHECK(pl_model_dseq_row(&m, 0, cells, 2) == 1 && m.dseq.cell[0][0] == 1 && m.dseq.rep[0] == 2);
+    CHECK(pl_model_dseq_row(&m, PL_DSEQ_ROWS, cells, 1) == 0 && pl_model_dseq_row(&m, 0, cells, 0) == 0);
+}
+
 int main(void)
 {
+    RUN(test_dseq_frame_applied_and_local);
     RUN(test_scene_data_applied);
     RUN(test_panel_locks_copy_and_capacity);
     RUN(test_mod_frame_applied);

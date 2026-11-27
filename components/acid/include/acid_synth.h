@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include "acid_drive.h"
+#include "acid_dseq.h"
 #include "acid_drummer.h"
 #include "acid_drums.h"
 #include "acid_env.h"
@@ -205,6 +206,7 @@ typedef struct acid_synth {
     uint32_t grids_hits; // нот от Grids с init
     int grids_swing;     // свинг текущего шага: ручку SWING берём на границе шага, иначе шаг сыграл бы дважды или пропал
     acid_seq_t *seq;     // встроенный секвенсер (живёт вне синта), NULL - нет (демо, дрон)
+    acid_dseq_t *dseq;   // 8-дорожечный секвенсер ударки (живёт вне синта), NULL - нет
     uint32_t bsp_held[ACID_SEQ_SYNTHS][4]; // ноты, зажатые BSP на синтах 0..3 (бит ноты): общую ноту отпускает последний
     uint8_t layer_route[ACID_SLOTS];      // режим маршрутизации голосов layer[0] и layer[1]
     uint8_t duo_rr[ACID_SLOTS];           // счётчик round-robin для DUO S1 / S2
@@ -304,6 +306,10 @@ void acid_synth_use_grids(acid_synth_t *s, const pl_grids_pat_t *user);
 void acid_synth_use_seq(acid_synth_t *s, acid_seq_t *q);
 // ▶/■ секвенсера синта (0 или 1) с панели; стоп сразу отпускает его ноту.
 void acid_synth_seq_run(acid_synth_t *s, int synth, int on);
+// Секвенсер ударки: играет с тика клока в фазе событий. NULL - отключить. Позиция с начала песни.
+void acid_synth_use_dseq(acid_synth_t *s, acid_dseq_t *dq);
+// ▶/■ секвенсера ударки (0 или 1) с панели.
+void acid_synth_dseq_run(acid_synth_t *s, int on);
 // Событие MIDI (от BSP или демо): синт 1 канал 5, синт 2 канал 6, барабаны канал 2, CC с любого.
 void acid_synth_midi(acid_synth_t *s, const acid_midi_event_t *ev);
 // Ручка любой страницы как CC энкодера на ней, страницу BSP не меняет. enc с 0 (0 - энкодер 1, страница; игнор).

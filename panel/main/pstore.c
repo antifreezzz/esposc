@@ -51,7 +51,7 @@ void pstore_init(void)
     }
     for (int i = 0; i < PL_PROJ_SLOTS; i++) {
         uint32_t off = PROJ_AREA_OFF + (uint32_t)i * PROJ_SLOT_STRIDE;
-        if (esp_partition_read(s_part, off, s_stage, sizeof *s_stage) == ESP_OK && pl_proj_valid(s_stage)) {
+        if (esp_partition_read(s_part, off, s_stage, sizeof *s_stage) == ESP_OK && pl_proj_unpack(s_stage)) {
             s_proj_used[i] = 1;
             s_proj_bpm[i] = s_stage->bpm;
         }
@@ -158,7 +158,7 @@ const pl_proj_blob_t *pstore_proj_stage(int slot)
         return NULL;
     }
     uint32_t off = PROJ_AREA_OFF + (uint32_t)slot * PROJ_SLOT_STRIDE;
-    if (esp_partition_read(s_part, off, s_stage, sizeof *s_stage) != ESP_OK || !pl_proj_valid(s_stage)) {
+    if (esp_partition_read(s_part, off, s_stage, sizeof *s_stage) != ESP_OK || !pl_proj_unpack(s_stage)) {
         s_proj_used[slot] = 0;
         s_rev++;
         return NULL;

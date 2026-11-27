@@ -5,6 +5,9 @@
 #include <string.h>
 
 _Static_assert(sizeof(pl_scene_data_t) <= PL_PAYLOAD_MAX, "scene data frame > 255");
+_Static_assert(sizeof(pl_dseq_meta_t) <= PL_PAYLOAD_MAX, "dseq meta frame > 255");
+_Static_assert(sizeof(pl_dseq_pat_drum_t) <= PL_PAYLOAD_MAX, "dseq pattern frame > 255");
+_Static_assert(sizeof(pl_dseq_pos_t) <= PL_PAYLOAD_MAX, "dseq position frame > 255");
 
 static uint8_t crc8(uint8_t c, const uint8_t *p, size_t n)
 {
@@ -78,6 +81,12 @@ static int payload_len(uint8_t type)
     case PL_SEQ_COPY: return 4;
     case PL_SCENE_DATA: return (int)sizeof(pl_scene_data_t);
     case PL_PROJ_CTL: return 1;
+    case PL_DSEQ_META: return (int)sizeof(pl_dseq_meta_t);
+    case PL_DSEQ_PAT_DRUM: return (int)sizeof(pl_dseq_pat_drum_t);
+    case PL_DSEQ_STEP: return 4;
+    case PL_DSEQ_CTRL: return 5;
+    case PL_DSEQ_ROW: return 2 + PL_DSEQ_CELLS;
+    case PL_DSEQ_POS: return (int)sizeof(pl_dseq_pos_t);
     default: return -1;
     }
 }

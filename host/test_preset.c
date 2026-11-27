@@ -9,6 +9,7 @@
 #include "pl_preset.h"
 #include "test.h"
 
+#include <stddef.h>
 #include <string.h>
 
 typedef struct {
@@ -17,6 +18,7 @@ typedef struct {
     acid_custom_t custom;
     acid_scene_t scene;
     acid_seq_t seq;
+    acid_dseq_t dseq;
     acid_mod_t mod;
     pl_grids_pat_t gpat[PL_GRIDS_USER];
     int n_steps;
@@ -30,9 +32,11 @@ static void reset_live(harness_t *h)
     acid_custom_init(&h->custom);
     acid_scene_init(&h->scene);
     acid_seq_init(&h->seq);
+    acid_dseq_init(&h->dseq);
     acid_mod_init(&h->mod, 96.0f / 48000.0f);
     pl_grids_user_init(h->gpat);
     acid_synth_use_seq(&h->synth, &h->seq);
+    acid_synth_use_dseq(&h->synth, &h->dseq);
     acid_synth_use_grids(&h->synth, h->gpat);
     acid_link_init(&h->link);
     acid_link_use_custom(&h->link, &h->custom);
@@ -139,6 +143,26 @@ static void feed_frame(harness_t *h, uint8_t type, const uint8_t *p, size_t len)
             if (p[1] != PL_SEQ_KEEP) {
                 acid_synth_seq_run(&h->synth, p[0], p[1]);
             }
+        }
+        break;
+    case PL_DSEQ_STEP:
+        if (len == 4) acid_dseq_set_step(&h->dseq, p[0], p[1], p[2], p[3]);
+        break;
+    case PL_DSEQ_PAT_DRUM:
+        if (len == sizeof(pl_dseq_pat_drum_t)) {
+            pl_dseq_pat_drum_t f;
+            memcpy(&f, p, sizeof f);
+            acid_dseq_set_pat_drum(&h->dseq, f.pat, f.drum, f.steps);
+        }
+        break;
+    case PL_DSEQ_ROW:
+        if (len == 2 + PL_DSEQ_CELLS) acid_dseq_set_row(&h->dseq, p[0], p + 1, p[1 + PL_DSEQ_CELLS]);
+        break;
+    case PL_DSEQ_CTRL:
+        if (len == 5) {
+            if (p[3] > 0) acid_dseq_set_cfg(&h->dseq, p[2], p[3], p[4] & 0x0F, (p[4] >> 4) & 0x03);
+            acid_dseq_set_edit(&h->dseq, p[1]);
+            if (p[0] != PL_SEQ_KEEP) acid_dseq_run(&h->dseq, p[0] ? 1 : 0, 0);
         }
         break;
     case PL_SCENE_DATA:
@@ -254,6 +278,14 @@ TEST(test_proj_blob_roundtrip_and_init)
     src.scene.used = 1u << 1;
     src.scene_knob[1][8][3] = 55;
     src.scene_user0[1][2] = 66;
+    src.dseq.len[3] = 12;
+    src.dseq.div[3] = ACID_SEQ_DIV_8T;
+    src.dseq.swing[3] = 2;
+    src.dseq.pat[3][7][2] = pl_dseq_make_step(PL_DSEQ_ACCENT, 1, 2);
+    src.dseq.cell[4][5] = 3;
+    src.dseq.rep[4] = 2;
+    src.dseq.run = 1;
+    src.dseq.edit = 3;
 
     CHECK(pl_proj_capture(&blob, &src));
     CHECK(pl_proj_valid(&blob));
@@ -275,6 +307,9 @@ TEST(test_proj_blob_roundtrip_and_init)
     CHECK(dst.seq[0].bpm == 138 && dst.seq[2].pat[0][1] == (5 | PL_SEQ_ACC) && dst.seq[2].run == 1);
     CHECK(pl_model_seq_lock_value(&dst, 2, 0, 1, 2) == 100);
     CHECK(dst.scene.used == (1u << 1) && dst.scene_knob[1][8][3] == 55 && dst.scene_user0[1][2] == 66);
+    CHECK(dst.dseq_have && dst.dseq.len[3] == 12 && dst.dseq.div[3] == ACID_SEQ_DIV_8T && dst.dseq.swing[3] == 2);
+    CHECK(dst.dseq.pat[3][7][2] == pl_dseq_make_step(PL_DSEQ_ACCENT, 1, 2));
+    CHECK(dst.dseq.cell[4][5] == 3 && dst.dseq.rep[4] == 2 && dst.dseq.run == 1 && dst.dseq.edit == 3);
 
     pl_proj_init_model(&dst);
     CHECK(dst.have);
@@ -282,6 +317,7 @@ TEST(test_proj_blob_roundtrip_and_init)
     CHECK(dst.layer_route[0] == 0 && dst.layer_route[1] == 1);
     CHECK(dst.scene.used == 0);
     CHECK(dst.seq[0].bpm == 120 && dst.seq[2].run == 0);
+    CHECK(dst.dseq_have && dst.dseq.len[0] == 16 && dst.dseq.run == 0 && dst.dseq.cell[0][0] == PL_SEQ_EMPTY);
 }
 
 TEST(test_proj_sync_end_to_end_live_synth)
@@ -359,6 +395,17 @@ TEST(test_proj_sync_end_to_end_live_synth)
     src.seq[2].len[0] = 96;
     src.seq[2].run = 1;
     pl_model_seq_lock(&src, 0, 1, 0, 2, 105);
+
+    // Секвенсер ударки
+    src.dseq.len[1] = 24;
+    src.dseq.div[1] = ACID_SEQ_DIV_8T;
+    src.dseq.swing[1] = 2;
+    src.dseq.pat[1][0][0] = pl_dseq_make_step(PL_DSEQ_ACCENT, 0, 1);
+    src.dseq.pat[1][3][5] = pl_dseq_make_step(PL_DSEQ_HIT, 1, 0);
+    src.dseq.cell[2][0] = 1;
+    src.dseq.rep[2] = 3;
+    src.dseq.run = 1;
+    src.dseq.edit = 1;
 
     // Сцена 1
     src.scene.used = 1u << 1;
@@ -441,6 +488,12 @@ TEST(test_proj_sync_end_to_end_live_synth)
     CHECK(live.seq.t[2].pat[0][70] == (7 | ACID_SEQ_UP) && live.seq.t[2].len[0] == 96 && live.seq.t[2].run == 1);
     acid_seq_lock_t locks[ACID_SEQ_LOCKS_PER_STEP];
     CHECK(acid_seq_step_locks(&live.seq, 0, 1, 0, locks) == 1 && locks[0].enc == 2 && locks[0].val == 105);
+
+    CHECK(live.dseq.len[1] == 24 && live.dseq.div[1] == ACID_SEQ_DIV_8T && live.dseq.swing[1] == 2);
+    CHECK(live.dseq.pat[1][0][0] == pl_dseq_make_step(PL_DSEQ_ACCENT, 0, 1));
+    CHECK(live.dseq.pat[1][3][5] == pl_dseq_make_step(PL_DSEQ_HIT, 1, 0));
+    CHECK(live.dseq.cell[2][0] == 1 && live.dseq.rep[2] == 3);
+    CHECK(live.dseq.run == 1 && live.dseq.edit == 1);
 
     CHECK((live.scene.used & (1u << 1)) != 0);
     CHECK(live.scene.knob[1][6][1] == 4 && live.scene.knob[1][6][2] == 77);
@@ -578,8 +631,48 @@ TEST(test_kit_sync_live_keeps_modulation)
     CHECK(live.mod.m[0].t[1].page == 3 && live.mod.m[0].t[1].enc == 2);
 }
 
+TEST(test_proj_v1_upgrade)
+{
+    static pl_model_t m;
+    static pl_proj_blob_t v2;
+    pl_model_init(&m);
+    m.have = 1;
+    m.raw[0][1] = 111;
+    m.raw[PL_PAGE_SYNTH1][2] = 73;
+    m.reverb[3] = 91;
+    CHECK(pl_proj_capture(&v2, &m));
+    CHECK(pl_proj_valid(&v2));
+
+    static uint8_t buf[sizeof(pl_proj_blob_t)];
+    const size_t cut = offsetof(pl_proj_blob_t, dseq); // общие поля кончаются здесь
+    memset(buf, 0, sizeof buf);
+    memcpy(buf, &v2, cut);
+    memcpy(buf, "PJ1\x01", 4);
+    uint32_t crc = pl_crc32(buf, PL_PROJ_V1_CRC_OFF); // у прежнего проекта crc32 выровнен на 4
+    memcpy(buf + PL_PROJ_V1_CRC_OFF, &crc, sizeof crc);
+
+    static uint8_t bad[sizeof(pl_proj_blob_t)];
+    memcpy(bad, buf, sizeof bad);
+    bad[5] ^= 0x01; // испортили байт bpm: crc прежнего не сойдётся
+    CHECK(!pl_proj_unpack((pl_proj_blob_t *)bad));
+
+    pl_proj_blob_t *b = (pl_proj_blob_t *)buf;
+    CHECK(pl_proj_unpack(b));
+    CHECK(memcmp(b->magic, "PJ1\x02", 4) == 0);
+    CHECK(b->raw[0][1] == 111 && b->raw[PL_PAGE_SYNTH1][2] == 73 && b->reverb[2] == 91);
+    CHECK(b->dseq.len[0] == 16 && b->dseq.run == 0 && b->dseq.edit == 0);
+    CHECK(b->dseq.cell[0][0] == PL_SEQ_EMPTY && b->dseq.rep[0] == 1);
+    CHECK(pl_proj_valid(b));
+
+    static pl_model_t dst;
+    pl_model_init(&dst);
+    CHECK(pl_proj_apply_model(&dst, b));
+    CHECK(dst.raw[0][1] == 111 && dst.dseq_have && dst.dseq.len[0] == 16);
+}
+
 int main(void)
 {
+    RUN(test_proj_v1_upgrade);
     RUN(test_patch_capture_validate_and_cross_voice);
     RUN(test_proj_blob_roundtrip_and_init);
     RUN(test_proj_sync_end_to_end_live_synth);

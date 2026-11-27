@@ -33,7 +33,7 @@ typedef struct {
 } pl_proj_lock_t;
 
 typedef struct {
-    uint8_t magic[4]; // {'P','J','1',1}
+    uint8_t magic[4]; // {'P','J','1',2}
     uint8_t used;     // 1 - занят
     uint8_t bpm;
     uint8_t layer_route[2];
@@ -51,11 +51,16 @@ typedef struct {
     uint8_t scene_used;
     uint8_t scene_knob[PL_SCENES][PL_PAGES][PL_KNOBS - 1];
     uint8_t scene_user0[PL_SCENES][PL_KNOBS - 1];
+    pl_dseq_dump_t dseq;
     uint32_t crc32;
 } pl_proj_blob_t;
 
 int pl_proj_capture(pl_proj_blob_t *out, const pl_model_t *m);
 int pl_proj_valid(const pl_proj_blob_t *b);
+// Проект в нынешнем формате; старый PJ1\x01 поднимается на месте до PJ1\x02 (dseq пустой). 1 - годен.
+int pl_proj_unpack(pl_proj_blob_t *b);
+// Где у прежнего PJ1\x01 лежал crc32: поля кончаются там, где начинается dseq, и crc выровнен на 4.
+#define PL_PROJ_V1_CRC_OFF (((offsetof(pl_proj_blob_t, dseq) + 3u) / 4u) * 4u)
 int pl_proj_apply_model(pl_model_t *m, const pl_proj_blob_t *b);
 void pl_proj_init_model(pl_model_t *m);
 
