@@ -31,7 +31,9 @@ int pl_ia_group_on(int group); // 0 - нет такой группы (кнопк
 int pl_ia_tabs(int group);     // число вкладок, 0 - группа из одного экрана
 const pl_tab_t *pl_ia_tab(int group, int tab); // NULL - нет такой
 // Где живёт страница page (внутренний номер): 1 - нашлась. Своя страница - вкладка USER.
-int pl_ia_find(int page, int *group, int *tab);
+// enc - энкодер BSP (с 1) или -1, если его нет: для страниц барабанов 1..5 он выбирает барабан.
+// drum - PL_DRUM_* для этих страниц, иначе -1 (можно передать NULL).
+int pl_ia_find(int page, int enc, int *group, int *tab, int *drum);
 // Номер вкладки на экране BSP, -1 - нет; user - какая своя страница открыта (0..5), для остальных не важен.
 int pl_ia_tab_bsp(int group, int tab, int user);
 

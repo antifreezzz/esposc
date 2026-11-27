@@ -111,12 +111,13 @@ TEST(test_tab_tap)
     CHECK(pl_nav_tab_tap(PL_GRP_V1, 200, 60, 200, 60) == 2);
     CHECK(pl_nav_tab_tap(PL_GRP_V1, 300, 60, 300, 60) == -1); // правее вкладок - действие
     CHECK(pl_nav_tab_tap(PL_GRP_V1, 10, 60, 10, 100) == -1);
-    CHECK(pl_nav_tab_tap(PL_GRP_DRUMS, 470, 60, 470, 60) == 6);
+    CHECK(pl_nav_tab_tap(PL_GRP_DRUMS, 200, 60, 200, 60) == 2);
+    CHECK(pl_nav_tab_tap(PL_GRP_DRUMS, 470, 60, 470, 60) == -1); // правее вкладок - действие
     CHECK(pl_nav_tab_tap(PL_GRP_PERF, 10, 60, 10, 60) == -1); // у PERF вкладок нет
     CHECK(pl_nav_tab_tap(PL_GRP_V1, 10, 20, 10, 60) == -1);
 }
 
-// Действия страницы правее вкладок: поровну, под палец, у DRUMS места нет.
+// Действия страницы правее вкладок: поровну, под палец; у DRUMS справа +MOD.
 TEST(test_actions)
 {
     int x0, x1;
@@ -132,8 +133,9 @@ TEST(test_actions)
         CHECK(x0 >= pl_ia_tabs_width(PL_GRP_V1) && x1 <= 480 && x1 - x0 >= 44);
     }
     pl_nav_act_rect(PL_GRP_DRUMS, 1, 0, &x0, &x1);
-    CHECK(x0 == x1);
-    CHECK(pl_nav_act_tap(PL_GRP_DRUMS, 1, 470, 58, 470, 58) == -1);
+    CHECK(x0 >= pl_ia_tabs_width(PL_GRP_DRUMS) && x1 <= 480 && x1 - x0 >= 44); // SOUND: +MOD
+    CHECK(pl_nav_act_tap(PL_GRP_DRUMS, 1, (x0 + x1) / 2, 58, (x0 + x1) / 2, 58) == 0);
+    CHECK(pl_nav_act_tap(PL_GRP_DRUMS, 1, 100, 58, 100, 58) == -1); // по вкладке - не действие
     CHECK(pl_nav_act_tap(PL_GRP_FX, 1, 100, 58, 100, 58) == -1); // по вкладке - не действие
     CHECK(pl_nav_act_tap(PL_GRP_FX, 0, 470, 58, 470, 58) == -1);
 }

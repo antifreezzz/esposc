@@ -1,6 +1,7 @@
 // Панель по инструментам: группы дока, вкладки, страница вкладки и обратно.
 #include <string.h>
 
+#include "pl_drum.h"
 #include "pl_ia.h"
 #include "pl_proto.h"
 #include "test.h"
@@ -22,7 +23,7 @@ TEST(test_groups)
     CHECK(!strcmp(pl_ia_group_name(PL_GRP_V1), "V1") && !strcmp(pl_ia_group_name(PL_GRP_V2), "V2"));
     CHECK(!strcmp(pl_ia_group_name(PL_GRP_V3), "V3") && !strcmp(pl_ia_group_name(PL_GRP_V4), "V4"));
     CHECK(!strcmp(pl_ia_group_name(PL_GRP_FX), "FX"));
-    CHECK(pl_ia_tabs(PL_GRP_PERF) == 0 && pl_ia_tabs(PL_GRP_DRUMS) == 7 && pl_ia_tabs(PL_GRP_FX) == 5);
+    CHECK(pl_ia_tabs(PL_GRP_PERF) == 0 && pl_ia_tabs(PL_GRP_DRUMS) == 3 && pl_ia_tabs(PL_GRP_FX) == 5);
     for (int v = 0; v < 4; v++) {
         CHECK(pl_ia_tabs(PL_GRP_V1 + v) == 3);
     }
@@ -43,12 +44,12 @@ TEST(test_tab_pages)
         CHECK(!strcmp(sq->name, "SEQ") && sq->kind == PL_TAB_SEQ && sq->page == v);
         CHECK(!strcmp(mx->name, "MIX") && mx->kind == PL_TAB_PAGE && mx->page == MIX_PG[v]);
     }
-    const pl_tab_t *t = pl_ia_tab(PL_GRP_DRUMS, tab_named(PL_GRP_DRUMS, "GRIDS"));
-    CHECK(t->kind == PL_TAB_GRIDS && t->page == PL_PAGE_GRIDS);
-    t = pl_ia_tab(PL_GRP_DRUMS, tab_named(PL_GRP_DRUMS, "MIX"));
-    CHECK(t->page == PL_PAGE_MIX_DRUMS);
+    const pl_tab_t *ds = pl_ia_tab(PL_GRP_DRUMS, 0), *dq = pl_ia_tab(PL_GRP_DRUMS, 1), *dm = pl_ia_tab(PL_GRP_DRUMS, 2);
+    CHECK(!strcmp(ds->name, "SOUND") && ds->kind == PL_TAB_PAGE);
+    CHECK(!strcmp(dq->name, "SEQ") && dq->kind == PL_TAB_GRIDS && dq->page == PL_PAGE_GRIDS);
+    CHECK(!strcmp(dm->name, "MIX") && dm->page == PL_PAGE_MIX_DRUMS);
     CHECK(tab_named(PL_GRP_FX, "MIX") == -1); // 0 MIX убран из FX
-    t = pl_ia_tab(PL_GRP_FX, tab_named(PL_GRP_FX, "MACRO"));
+    const pl_tab_t *t = pl_ia_tab(PL_GRP_FX, tab_named(PL_GRP_FX, "MACRO"));
     CHECK(t->kind == PL_TAB_USER && t->page == PL_USER_FIRST);
     t = pl_ia_tab(PL_GRP_FX, tab_named(PL_GRP_FX, "MOD"));
     CHECK(t->kind == PL_TAB_MOD && t->page == PL_PAGE_MOD1);
@@ -65,9 +66,9 @@ TEST(test_mod_tabs)
     for (int k = 0; k < 4; k++) {
         CHECK(pl_ia_tab_bsp(PL_GRP_FX, mod_tab, k) == 19 + k);
         int g = -1, tb = -1;
-        CHECK(pl_ia_find(PL_PAGE_MOD1 + k, &g, &tb) && g == PL_GRP_FX && tb == mod_tab);
+        CHECK(pl_ia_find(PL_PAGE_MOD1 + k, -1, &g, &tb, NULL) && g == PL_GRP_FX && tb == mod_tab);
     }
-    CHECK(!pl_ia_find(PL_PAGE_MOD1 + 4, &(int){0}, &(int){0}));
+    CHECK(!pl_ia_find(PL_PAGE_MOD1 + 4, -1, &(int){0}, &(int){0}, NULL));
 }
 
 // Любая страница синта находится ровно в одном месте: энкодер 1 BSP открывает группу и вкладку.
@@ -78,12 +79,18 @@ TEST(test_find_every_page)
         if (page == PL_PAGE_REVERB || page == PL_PAGE_PITCH) {
             continue;
         }
-        int g = -1, t = -1;
-        CHECK(pl_ia_find(page, &g, &t));
+        int g = -1, t = -1, drum = -1;
+        CHECK(pl_ia_find(page, -1, &g, &t, &drum));
         if (page == 0) {
-            CHECK(g == PL_GRP_PERF && t == 0);
+            CHECK(g == PL_GRP_PERF && t == 0 && drum == -1);
             continue;
         }
+        if (page >= 1 && page <= 5) { // барабаны: одна вкладка SOUND, барабан выбирается страницей
+            CHECK(g == PL_GRP_DRUMS && t == 0 && drum >= 0 && drum < PL_DRUMS);
+            CHECK(pl_drum_page(drum) == page);
+            continue;
+        }
+        CHECK(drum == -1);
         const pl_tab_t *tab = pl_ia_tab(g, t);
         CHECK(tab != NULL);
         if (!tab) {
@@ -98,15 +105,19 @@ TEST(test_find_every_page)
             CHECK(!seen[g][t]++);
         }
     }
-    int g, t;
-    CHECK(pl_ia_find(PL_PAGE_SYNTH1, &g, &t) && g == PL_GRP_V1 && t == 0);
-    CHECK(pl_ia_find(PL_PAGE_LAYER1, &g, &t) && g == PL_GRP_V3 && t == 0);
-    CHECK(pl_ia_find(PL_PAGE_LAYER1 + 1, &g, &t) && g == PL_GRP_V4 && t == 0);
-    CHECK(pl_ia_find(PL_PAGE_MIX_V3, &g, &t) && g == PL_GRP_V3 && t == 2);
-    CHECK(pl_ia_find(PL_PAGE_MIX_V4, &g, &t) && g == PL_GRP_V4 && t == 2);
-    CHECK(pl_ia_find(PL_PAGE_PETRI, &g, &t) && g == PL_GRP_FX);
-    CHECK(pl_ia_find(PL_USER_FIRST, &g, &t) && g == PL_GRP_FX && pl_ia_tab(g, t)->kind == PL_TAB_USER);
-    CHECK(!pl_ia_find(-1, &g, &t) && !pl_ia_find(99, &g, &t));
+    int g, t, drum;
+    CHECK(pl_ia_find(PL_PAGE_SYNTH1, -1, &g, &t, NULL) && g == PL_GRP_V1 && t == 0);
+    CHECK(pl_ia_find(PL_PAGE_LAYER1, -1, &g, &t, NULL) && g == PL_GRP_V3 && t == 0);
+    CHECK(pl_ia_find(PL_PAGE_LAYER1 + 1, -1, &g, &t, NULL) && g == PL_GRP_V4 && t == 0);
+    CHECK(pl_ia_find(PL_PAGE_MIX_V3, -1, &g, &t, NULL) && g == PL_GRP_V3 && t == 2);
+    CHECK(pl_ia_find(PL_PAGE_MIX_V4, -1, &g, &t, NULL) && g == PL_GRP_V4 && t == 2);
+    CHECK(pl_ia_find(PL_PAGE_PETRI, -1, &g, &t, NULL) && g == PL_GRP_FX);
+    CHECK(pl_ia_find(PL_USER_FIRST, -1, &g, &t, NULL) && g == PL_GRP_FX && pl_ia_tab(g, t)->kind == PL_TAB_USER);
+    CHECK(pl_ia_find(1, -1, &g, &t, &drum) && g == PL_GRP_DRUMS && t == 0 && drum == PL_DRUM_KICK);
+    CHECK(pl_ia_find(1, 10, &g, &t, &drum) && drum == PL_DRUM_SNARE);
+    CHECK(pl_ia_find(3, 3, &g, &t, &drum) && drum == PL_DRUM_TOMS);
+    CHECK(pl_ia_find(PL_PAGE_MIX_DRUMS, -1, &g, &t, &drum) && g == PL_GRP_DRUMS && t == 2 && drum == -1);
+    CHECK(!pl_ia_find(-1, -1, &g, &t, NULL) && !pl_ia_find(99, -1, &g, &t, NULL));
 }
 
 // Номер на вкладке - как на экране BSP; у вкладок без страницы BSP его нет.
@@ -115,7 +126,7 @@ TEST(test_tab_bsp_number)
     CHECK(pl_ia_tab_bsp(PL_GRP_V1, 0, 0) == 6 && pl_ia_tab_bsp(PL_GRP_V2, 0, 0) == 7);
     CHECK(pl_ia_tab_bsp(PL_GRP_V3, 0, 0) == 16 && pl_ia_tab_bsp(PL_GRP_V4, 0, 0) == 17);
     CHECK(pl_ia_tab_bsp(PL_GRP_V3, 2, 0) == -1 && pl_ia_tab_bsp(PL_GRP_V4, 2, 0) == -1);
-    CHECK(pl_ia_tab_bsp(PL_GRP_DRUMS, tab_named(PL_GRP_DRUMS, "GRIDS"), 0) == -1);
+    CHECK(pl_ia_tab_bsp(PL_GRP_DRUMS, tab_named(PL_GRP_DRUMS, "SEQ"), 0) == -1);
     CHECK(pl_ia_tab_bsp(PL_GRP_DRUMS, tab_named(PL_GRP_DRUMS, "MIX"), 0) == -1);
     CHECK(pl_ia_tab_bsp(PL_GRP_V1, tab_named(PL_GRP_V1, "SEQ"), 0) == -1);
     int u = tab_named(PL_GRP_FX, "MACRO");
@@ -137,7 +148,7 @@ TEST(test_strips)
         }
         CHECK(pl_ia_tab_at(g, -1) == -1 && pl_ia_tab_at(g, w) == -1 && pl_ia_tab_at(g, 479) == (w == 480 && n ? n - 1 : -1));
     }
-    CHECK(pl_ia_tabs_width(PL_GRP_DRUMS) == 480); // 7 вкладок: действия нет
+    CHECK(pl_ia_tabs_width(PL_GRP_DRUMS) == 240); // SOUND, SEQ, MIX: справа +MOD
     for (int v = 0; v < 4; v++) {
         CHECK(pl_ia_tabs_width(PL_GRP_V1 + v) <= 256); // справа до 3 кнопок действия
     }

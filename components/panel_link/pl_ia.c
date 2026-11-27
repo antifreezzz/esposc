@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 
+#include "pl_drum.h"
 #include "pl_proto.h"
 
 #define MAX_TABS 7
@@ -14,9 +15,8 @@ typedef struct {
 
 static const group_t GROUP[PL_GROUPS] = {
     [PL_GRP_PERF] = {"PERF", 0, 0, {{0}}},
-    [PL_GRP_DRUMS] = {"DRUMS", 7, 480,
-                      {{"KIT", PL_TAB_PAGE, 1}, {"CYM", PL_TAB_PAGE, 2}, {"TOMS", PL_TAB_PAGE, 3},
-                       {"RIM", PL_TAB_PAGE, 4}, {"BELL", PL_TAB_PAGE, 5}, {"GRIDS", PL_TAB_GRIDS, PL_PAGE_GRIDS},
+    [PL_GRP_DRUMS] = {"DRUMS", 3, 240,
+                      {{"SOUND", PL_TAB_PAGE, 1}, {"SEQ", PL_TAB_GRIDS, PL_PAGE_GRIDS},
                        {"MIX", PL_TAB_PAGE, PL_PAGE_MIX_DRUMS}}},
     [PL_GRP_V1] = {"V1", 3, 240,
                    {{"SOUND", PL_TAB_PAGE, PL_PAGE_SYNTH1}, {"SEQ", PL_TAB_SEQ, 0}, {"MIX", PL_TAB_PAGE, PL_PAGE_MIX_V1}}},
@@ -59,11 +59,23 @@ const pl_tab_t *pl_ia_tab(int group, int tab)
     return g && tab >= 0 && tab < g->ntabs ? &g->tab[tab] : NULL;
 }
 
-int pl_ia_find(int page, int *group, int *tab)
+int pl_ia_find(int page, int enc, int *group, int *tab, int *drum)
 {
+    if (drum) {
+        *drum = -1;
+    }
     if (page == 0) { // глобальный микс живёт на главном экране PERF (дубль из FX удалён)
         *group = PL_GRP_PERF;
         *tab = 0;
+        return 1;
+    }
+    int d = pl_drum_find(page, enc);
+    if (d >= 0) { // барабаны: полоса SOUND, страницу ручек выбирает барабан
+        *group = PL_GRP_DRUMS;
+        *tab = 0;
+        if (drum) {
+            *drum = d;
+        }
         return 1;
     }
     for (int g = 0; g < PL_GROUPS; g++) {

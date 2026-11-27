@@ -8,6 +8,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "link.h"
+#include "pl_drum.h"
 #include "pl_gesture.h"
 #include "pl_ia.h"
 #include "pl_labels.h"
@@ -36,9 +37,13 @@
 #define BIG_BOX 244 // круглый диск подложки под большую дугу в центре
 #define BIG_D 210   // большая дуга захваченной ручки
 #define KNOBS 15    // энкодеры 2..16 (ячейки 0..14)
+#define DRUM_H 40   // полоса барабанов под вкладками (SOUND и SEQ)
+#define DRUM_CARDS 12 // карточек на SOUND: 3 столбца по 4 ряда
 #define FLASH_MS 150
 #define LOAD_WARN 85
 #define LOAD_STALE_MS 2000
+
+enum { DRTAB_SOUND, DRTAB_SEQ, DRTAB_MIX };
 
 enum { OVL_NONE, OVL_VAL, OVL_MOD, OVL_ROUTE, OVL_QMOD, OVL_PROJ, OVL_PATCH, OVL_MODE, OVL_MORPH, OVL_SUB }; // OVL_SUB - подэкран REVERB или PITCH
 
@@ -70,6 +75,10 @@ static struct {
     uint32_t proj_init_until;
     pl_proj_sync_t psync;
     int page;               // открытая страница ручек (0..PL_VIEW_PAGES-1)
+    int drum_pg;            // страница карточек SOUND у барабана с > 12 ручками (TOMS, RIM, BELL): 0 или 1
+    int drum;               // выбранный барабан 0..7 на вкладках DRUMS SOUND/SEQ
+    int drawn_drum;         // нарисованный выбор в полосе барабанов
+    int drum_layout;        // раскладка карточек: 0 - обычная, 1+drum - SOUND, -1 - ещё не раскладывали
     int dish;               // 1 - на странице с чашкой открыт экран чашки вместо карточек
     int overlay;            // OVL_* поверх экрана
     int sub;                // страница подэкрана OVL_SUB: PL_PAGE_REVERB, PL_PAGE_PITCH
@@ -82,7 +91,7 @@ static struct {
     int play_touch, bpm_drag, bpm0;
     int nav_touch; // касание переключило экран по нажатию: до отпускания оно больше ничего не делает
     uint8_t xy_view; // бит своей страницы: вместо сетки XY-пэд
-    lv_obj_t *bar, *tabs, *dock, *grid, *pick, *qmod_btn;
+    lv_obj_t *bar, *tabs, *dock, *grid, *pick, *qmod_btn, *drum_bar;
     knob_t knob[KNOBS];
     lv_obj_t *big_box, *big, *big_val, *big_name, *big_sub, *bsp_mark;
     uint32_t big_color;
@@ -213,6 +222,56 @@ static int view_page(void)
     return u.ed.state == PL_EDIT_PICK_KNOB ? u.ed.page : u.overlay == OVL_SUB ? u.sub : u.page;
 }
 
+// Вкладки барабанов: 0 SOUND, 1 SEQ (Grids), 2 MIX.
+static int drum_tab(void)
+{
+    return u.group == PL_GRP_DRUMS ? u.tab[PL_GRP_DRUMS] : -1;
+}
+
+static int drums_sound_tab(void)
+{
+    return drum_tab() == DRTAB_SOUND;
+}
+
+static int drums_strip_on(void)
+{
+    return drum_tab() == DRTAB_SOUND; // на SEQ (Grids) полоса перекрыла бы верхний ряд, вернём в D2
+}
+
+// Сетка SOUND показывает ручки выбранного барабана, остальные виды - страницу как раньше.
+static int in_drums_sound_view(void)
+{
+    return drums_sound_tab() && !overlay_on() && !u.dish;
+}
+
+// Страница и энкодер карточки слота 0..14 на текущем экране: 1 - слот есть.
+static int view_slot(int slot, int *page, int *enc)
+{
+    if (in_drums_sound_view()) {
+        return pl_drum_knob(u.drum, slot + DRUM_CARDS * u.drum_pg, page, enc);
+    }
+    *page = view_page();
+    *enc = slot + 1;
+    return 1;
+}
+
+// Ячейка сетки: на SOUND карточки сдвинуты вниз на полосу барабанов.
+static int cell_at(int x, int y)
+{
+    return pl_grid_cell(x, y - (in_drums_sound_view() ? DRUM_H : 0));
+}
+
+static void drum_rect(int drum, int *x0, int *x1)
+{
+    *x0 = W * drum / PL_DRUMS;
+    *x1 = W * (drum + 1) / PL_DRUMS;
+}
+
+static int drum_at(int x)
+{
+    return x >= 0 && x < W ? x * PL_DRUMS / W : -1;
+}
+
 // Какие кнопки действий стоят правее вкладок у открытой вкладки (до трёх).
 static int tab_actions(const pl_model_t *m, const char *acts[3], int on[3])
 {
@@ -250,7 +309,8 @@ static int tab_actions(const pl_model_t *m, const char *acts[3], int on[3])
         n++;
     }
     if (!u.dish && ((u.group >= PL_GRP_V1 && u.group <= PL_GRP_V4 && t->kind == PL_TAB_PAGE) ||
-                    (u.group == PL_GRP_FX && t->page == 8))) {
+                    (u.group == PL_GRP_FX && t->page == 8) ||
+                    (u.group == PL_GRP_DRUMS && drum_tab() == DRTAB_SOUND && t->kind == PL_TAB_PAGE))) {
         acts[n] = "+MOD", on[n] = u.mod_arm;
         n++;
     }
@@ -586,6 +646,9 @@ static void tabs_draw(lv_event_t *e)
         int on = t == u.tab[u.group];
         int sub = tab->kind == PL_TAB_MOD ? u.mod : u.user;
         int bsp = pl_ia_tab_bsp(u.group, t, sub);
+        if (u.group == PL_GRP_DRUMS && t == DRTAB_SOUND) {
+            bsp = pl_drum_page(u.drum); // страница на BSP - у выбранного барабана
+        }
         if (bsp >= 0) {
             char num[16];
             snprintf(num, sizeof num, "%d", bsp);
@@ -642,6 +705,23 @@ static void tabs_draw(lv_event_t *e)
     }
 }
 
+static void drum_draw(lv_event_t *e)
+{
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t base;
+    lv_obj_get_coords(u.drum_bar, &base);
+    uint32_t pc = group_color(PL_GRP_DRUMS);
+    for (int d = 0; d < PL_DRUMS; d++) {
+        int x0, x1;
+        drum_rect(d, &x0, &x1);
+        lv_area_t a = {base.x1 + x0 + 2, base.y1 + 3, base.x1 + x1 - 3, base.y2 - 3};
+        char nm[12];
+        snprintf(nm, sizeof nm, "%s%s", pl_drum_name(d),
+                 pl_drum_count(d) > DRUM_CARDS ? (d == u.drum && u.drum_pg ? "-" : "+") : "");
+        draw_pill(layer, &a, nm, d == u.drum, pc, 8);
+    }
+}
+
 static void dock_draw(lv_event_t *e)
 {
     lv_layer_t *layer = lv_event_get_layer(e);
@@ -655,7 +735,7 @@ static void dock_draw(lv_event_t *e)
 
     int bsp_grp = -1, bsp_tab = -1;
     if (pick_m && pick_m->have && pick_m->mode == 1) {
-        pl_ia_find(pick_m->bsp_page, &bsp_grp, &bsp_tab);
+        pl_ia_find(pick_m->bsp_page, -1, &bsp_grp, &bsp_tab, NULL);
     }
     lv_draw_border_dsc_t b;
     lv_draw_border_dsc_init(&b);
@@ -1200,6 +1280,12 @@ static void build(void)
     up_build(scr);
     upf_build(scr);
 
+    // Полоса из восьми барабанов под вкладками: поверх сетки карточек и экрана Grids,
+    // ниже оверлеев выбора и всплывашки. Рисует себя сама.
+    u.drum_bar = ui_box(scr, 0, WORK_Y, W, DRUM_H, C_BG);
+    lv_obj_add_event_cb(u.drum_bar, drum_draw, LV_EVENT_DRAW_MAIN, NULL);
+    ui_show(u.drum_bar, 0);
+
     u.pick = ui_box(scr, 0, TOP_H, W, W - TOP_H, C_BG);
     lv_obj_add_event_cb(u.pick, pick_draw, LV_EVENT_DRAW_MAIN, NULL);
     ui_show(u.pick, 0);
@@ -1228,10 +1314,37 @@ static void build(void)
     u.cur_proj = -1;
     snprintf(u.prj_btn, sizeof u.prj_btn, "PRJ");
     u.page = 1;
+    u.drum = PL_DRUM_KICK;
+    u.drawn_drum = -1;
+    u.drum_layout = -1;
     u.grab = u.pick_page = u.drawn_grab = u.flash_cell = -1;
     u.drawn_tabs = u.drawn_dock = u.drawn_pick = -1;
     u.drawn_qmod_btn = 0;
     u.big_sym = -1;
+}
+
+// На SOUND сетка ужимается под полосу барабанов: 4 ряда по 3 карточки, лишние ручки прячутся.
+static void layout_cards(void)
+{
+    int sound = drums_sound_tab();
+    int key = sound ? 1 + u.drum + 8 * u.drum_pg : 0;
+    if (u.drum_layout == key) {
+        return;
+    }
+    u.drum_layout = key;
+    int visible = sound ? pl_drum_count(u.drum) - DRUM_CARDS * u.drum_pg : KNOBS;
+    if (visible > DRUM_CARDS) {
+        visible = DRUM_CARDS;
+    }
+    for (int i = 0; i < KNOBS; i++) {
+        knob_t *k = &u.knob[i];
+        int x, y;
+        pl_grid_rect(i, &x, &y);
+        lv_obj_set_pos(k->card, x, y - WORK_Y + (sound ? DRUM_H : 0));
+        ui_show(k->card, i < visible);
+    }
+    lv_obj_set_pos(u.big_box, PL_CENTER - BIG_BOX / 2, (WORK_H - BIG_BOX) / 2 + (sound ? DRUM_H / 2 : 0));
+    lv_obj_set_pos(u.qmod_btn, 388, 6 + (sound ? DRUM_H : 0));
 }
 
 static void style_knob_grab(knob_t *k, int grabbed)
@@ -1301,17 +1414,19 @@ static void place_mark(int pos, int lo, int hi)
 
 static void draw_page(const pl_model_t *m)
 {
-    int page = view_page();
     pl_cell_t cell;
     for (int i = 0; i < KNOBS; i++) {
         knob_t *k = &u.knob[i];
-        int enc = i + 1;
+        int page, enc;
+        if (!view_slot(i, &page, &enc)) {
+            continue; // у барабана ручек меньше, чем ячеек
+        }
         pl_view_cell(m, page, enc, &cell);
         int tp, te, kind = pl_pick_view(m, page, enc, &tp, &te);
         if (k->kind != kind || strcmp(k->lab, cell.label ? cell.label : "") != 0 || k->color != cell.color ||
             k->lo != cell.lo || k->hi != cell.hi || k->bipolar != cell.bipolar ||
             strcmp(k->srcs, cell.src ? cell.src : "") != 0 || k->src_color != cell.src_color) {
-            card_setup(k, i, &cell, kind);
+            card_setup(k, enc - 1, &cell, kind);
         }
         if (!k->lab[0]) {
             continue;
@@ -1370,7 +1485,10 @@ static void draw_page(const pl_model_t *m)
     if (g < 0) {
         return;
     }
-    int enc = g + 1;
+    int page, enc;
+    if (!view_slot(g, &page, &enc)) {
+        return;
+    }
     pl_view_cell(m, page, enc, &cell);
     if (u.big_sym != cell.bipolar) {
         lv_arc_set_mode(u.big, cell.bipolar ? LV_ARC_MODE_SYMMETRICAL : LV_ARC_MODE_NORMAL);
@@ -1534,7 +1652,31 @@ static void select_tab(pl_model_t *m, int group, int tab, uint32_t ms, int from_
     u.page = x->kind == PL_TAB_USER ? PL_USER_FIRST + u.user
            : x->kind == PL_TAB_MOD  ? PL_PAGE_MOD1 + u.mod
                                     : x->page;
+    if (drums_sound_tab()) {
+        u.page = pl_drum_page(u.drum); // SOUND - страница выбранного барабана
+    }
     if (!from_bsp) {
+        link_page(u.page);
+        pl_model_page_sent(m, ms);
+    }
+}
+
+// Тап по полосе барабанов: выбор не меняет вкладку, на SOUND переводит страницу синта.
+static void drum_select(pl_model_t *m, int drum, uint32_t ms)
+{
+    if (drum < 0 || drum >= PL_DRUMS) {
+        return;
+    }
+    if (drum == u.drum && pl_drum_count(drum) > DRUM_CARDS) {
+        u.drum_pg ^= 1; // повторный тап по барабану с лишними ручками листает карточки
+    } else {
+        u.drum_pg = 0;
+    }
+    u.drum = drum;
+    u.grab = -1;
+    if (drums_sound_tab()) {
+        u.grab = -1;
+        u.page = pl_drum_page(drum);
         link_page(u.page);
         pl_model_page_sent(m, ms);
     }
@@ -1578,8 +1720,11 @@ void ui_open_pick(int page, int enc)
 
 static void card_tap(pl_model_t *m, int cell, uint32_t ms)
 {
-    int enc = cell + 1, tp, te;
-    int kind = pl_pick_view(m, u.page, enc, &tp, &te);
+    int page, enc, tp, te;
+    if (!view_slot(cell, &page, &enc)) {
+        return;
+    }
+    int kind = pl_pick_view(m, page, enc, &tp, &te);
     int sub = pl_pick_sub(tp, te, pl_model_raw(m, tp));
     if (sub >= 0) {
         u.grab = -1;
@@ -1589,18 +1734,18 @@ static void card_tap(pl_model_t *m, int cell, uint32_t ms)
     }
     switch (kind) {
     case PL_PICK_GRID:
-        u.pick_page = u.page, u.pick_enc = enc, u.pick_tp = tp, u.pick_te = te;
+        u.pick_page = page, u.pick_enc = enc, u.pick_tp = tp, u.pick_te = te;
         u.overlay = OVL_VAL;
         u.val_back = OVL_NONE;
         break;
     case PL_PICK_TOGGLE:
-        set_knob(m, u.page, enc, pl_pick_next(tp, te, pl_model_raw(m, tp), pl_model_raw(m, tp)[te]));
+        set_knob(m, page, enc, pl_pick_next(tp, te, pl_model_raw(m, tp), pl_model_raw(m, tp)[te]));
         break;
     case PL_PICK_TRIGGER: {
         int lo, hi;
         pl_knob_range(tp, te, pl_model_raw(m, tp), &lo, &hi);
-        set_knob(m, u.page, enc, hi);
-        set_knob(m, u.page, enc, lo);
+        set_knob(m, page, enc, hi);
+        set_knob(m, page, enc, lo);
         u.flash_cell = cell;
         u.flash_until = ms + FLASH_MS;
         break;
@@ -1612,16 +1757,19 @@ static void card_tap(pl_model_t *m, int cell, uint32_t ms)
 
 static void knob_input(pl_model_t *m, int ev, int down, int x, int y, int x0, int y0)
 {
-    int page = view_page();
     int moved = abs(x - x0) > PL_SLOP_PX || abs(y - y0) > PL_SLOP_PX;
     int drag = u.press.state == 2 || (u.press.state == 3 && moved);
     if (down && u.grab < 0 && (ev == PL_PRESS_HOLD || drag)) {
-        int i = pl_grid_cell(x0, y0), tp, te;
+        int i = cell_at(x0, y0), tp, te, page, enc;
         pl_cell_t cell;
-        pl_view_cell(m, page, i + 1, &cell);
-        int kind = pl_pick_view(m, page, i + 1, &tp, &te);
-        int can = kind == PL_PICK_NONE && pl_pick_sub(tp, te, pl_model_raw(m, tp)) < 0 ? 1 : pl_pick_grab(tp, te, pl_model_raw(m, tp), !drag);
-        if (i >= 0 && i < KNOBS && cell.label && m->have && can) {
+        int have = i >= 0 && i < KNOBS && view_slot(i, &page, &enc);
+        if (have) {
+            pl_view_cell(m, page, enc, &cell);
+        }
+        int kind = have ? pl_pick_view(m, page, enc, &tp, &te) : PL_PICK_NONE;
+        int can = have && (kind == PL_PICK_NONE && pl_pick_sub(tp, te, pl_model_raw(m, tp)) < 0 ? 1
+                                                                                               : pl_pick_grab(tp, te, pl_model_raw(m, tp), !drag));
+        if (have && cell.label && m->have && can) {
             pl_turn_begin(&u.turn, x, y - RING_DY, cell.v, cell.lo, cell.hi);
             pl_turn_skip(&u.turn, cell.skip);
             u.grab = i;
@@ -1632,9 +1780,10 @@ static void knob_input(pl_model_t *m, int ev, int down, int x, int y, int x0, in
         u.grab = -1;
     }
     if (u.grab >= 0 && down) {
+        int page, enc;
         int v = pl_turn_move(&u.turn, x, y - RING_DY);
-        if (v != u.sent) {
-            set_knob(m, page, u.grab + 1, v);
+        if (v != u.sent && view_slot(u.grab, &page, &enc)) {
+            set_knob(m, page, enc, v);
             u.sent = v;
         }
     }
@@ -1723,7 +1872,7 @@ static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap
                 u.overlay = OVL_NONE;
             } else if (tap && nav == PL_NAV_ACTION) {
                 int g = -1, t = -1;
-                if (pl_ia_find(PL_PAGE_MOD1, &g, &t)) {
+                if (pl_ia_find(PL_PAGE_MOD1, -1, &g, &t, NULL)) {
                     u.mod = u.qm_mod;
                     select_tab(m, g, t, ms, 0);
                 }
@@ -2061,6 +2210,15 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
         } else if (u.group == PL_GRP_PERF) {
             upf_input(m, ev, down, x, y, x0, y0, x1, y1, ms - u.press.t0, ms);
         } else {
+            // Полоса барабанов под вкладками: выбор в момент касания, вкладку не трогает.
+            if (drums_strip_on() && began && y0 >= WORK_Y && y0 < WORK_Y + DRUM_H) {
+                int d = drum_at(x0);
+                if (d >= 0) {
+                    u.nav_touch = 1;
+                    drum_select(m, d, ms);
+                    return;
+                }
+            }
             const pl_tab_t *t = cur_tab();
             if (u.dish) {
                 up_input(down, x, y, x0, y0);
@@ -2075,18 +2233,19 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
                     pl_edit_mod_start(&u.ed, u.page - PL_PAGE_MOD1);
                 }
             } else {
-                int cell = pl_grid_cell(x0, y0);
+                int cell = cell_at(x0, y0);
                 if (u.mod_arm && m->have) {
                     if (tap) {
-                        int tp, te;
-                        if (cell >= 0 && cell == pl_grid_cell(x1, y1) && pl_qmod_resolve(m, u.page, cell + 1, &tp, &te)) {
-                            open_qmod(m, u.page, cell + 1, tp, te);
+                        int cp, ce, tp, te;
+                        if (cell >= 0 && cell == cell_at(x1, y1) && view_slot(cell, &cp, &ce) &&
+                            pl_qmod_resolve(m, cp, ce, &tp, &te)) {
+                            open_qmod(m, cp, ce, tp, te);
                         } else {
                             u.mod_arm = 0;
                         }
                     }
                 } else {
-                    if (tap && m->have && cell >= 0 && cell == pl_grid_cell(x1, y1)) {
+                    if (tap && m->have && cell >= 0 && cell == cell_at(x1, y1)) {
                         card_tap(m, cell, ms);
                     }
                     knob_input(m, ev, down, x, y, x0, y0);
@@ -2096,10 +2255,13 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
     }
 
     if (m->goto_page >= 0 && !down && u.grab < 0 && !editing()) {
-        int g, t;
-        if (pl_ia_find(m->goto_page, &g, &t)) {
+        int g, t, drum;
+        if (pl_ia_find(m->goto_page, -1, &g, &t, &drum)) {
             if (is_mod(m->goto_page)) {
                 u.mod = m->goto_page - PL_PAGE_MOD1;
+            }
+            if (drum >= 0) {
+                u.drum = drum;
             }
             select_tab(m, g, t, ms, 1);
         }
@@ -2146,14 +2308,14 @@ static void check_bars_redraw(const pl_model_t *m, uint32_t ms)
             am |= 1 << i;
         }
     }
-    int tkey = u.group | u.tab[u.group] << 4 | u.mod << 8 | u.dish << 12 | n_acts << 14 | am << 16;
+    int tkey = u.group | u.tab[u.group] << 4 | u.mod << 8 | u.dish << 12 | n_acts << 14 | am << 16 | u.drum << 20;
     if (tkey != u.drawn_tabs) {
         u.drawn_tabs = tkey;
         lv_obj_invalidate(u.tabs);
     }
     int bsp_grp = -1, bsp_tab = -1;
     if (m->have && m->mode == 1) {
-        pl_ia_find(m->bsp_page, &bsp_grp, &bsp_tab);
+        pl_ia_find(m->bsp_page, -1, &bsp_grp, &bsp_tab, NULL);
     }
     const pl_tab_t *ct = cur_tab();
     int dkey = u.group | (bsp_grp + 1) << 4 | ((u.group == PL_GRP_FX && ct && ct->kind == PL_TAB_MOD) << 8);
@@ -2239,10 +2401,11 @@ void ui_step2(pl_model_t *m, int n_touch, int x1, int y1, int x2, int y2, uint32
     int down2 = n_touch >= 2;
     int tap2 = down2 && !was2;
     was2 = down2;
-    if (tap2 && !overlay_on() && u.grab >= 0 && x2 >= 388 && x2 < 472 && y2 >= WORK_Y + 6 && y2 < WORK_Y + 46) {
-        int tp, te;
-        if (pl_qmod_resolve(m, view_page(), u.grab + 1, &tp, &te)) {
-            open_qmod(m, view_page(), u.grab + 1, tp, te);
+    int qy = WORK_Y + (in_drums_sound_view() ? DRUM_H : 0);
+    if (tap2 && !overlay_on() && u.grab >= 0 && x2 >= 388 && x2 < 472 && y2 >= qy + 6 && y2 < qy + 46) {
+        int gp, ge, tp, te;
+        if (view_slot(u.grab, &gp, &ge) && pl_qmod_resolve(m, gp, ge, &tp, &te)) {
+            open_qmod(m, gp, ge, tp, te);
             u.nav_touch = 1;
         }
     }
@@ -2276,13 +2439,21 @@ void ui_step2(pl_model_t *m, int n_touch, int x1, int y1, int x2, int y2, uint32
                     (!ovl && !u.dish && t &&
                      (t->kind == PL_TAB_PAGE || t->kind == PL_TAB_MOD || (t->kind == PL_TAB_USER && !show_xy)));
     int show_mod = show_grid && !ovl && is_mod(u.page);
-    int qmod_vis = show_grid && !ovl && u.grab >= 0 &&
-                   pl_qmod_resolve(m, view_page(), u.grab + 1, &(int){0}, &(int){0});
+    int gp = -1, ge = -1;
+    int qmod_vis = show_grid && !ovl && u.grab >= 0 && view_slot(u.grab, &gp, &ge) &&
+                   pl_qmod_resolve(m, gp, ge, &(int){0}, &(int){0});
     if (qmod_vis != u.drawn_qmod_btn) {
         u.drawn_qmod_btn = qmod_vis;
         ui_show(u.qmod_btn, qmod_vis);
     }
+    int show_drums = !ovl && !u.dish && drums_strip_on();
+    layout_cards();
+    if (u.drawn_drum != u.drum + 8 * u.drum_pg) {
+        u.drawn_drum = u.drum + 8 * u.drum_pg;
+        lv_obj_invalidate(u.drum_bar);
+    }
 
+    ui_show(u.drum_bar, show_drums);
     ui_show(u.tabs, show_tabs);
     ui_show(u.dock, !ovl);
     ui_show(u.grid, show_grid);
