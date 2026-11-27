@@ -17,47 +17,55 @@ static int tab_named(int g, const char *name)
 
 TEST(test_groups)
 {
-    CHECK(PL_GROUPS == 6);
-    CHECK(!strcmp(pl_ia_group_name(PL_GRP_PERF), "PERF") && !strcmp(pl_ia_group_name(PL_GRP_SYN2), "SYN 2"));
-    CHECK(pl_ia_tabs(PL_GRP_PERF) == 0 && pl_ia_tabs(PL_GRP_MOD) == 4); // PERF - один экран, MOD - M1-M4
-    CHECK(pl_ia_tabs(PL_GRP_DRUMS) == 7 && pl_ia_tabs(PL_GRP_SYN1) == 4 && pl_ia_tabs(PL_GRP_SYN2) == 4);
-    CHECK(pl_ia_tabs(PL_GRP_FX) == 5);
+    CHECK(PL_GROUPS == 7);
+    CHECK(!strcmp(pl_ia_group_name(PL_GRP_PERF), "PERF") && !strcmp(pl_ia_group_name(PL_GRP_DRUMS), "DRUMS"));
+    CHECK(!strcmp(pl_ia_group_name(PL_GRP_V1), "V1") && !strcmp(pl_ia_group_name(PL_GRP_V2), "V2"));
+    CHECK(!strcmp(pl_ia_group_name(PL_GRP_V3), "V3") && !strcmp(pl_ia_group_name(PL_GRP_V4), "V4"));
+    CHECK(!strcmp(pl_ia_group_name(PL_GRP_FX), "FX"));
+    CHECK(pl_ia_tabs(PL_GRP_PERF) == 0 && pl_ia_tabs(PL_GRP_DRUMS) == 7 && pl_ia_tabs(PL_GRP_FX) == 5);
+    for (int v = 0; v < 4; v++) {
+        CHECK(pl_ia_tabs(PL_GRP_V1 + v) == 3);
+    }
     CHECK(pl_ia_tab(PL_GRP_PERF, 0) == NULL && pl_ia_tab(PL_GRP_FX, 5) == NULL && pl_ia_tab(-1, 0) == NULL);
-    CHECK(pl_ia_group_on(PL_GRP_PERF) && pl_ia_group_on(PL_GRP_FX) && pl_ia_group_on(PL_GRP_MOD) && pl_ia_group_on(PL_GRP_DRUMS));
+    for (int g = 0; g < PL_GROUPS; g++) {
+        CHECK(pl_ia_group_on(g));
+    }
 }
 
 TEST(test_tab_pages)
 {
-    const pl_tab_t *t = pl_ia_tab(PL_GRP_SYN1, 0);
-    CHECK(!strcmp(t->name, "SOUND") && t->kind == PL_TAB_PAGE && t->page == PL_PAGE_SYNTH1);
-    t = pl_ia_tab(PL_GRP_SYN2, 1);
-    CHECK(!strcmp(t->name, "LAYER") && t->page == PL_PAGE_LAYER1 + 1);
-    t = pl_ia_tab(PL_GRP_SYN2, tab_named(PL_GRP_SYN2, "SEQ"));
-    CHECK(t->kind == PL_TAB_SEQ && t->page == 1); // у SEQ в page - номер синта
-    t = pl_ia_tab(PL_GRP_SYN1, tab_named(PL_GRP_SYN1, "MIX"));
-    CHECK(t->kind == PL_TAB_PAGE && t->page == PL_PAGE_MIX_SYN1);
-    t = pl_ia_tab(PL_GRP_DRUMS, tab_named(PL_GRP_DRUMS, "GRIDS"));
+    static const int VG[4] = {PL_GRP_V1, PL_GRP_V2, PL_GRP_V3, PL_GRP_V4};
+    static const int SOUND_PG[4] = {PL_PAGE_SYNTH1, PL_PAGE_SYNTH1 + 1, PL_PAGE_LAYER1, PL_PAGE_LAYER1 + 1};
+    static const int MIX_PG[4] = {PL_PAGE_MIX_V1, PL_PAGE_MIX_V2, PL_PAGE_MIX_V3, PL_PAGE_MIX_V4};
+    for (int v = 0; v < 4; v++) {
+        const pl_tab_t *s = pl_ia_tab(VG[v], 0), *sq = pl_ia_tab(VG[v], 1), *mx = pl_ia_tab(VG[v], 2);
+        CHECK(!strcmp(s->name, "SOUND") && s->kind == PL_TAB_PAGE && s->page == SOUND_PG[v]);
+        CHECK(!strcmp(sq->name, "SEQ") && sq->kind == PL_TAB_SEQ && sq->page == v);
+        CHECK(!strcmp(mx->name, "MIX") && mx->kind == PL_TAB_PAGE && mx->page == MIX_PG[v]);
+    }
+    const pl_tab_t *t = pl_ia_tab(PL_GRP_DRUMS, tab_named(PL_GRP_DRUMS, "GRIDS"));
     CHECK(t->kind == PL_TAB_GRIDS && t->page == PL_PAGE_GRIDS);
     t = pl_ia_tab(PL_GRP_DRUMS, tab_named(PL_GRP_DRUMS, "MIX"));
     CHECK(t->page == PL_PAGE_MIX_DRUMS);
-    t = pl_ia_tab(PL_GRP_FX, tab_named(PL_GRP_FX, "MIX"));
-    CHECK(t->kind == PL_TAB_PAGE && t->page == 0);
-    t = pl_ia_tab(PL_GRP_FX, tab_named(PL_GRP_FX, "USER"));
+    CHECK(tab_named(PL_GRP_FX, "MIX") == -1); // 0 MIX убран из FX
+    t = pl_ia_tab(PL_GRP_FX, tab_named(PL_GRP_FX, "MACRO"));
     CHECK(t->kind == PL_TAB_USER && t->page == PL_USER_FIRST);
-    CHECK(PL_PAGE_MIX_DRUMS == PL_USER_FIRST + PL_USER_PAGES && PL_PAGE_MIX_SYN1 == PL_PAGE_MIX_DRUMS + 1);
+    t = pl_ia_tab(PL_GRP_FX, tab_named(PL_GRP_FX, "MOD"));
+    CHECK(t->kind == PL_TAB_MOD && t->page == PL_PAGE_MOD1);
+    CHECK(PL_PAGE_MIX_DRUMS == PL_USER_FIRST + PL_USER_PAGES && PL_PAGE_MIX_V1 == PL_PAGE_MIX_DRUMS + 1);
+    CHECK(PL_PAGE_MIX_V3 == 29 && PL_PAGE_MIX_V4 == 30 && PL_VIEW_PAGES == 31);
 }
 
-// Модуляторы: вкладки M1-M4 на страницы 23-26, на BSP 19-22.
+// Модуляторы: вкладка MOD внутри FX, M1-M4 на страницы 23-26, на BSP 19-22.
 TEST(test_mod_tabs)
 {
     CHECK(PL_PAGE_MOD1 == 23 && PL_BSP_MOD_FIRST == 19);
+    int mod_tab = tab_named(PL_GRP_FX, "MOD");
+    CHECK(mod_tab >= 0);
     for (int k = 0; k < 4; k++) {
-        const pl_tab_t *t = pl_ia_tab(PL_GRP_MOD, k);
-        char name[3] = {'M', (char)('1' + k), 0};
-        CHECK(t != NULL && !strcmp(t->name, name) && t->kind == PL_TAB_PAGE && t->page == PL_PAGE_MOD1 + k);
-        CHECK(pl_ia_tab_bsp(PL_GRP_MOD, k, 0) == 19 + k);
+        CHECK(pl_ia_tab_bsp(PL_GRP_FX, mod_tab, k) == 19 + k);
         int g = -1, tb = -1;
-        CHECK(pl_ia_find(PL_PAGE_MOD1 + k, &g, &tb) && g == PL_GRP_MOD && tb == k);
+        CHECK(pl_ia_find(PL_PAGE_MOD1 + k, &g, &tb) && g == PL_GRP_FX && tb == mod_tab);
     }
     CHECK(!pl_ia_find(PL_PAGE_MOD1 + 4, &(int){0}, &(int){0}));
 }
@@ -66,9 +74,16 @@ TEST(test_mod_tabs)
 TEST(test_find_every_page)
 {
     int seen[PL_GROUPS][8] = {{0}};
-    for (int page = 0; page < PL_PAGE_MOD1 + PL_MOD_PAGES; page++) {
+    for (int page = 0; page < PL_VIEW_PAGES; page++) {
+        if (page == PL_PAGE_REVERB || page == PL_PAGE_PITCH) {
+            continue;
+        }
         int g = -1, t = -1;
         CHECK(pl_ia_find(page, &g, &t));
+        if (page == 0) {
+            CHECK(g == PL_GRP_PERF && t == 0);
+            continue;
+        }
         const pl_tab_t *tab = pl_ia_tab(g, t);
         CHECK(tab != NULL);
         if (!tab) {
@@ -76,29 +91,35 @@ TEST(test_find_every_page)
         }
         if (tab->kind == PL_TAB_USER) {
             CHECK(page >= PL_USER_FIRST && page < PL_USER_FIRST + PL_USER_PAGES);
+        } else if (tab->kind == PL_TAB_MOD) {
+            CHECK(page >= PL_PAGE_MOD1 && page < PL_PAGE_MOD1 + PL_MOD_PAGES);
         } else {
             CHECK(tab->page == page && (tab->kind == PL_TAB_PAGE || tab->kind == PL_TAB_GRIDS));
             CHECK(!seen[g][t]++);
         }
     }
     int g, t;
-    CHECK(pl_ia_find(PL_PAGE_SYNTH1, &g, &t) && g == PL_GRP_SYN1 && t == 0);
-    CHECK(pl_ia_find(PL_PAGE_LAYER1 + 1, &g, &t) && g == PL_GRP_SYN2 && t == 1);
+    CHECK(pl_ia_find(PL_PAGE_SYNTH1, &g, &t) && g == PL_GRP_V1 && t == 0);
+    CHECK(pl_ia_find(PL_PAGE_LAYER1, &g, &t) && g == PL_GRP_V3 && t == 0);
+    CHECK(pl_ia_find(PL_PAGE_LAYER1 + 1, &g, &t) && g == PL_GRP_V4 && t == 0);
+    CHECK(pl_ia_find(PL_PAGE_MIX_V3, &g, &t) && g == PL_GRP_V3 && t == 2);
+    CHECK(pl_ia_find(PL_PAGE_MIX_V4, &g, &t) && g == PL_GRP_V4 && t == 2);
     CHECK(pl_ia_find(PL_PAGE_PETRI, &g, &t) && g == PL_GRP_FX);
-    CHECK(pl_ia_find(PL_USER_FIRST + 3, &g, &t) && g == PL_GRP_FX && pl_ia_tab(g, t)->kind == PL_TAB_USER);
+    CHECK(pl_ia_find(PL_USER_FIRST, &g, &t) && g == PL_GRP_FX && pl_ia_tab(g, t)->kind == PL_TAB_USER);
     CHECK(!pl_ia_find(-1, &g, &t) && !pl_ia_find(99, &g, &t));
 }
 
 // Номер на вкладке - как на экране BSP; у вкладок без страницы BSP его нет.
 TEST(test_tab_bsp_number)
 {
-    CHECK(pl_ia_tab_bsp(PL_GRP_SYN1, 0, 0) == 6 && pl_ia_tab_bsp(PL_GRP_SYN1, 1, 0) == 16);
-    CHECK(pl_ia_tab_bsp(PL_GRP_SYN2, 1, 0) == 17);
+    CHECK(pl_ia_tab_bsp(PL_GRP_V1, 0, 0) == 6 && pl_ia_tab_bsp(PL_GRP_V2, 0, 0) == 7);
+    CHECK(pl_ia_tab_bsp(PL_GRP_V3, 0, 0) == 16 && pl_ia_tab_bsp(PL_GRP_V4, 0, 0) == 17);
+    CHECK(pl_ia_tab_bsp(PL_GRP_V3, 2, 0) == -1 && pl_ia_tab_bsp(PL_GRP_V4, 2, 0) == -1);
     CHECK(pl_ia_tab_bsp(PL_GRP_DRUMS, tab_named(PL_GRP_DRUMS, "GRIDS"), 0) == -1);
     CHECK(pl_ia_tab_bsp(PL_GRP_DRUMS, tab_named(PL_GRP_DRUMS, "MIX"), 0) == -1);
-    CHECK(pl_ia_tab_bsp(PL_GRP_SYN1, tab_named(PL_GRP_SYN1, "SEQ"), 0) == -1);
-    int u = tab_named(PL_GRP_FX, "USER");
-    CHECK(pl_ia_tab_bsp(PL_GRP_FX, u, 0) == 10 && pl_ia_tab_bsp(PL_GRP_FX, u, 5) == 15);
+    CHECK(pl_ia_tab_bsp(PL_GRP_V1, tab_named(PL_GRP_V1, "SEQ"), 0) == -1);
+    int u = tab_named(PL_GRP_FX, "MACRO");
+    CHECK(pl_ia_tab_bsp(PL_GRP_FX, u, 0) == 10);
     CHECK(pl_ia_tab_bsp(PL_GRP_FX, tab_named(PL_GRP_FX, "PETRI"), 0) == 18);
 }
 
@@ -117,12 +138,15 @@ TEST(test_strips)
         CHECK(pl_ia_tab_at(g, -1) == -1 && pl_ia_tab_at(g, w) == -1 && pl_ia_tab_at(g, 479) == (w == 480 && n ? n - 1 : -1));
     }
     CHECK(pl_ia_tabs_width(PL_GRP_DRUMS) == 480); // 7 вкладок: действия нет
-    CHECK(pl_ia_tabs_width(PL_GRP_SYN1) <= 404);  // справа действие (DISH)
-    CHECK(pl_ia_tabs_width(PL_GRP_FX) <= 348);    // справа XY и EDIT
+    for (int v = 0; v < 4; v++) {
+        CHECK(pl_ia_tabs_width(PL_GRP_V1 + v) <= 256); // справа до 3 кнопок действия
+    }
+    CHECK(pl_ia_tabs_width(PL_GRP_FX) <= 335); // справа XY и EDIT
     for (int g = 0; g < PL_GROUPS; g++) {
         int x0, x1;
         pl_ia_dock_rect(g, &x0, &x1);
-        CHECK(x1 - x0 == 80 && pl_ia_dock_at(x0) == g && pl_ia_dock_at(x1 - 1) == g);
+        CHECK(x0 == g * 480 / 7 && x1 == (g + 1) * 480 / 7);
+        CHECK(x1 - x0 >= 68 && x1 - x0 <= 69 && pl_ia_dock_at(x0) == g && pl_ia_dock_at(x1 - 1) == g);
     }
     CHECK(pl_ia_dock_at(-1) == -1 && pl_ia_dock_at(480) == -1);
     CHECK(PL_IA_TOP_H + PL_IA_TABS_H + PL_IA_DOCK_H + 5 * PL_IA_ROW_H <= 480);

@@ -6,12 +6,12 @@
 
 #define N(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
-static const char *const PAGE_NAME[14] = {"MIX",     "DRUMS", "CYMBALS", "TOMS",    "RIM",     "COWBELL", "SYNTH 1",
-                                          "SYNTH 2", "FX",    "TONAL",   "LAYER 1", "LAYER 2", "GRIDS",   "PETRI"};
+static const char *const PAGE_NAME[14] = {"MIX",  "DRUMS", "CYMBALS", "TOMS", "RIM", "COWBELL", "V1",
+                                          "V2",   "FX",    "TONAL",   "V3",   "V4",  "GRIDS",   "PETRI"};
 
 // По индексу энкодера с 0; NULL - пусто.
-static const char *const MIX[16] = {NULL, "MASTER", "DRIVE", "SYNTH 1", "SYNTH 2", "KICK", "HATS", "CLAP",
-                                    "SNARE", "PUMP", "PUMP REL", "DJ FILTER", "DJ RESO", "PAN S1", "PAN S2", NULL};
+static const char *const MIX[16] = {NULL, "MASTER", "DRIVE", "V1", "V2", "KICK", "HATS", "CLAP",
+                                    "SNARE", "PUMP", "PUMP REL", "DJ FILTER", "DJ RESO", "PAN V1", "PAN V2", NULL};
 static const char *const DRUMS[16] = {NULL, "KICK TUNE", "KICK SWEEP", "SWEEP TIME", "KICK LEN", "HAT TONE",
                                       "CH LEN", "OH LEN", "CLAP TONE", "CLAP TAIL", "SN TUNE", "SN SNAP",
                                       "SN LEN", "PAN HAT", "PAN CLAP", "PAN SN"};
@@ -35,10 +35,10 @@ static const char *const PRESET[6] = {"MITOSIS", "CORAL", "MAZE", "WORMS", "SOLI
 static const char *const RESEED[2] = {"-", "RESEED"};
 static const char *const RELIEF[4] = {"HEIGHT", "EDGE", "FOLD", "VOID"};
 static const char *const ORBIT[5] = {"CIRCLE", "EIGHT", "LISS 3:2", "ROSE", "EPI"};
-static const char *const FX[16] = {NULL, "CRUSH BITS", "CRUSH RATE", "DLY S1", "DLY S2", "DLY DRUMS", "DLY TIME",
+static const char *const FX[16] = {NULL, "CRUSH BITS", "CRUSH RATE", "DLY V1", "DLY V2", "DLY DRUMS", "DLY TIME",
                                    "DLY FB", "DLY TONE", "STUTTER", "MOTION", "WIDTH", "V3 VOL", "V4 VOL", NULL,
                                    "REVERB"};
-static const char *const REVERB[16] = {NULL, "RVB S1", "RVB S2", "RVB DRUMS", "DECAY", "DAMP", "WIDTH"};
+static const char *const REVERB[16] = {NULL, "RVB V1", "RVB V2", "RVB DRUMS", "DECAY", "DAMP", "WIDTH"};
 static const char *const PITCH[16] = {NULL, "V1/3 GLD", "V2/4 GLD", "TUNING", "V1/3 GAT", "V2/4 GAT"};
 static const char *const GLIDE_STEP[7] = {"SMOOTH", "SEMI", "QUARTER", "SEMI GL", "QRTR GL", "SEMI ART", "QRTR ART"};
 static const char *const TUNING[6] = {"EQUAL", "JUST", "PYTHAG", "MEANTONE", "RAST", "BAYATI"}; // как ACID_TUNING_*
@@ -64,7 +64,7 @@ static const char *const DLY_TIME[5] = {"1/16", "1/8", "3/16", "1/4", "3/8"};
 static const char *const STUTTER[5] = {"OFF", "1/4", "1/8", "1/16", "1/32"};
 static const char *const MOTION[3] = {"CENTER", "PING-PONG", "RANDOM"};
 static const char *const ORDER[3] = {"FWD", "BOUNCE", "RANDOM"};
-static const char *const TARGET[3] = {"BOTH", "S1", "S2"};
+static const char *const TARGET[3] = {"BOTH", "V1", "V2"};
 static const char *const HELD[3] = {"FINISH", "SLIDE", "JUMP"};
 static const char *const SCALE[8] = {"CHROM", "MAJOR", "MINOR", "DORIAN", "PHRYG", "MIXO", "HARM MIN", "PENTA"};
 // Страница модулятора (энкодеры 2-13), порядок значений - как в acid_mod.h.
@@ -72,7 +72,7 @@ static const char *const MOD[16] = {NULL,     "SHAPE",   "RATE",    "SYNC",    "
                                     "AMOUNT", "DEPTH 1", "DEPTH 2", "DEPTH 3", "DEPTH 4", NULL,      NULL,     NULL};
 static const char *const MOD_SHAPE[8] = {"SIN", "TRI", "SAW", "RAMP", "SQR", "S&H", "DRIFT", "ENV"};
 static const char *const MOD_SYNC[9] = {"FREE", "1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BARS", "4 BARS", "8 BARS"};
-static const char *const MOD_TRIG[14] = {"FREE", "S1 NOTE", "S2 NOTE", "S1 ACC", "S2 ACC", "KICK", "SNARE",
+static const char *const MOD_TRIG[14] = {"FREE", "V1 NOTE", "V2 NOTE", "V1 ACC", "V2 ACC", "KICK", "SNARE",
                                          "HAT",  "CLAP",    "PERC",    "BEAT",   "BAR",    "4 BARS", "STEP"};
 static const char *const MOD_NAME[PL_MOD_PAGES] = {"MOD 1", "MOD 2", "MOD 3", "MOD 4"};
 static const char *const OFF_ON[2] = {"OFF", "ON"};
@@ -514,7 +514,7 @@ const char *pl_page_summary(int page, const uint8_t page_raw[16], char buf[24])
 
 const char *pl_user_name(int up)
 {
-    static const char *const NAME[PL_USER_PAGES] = {"USER 1", "USER 2", "USER 3", "USER 4", "USER 5", "USER 6"};
+    static const char *const NAME[PL_USER_PAGES] = {"MACRO", "USER 2", "USER 3", "USER 4", "USER 5", "USER 6"};
     return up >= 0 && up < PL_USER_PAGES ? NAME[up] : NULL;
 }
 

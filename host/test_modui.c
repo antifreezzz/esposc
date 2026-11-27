@@ -54,7 +54,7 @@ TEST(test_view_cell_mod_page)
     CHECK(!strcmp(c.label, "DEPTH 3") && c.bipolar && c.v == 100 && !strcmp(c.text, "+36") && c.src == NULL);
     pl_view_cell(&m, PL_PAGE_MOD1 + 1, 13, &c);
     CHECK(c.label == NULL);
-    pl_view_cell(&m, PL_PAGE_MOD1 + 6, 1, &c);
+    pl_view_cell(&m, PL_VIEW_PAGES, 1, &c);
     CHECK(c.label == NULL);
     // Под именем глубины - цель: её подпись и цвет страницы цели; пустая или негодная цель - нет.
     m.mod_t[1][2] = (pl_mod_target_t){0, 2}; // MIX DRIVE

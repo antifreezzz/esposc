@@ -37,7 +37,7 @@
 #define LOAD_WARN 85
 #define LOAD_STALE_MS 2000
 
-enum { OVL_NONE, OVL_VAL, OVL_USER, OVL_MODE, OVL_MORPH, OVL_SUB }; // OVL_SUB - подэкран REVERB или PITCH
+enum { OVL_NONE, OVL_VAL, OVL_MOD, OVL_ROUTE, OVL_MODE, OVL_MORPH, OVL_SUB }; // OVL_SUB - подэкран REVERB или PITCH
 
 typedef struct {
     lv_obj_t *card, *arc, *val, *name, *sub, *pdot, *empty_dot;
@@ -53,8 +53,10 @@ typedef struct {
 static struct {
     int group;              // открытая группа дока PL_GRP_*
     int tab[PL_GROUPS];     // последняя открытая вкладка каждой группы
-    int user;               // какая своя страница открыта на вкладке USER (0..5)
-    int page;               // открытая страница ручек (0..22)
+    int user;               // макро-страница на панели всегда 0 (MACRO)
+    int mod;                // активный модулятор 0..3 во вкладке FX -> MOD
+    int route_idx;          // для OVL_ROUTE: 0 (V3) или 1 (V4)
+    int page;               // открытая страница ручек (0..PL_VIEW_PAGES-1)
     int dish;               // 1 - на странице с чашкой открыт экран чашки вместо карточек
     int overlay;            // OVL_* поверх экрана
     int sub;                // страница подэкрана OVL_SUB: PL_PAGE_REVERB, PL_PAGE_PITCH
@@ -161,14 +163,20 @@ static int bar_kind(void)
     return overlay_on() ? PL_BAR_OVERLAY : PL_BAR_MAIN;
 }
 
+static const pl_tab_t *cur_tab(void);
+
 static uint32_t group_color(int g)
 {
     switch (g) {
     case PL_GRP_DRUMS: return pl_page_color(1);
-    case PL_GRP_SYN1: return pl_page_color(PL_PAGE_SYNTH1);
-    case PL_GRP_SYN2: return pl_page_color(PL_PAGE_SYNTH1 + 1);
-    case PL_GRP_FX: return pl_page_color(8);
-    case PL_GRP_MOD: return C_MOD;
+    case PL_GRP_V1: return pl_page_color(PL_PAGE_SYNTH1);
+    case PL_GRP_V2: return pl_page_color(PL_PAGE_SYNTH1 + 1);
+    case PL_GRP_V3: return pl_page_color(PL_PAGE_LAYER1);
+    case PL_GRP_V4: return pl_page_color(PL_PAGE_LAYER1 + 1);
+    case PL_GRP_FX: {
+        const pl_tab_t *t = cur_tab();
+        return g == u.group && t && t->kind == PL_TAB_MOD ? C_MOD : pl_page_color(8);
+    }
     default: return C_TEXT;
     }
 }
@@ -190,8 +198,8 @@ static int view_page(void)
     return u.ed.state == PL_EDIT_PICK_KNOB ? u.ed.page : u.overlay == OVL_SUB ? u.sub : u.page;
 }
 
-// Какие кнопки действий стоят правее вкладок у открытой вкладки (до двух).
-static int tab_actions(const pl_model_t *m, const char *acts[2], int on[2])
+// Какие кнопки действий стоят правее вкладок у открытой вкладки (до трёх).
+static int tab_actions(const pl_model_t *m, const char *acts[3], int on[3])
 {
     const pl_tab_t *t = cur_tab();
     if (!t || !pl_ia_tabs(u.group)) {
@@ -203,6 +211,16 @@ static int tab_actions(const pl_model_t *m, const char *acts[2], int on[2])
             acts[1] = "EDIT", on[1] = 0;
             return 2;
         }
+        return 1;
+    }
+    if (t->kind == PL_TAB_MOD) {
+        acts[0] = "M-", on[0] = 0;
+        acts[1] = "M+", on[1] = 0;
+        return 2;
+    }
+    if ((u.group == PL_GRP_V3 || u.group == PL_GRP_V4) &&
+        (t->kind == PL_TAB_SEQ || t->page == PL_PAGE_MIX_V3 || t->page == PL_PAGE_MIX_V4)) {
+        acts[0] = "ROUTE", on[0] = 0;
         return 1;
     }
     if (u.dish) {
@@ -240,32 +258,43 @@ static void draw_pill(lv_layer_t *layer, const lv_area_t *a, const char *text, i
     lv_draw_label(layer, &l, &ta);
 }
 
-// Заголовок и сводка в основной шапке: имя группы и что внутри (тип синта, модель ударки, дилэй, своя страница).
+// Заголовок и сводка в основной шапке: имя группы и что внутри (тип синта, маршрут, модель ударки, дилэй, макро, мод).
 static void main_title(const pl_model_t *m, const char **title, char sub[24])
 {
     sub[0] = 0;
     const pl_tab_t *t = cur_tab();
-    if (u.group == PL_GRP_SYN1 || u.group == PL_GRP_SYN2) {
-        int k = u.group - PL_GRP_SYN1;
-        *title = k ? "SYNTH 2" : "SYNTH 1";
-        int sp = t && t->page == PL_PAGE_LAYER1 + k ? t->page : PL_PAGE_SYNTH1 + k;
+    if (u.group >= PL_GRP_V1 && u.group <= PL_GRP_V4) {
+        int v = u.group - PL_GRP_V1;
+        *title = pl_ia_group_name(u.group);
+        int sp = v < 2 ? PL_PAGE_SYNTH1 + v : PL_PAGE_LAYER1 + (v - 2);
         if (m && m->have) {
             char tmp[24]; // сводка пишет в свой буфер: источник и приёмник snprintf не пересекаются
-            snprintf(sub, 24, "%s", pl_page_summary(sp, m->raw[sp], tmp));
+            pl_page_summary(sp, m->raw[sp], tmp);
+            if (v >= 2) {
+                static const char *const RTAG[PL_ROUTES] = {"LYR V1", "LYR V2", "DUO V1", "DUO V2", "OWN"};
+                int r = m->layer_route[v - 2] % PL_ROUTES;
+                if (m->raw[sp][1] == PL_LAYER_OFF) {
+                    snprintf(sub, 24, "OFF - %s", RTAG[r]);
+                } else {
+                    snprintf(sub, 24, "%.11s - %s", tmp, RTAG[r]);
+                }
+            } else {
+                snprintf(sub, 24, "%s", tmp);
+            }
         }
         return;
     }
-    *title = pl_ia_group_name(u.group);
+    *title = t && t->kind == PL_TAB_MOD ? "MOD" : pl_ia_group_name(u.group);
     if (!m || !t) {
         return;
     }
-    if (t->kind == PL_TAB_PAGE && is_mod(u.page) && (m->mod_have >> (u.page - PL_PAGE_MOD1) & 1)) {
+    if (t->kind == PL_TAB_MOD && (m->mod_have >> u.mod & 1)) {
         const uint8_t *raw = pl_model_raw(m, u.page);
         char a[12], b[12];
-        snprintf(sub, 24, "%s %s", pl_value_text(u.page, 1, raw[1], raw, a),
+        snprintf(sub, 24, "M%d %s %s", u.mod + 1, pl_value_text(u.page, 1, raw[1], raw, a),
                  pl_value_text(u.page, 4, raw[4], raw, b));
     } else if (t->kind == PL_TAB_USER) {
-        snprintf(sub, 24, "%s", pl_user_name(u.user));
+        snprintf(sub, 24, "MACRO");
     } else if (m->have) {
         int sp = t->page < PL_PAGES ? t->page : 1;
         char tmp[24];
@@ -295,9 +324,12 @@ static void overlay_title(const pl_model_t *m, char nav[40], uint32_t *nc, const
         pl_view_cell(m, u.pick_page, u.pick_enc, &c);
         snprintf(nav, 40, "%s / %s", pl_view_page_name(u.pick_page), c.label ? c.label : "?");
         *nc = pl_view_page_color(u.pick_page);
-    } else if (u.overlay == OVL_USER) {
-        snprintf(nav, 40, "USER PAGE");
-        *nc = pl_view_page_color(PL_USER_FIRST);
+    } else if (u.overlay == OVL_MOD) {
+        snprintf(nav, 40, "MODULATOR");
+        *nc = C_MOD;
+    } else if (u.overlay == OVL_ROUTE) {
+        snprintf(nav, 40, u.route_idx == 0 ? "V3 ROUTE" : "V4 ROUTE");
+        *nc = pl_page_color(PL_PAGE_LAYER1 + u.route_idx);
     } else if (u.overlay == OVL_MODE) {
         snprintf(nav, 40, "MODE");
         *nc = C_TEXT;
@@ -382,12 +414,14 @@ static void bar_draw(lv_event_t *e)
 
     const char *title;
     char sub[24];
+    int t0, t1;
+    pl_nav_title(PL_BAR_MAIN, &t0, &t1);
     main_title(m, &title, sub);
     l.font = &bc_22;
     l.align = LV_TEXT_ALIGN_LEFT;
     l.color = lv_color_hex(group_color(u.group));
     l.text = title;
-    lv_area_t ta = {12, 8, 224, TOP_H - 1};
+    lv_area_t ta = {t0, 8, t1 - 1, TOP_H - 1};
     lv_draw_label(layer, &l, &ta);
     if (sub[0]) {
         lv_point_t sz;
@@ -395,9 +429,14 @@ static void bar_draw(lv_event_t *e)
         l.font = &bc_17;
         l.color = lv_color_hex(C_DIM);
         l.text = sub;
-        lv_area_t sa = {12 + sz.x + 10, 11, 224, TOP_H - 1};
+        lv_area_t sa = {t0 + sz.x + 8, 11, t1 - 1, TOP_H - 1};
         lv_draw_label(layer, &l, &sa);
     }
+
+    int px0, px1;
+    pl_nav_rect(PL_BAR_MAIN, PL_NAV_PROJ, &px0, &px1);
+    lv_area_t pja = {px0, 6, px1 - 1, TOP_H - 7};
+    draw_pill(layer, &pja, "PRJ", 0, C_ACCENT, 8);
 
     // Плашка PLAY с треугольником/квадратом и темпом.
     int x0, x1, ext = 0;
@@ -498,25 +537,36 @@ static void tabs_draw(lv_event_t *e)
         pl_ia_tab_rect(u.group, t, &x0, &x1);
         const pl_tab_t *tab = pl_ia_tab(u.group, t);
         int on = t == u.tab[u.group];
-        int bsp = pl_ia_tab_bsp(u.group, t, u.user);
+        int sub = tab->kind == PL_TAB_MOD ? u.mod : u.user;
+        int bsp = pl_ia_tab_bsp(u.group, t, sub);
         if (bsp >= 0) {
             char num[16];
             snprintf(num, sizeof num, "%d", bsp);
             lv_point_t nsz, tsz;
             lv_text_get_size(&nsz, num, &bc_15, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
             lv_text_get_size(&tsz, tab->name, &bc_17, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-            int sx = x0 + (x1 - x0 - (nsz.x + 4 + tsz.x)) / 2;
-            l.font = &bc_15;
-            l.align = LV_TEXT_ALIGN_LEFT;
-            l.color = lv_color_hex(on ? ui_mix(pc, C_BG, 90) : C_MUTED);
-            l.text = num;
-            lv_area_t na = {sx, base.y1 + 11, sx + nsz.x + 4, base.y2};
-            lv_draw_label(layer, &l, &na);
-            l.font = &bc_17;
-            l.color = lv_color_hex(on ? pc : C_DIM);
-            l.text = tab->name;
-            lv_area_t ta = {sx + nsz.x + 4, base.y1 + 9, x1 - 1, base.y2};
-            lv_draw_label(layer, &l, &ta);
+            int gap = nsz.x + 4 + tsz.x <= x1 - x0 - 2 ? 4 : 2;
+            if (nsz.x + gap + tsz.x <= x1 - x0) {
+                int sx = x0 + (x1 - x0 - (nsz.x + gap + tsz.x)) / 2;
+                l.font = &bc_15;
+                l.align = LV_TEXT_ALIGN_LEFT;
+                l.color = lv_color_hex(on ? ui_mix(pc, C_BG, 90) : C_MUTED);
+                l.text = num;
+                lv_area_t na = {sx, base.y1 + 11, sx + nsz.x + gap, base.y2};
+                lv_draw_label(layer, &l, &na);
+                l.font = &bc_17;
+                l.color = lv_color_hex(on ? pc : C_DIM);
+                l.text = tab->name;
+                lv_area_t ta = {sx + nsz.x + gap, base.y1 + 9, x1 - 1, base.y2};
+                lv_draw_label(layer, &l, &ta);
+            } else {
+                l.font = &bc_17;
+                l.align = LV_TEXT_ALIGN_CENTER;
+                l.color = lv_color_hex(on ? pc : C_DIM);
+                l.text = tab->name;
+                lv_area_t ta = {x0, base.y1 + 9, x1 - 1, base.y2};
+                lv_draw_label(layer, &l, &ta);
+            }
         } else {
             l.font = &bc_17;
             l.align = LV_TEXT_ALIGN_CENTER;
@@ -532,8 +582,8 @@ static void tabs_draw(lv_event_t *e)
             lv_draw_fill(layer, &f, &ul);
         }
     }
-    const char *acts[2];
-    int act_on[2];
+    const char *acts[3];
+    int act_on[3];
     int n = tab_actions(pick_m, acts, act_on);
     for (int i = 0; i < n; i++) {
         int x0, x1;
@@ -584,9 +634,10 @@ static void dock_draw(lv_event_t *e)
             b.color = lv_color_hex(pc);
             lv_draw_border(layer, &b, &ba);
         } else if (en) {
+            int mid = (x0 + x1) / 2;
             f.radius = 2;
             f.color = lv_color_hex(ui_mix(pc, C_BAR, 115));
-            lv_area_t bar = {x0 + 34, base.y2 - 8, x0 + 45, base.y2 - 6};
+            lv_area_t bar = {mid - 6, base.y2 - 8, mid + 5, base.y2 - 6};
             lv_draw_fill(layer, &f, &bar);
         }
         l.color = lv_color_hex(on ? pc : en ? C_DIM : C_MUTED);
@@ -596,7 +647,7 @@ static void dock_draw(lv_event_t *e)
         if (g == bsp_grp) {
             f.radius = 4;
             f.color = lv_color_hex(C_BSP);
-            lv_area_t dot = {x0 + 62, base.y1 + 9, x0 + 69, base.y1 + 16};
+            lv_area_t dot = {x1 - 14, base.y1 + 9, x1 - 7, base.y1 + 16};
             lv_draw_fill(layer, &f, &dot);
         }
     }
@@ -657,30 +708,62 @@ static void pick_draw(lv_event_t *e)
         return;
     }
 
-    if (u.overlay == OVL_USER) {
-        uint32_t pc = pl_view_page_color(PL_USER_FIRST);
-        for (int up = 0; up < PL_USER_PAGES; up++) {
-            int x, y, w, h, on = up == u.user, n = 0;
-            pl_pick_rect(PL_USER_PAGES, up, &x, &y, &w, &h);
+    if (u.overlay == OVL_MOD) {
+        for (int k = 0; k < PL_MOD_PAGES; k++) {
+            int x, y, w, h, on = k == u.mod, n = 0;
+            pl_pick_rect(PL_MOD_PAGES, k, &x, &y, &w, &h);
             lv_area_t a = {x, y, x + w - 1, y + h - 1};
             lv_draw_fill(layer, &f, &a);
             b.width = on ? 2 : 1;
-            b.color = lv_color_hex(on ? pc : C_TILE_BRD);
+            b.color = lv_color_hex(on ? C_MOD : C_TILE_BRD);
             lv_draw_border(layer, &b, &a);
-            for (int enc = 1; enc < PL_KNOBS; enc++) {
-                n += pick_m->user_t[up][enc][0].pe != PL_NONE;
+            for (int i = 0; i < PL_MOD_TARGETS; i++) {
+                n += pick_m->mod_t[k][i].page != PL_NONE;
             }
-            char title[20], sub[24];
-            snprintf(title, sizeof title, "%d  %s", pl_page_bsp(PL_USER_FIRST + up), pl_user_name(up));
-            snprintf(sub, sizeof sub, !(pick_m->user_have >> up & 1) ? "" : n ? "%d KNOBS" : "EMPTY", n);
+            char title[20], sub[28], sh[12];
+            snprintf(title, sizeof title, "%d  M%d", PL_BSP_MOD_FIRST + k, k + 1);
+            if (pick_m->mod_have >> k & 1) {
+                const uint8_t *mr = pick_m->mod_knob[k];
+                snprintf(sub, sizeof sub, "%s - %d TGT", pl_value_text(PL_PAGE_MOD1 + k, 1, mr[1], mr, sh), n);
+            } else {
+                sub[0] = 0;
+            }
             l.font = &bc_22;
-            l.color = lv_color_hex(on ? pc : C_TEXT);
+            l.color = lv_color_hex(on ? C_MOD : C_TEXT);
             l.text = title;
             lv_area_t ta = {a.x1 + 2, a.y1 + h / 2 - 22, a.x2 - 2, a.y2};
             lv_draw_label(layer, &l, &ta);
             l.font = &bc_15;
             l.color = lv_color_hex(C_DIM);
             l.text = sub;
+            lv_area_t sa = {a.x1 + 2, a.y1 + h / 2 + 8, a.x2 - 2, a.y2};
+            lv_draw_label(layer, &l, &sa);
+        }
+        return;
+    }
+
+    if (u.overlay == OVL_ROUTE) {
+        static const char *const RNAME[PL_ROUTES] = {"LAYER V1", "LAYER V2", "DUO V1", "DUO V2", "OWN TRACK"};
+        static const char *const RDESC[PL_ROUTES] = {"FOLLOWS V1 NOTES", "FOLLOWS V2 NOTES", "ALTERNATES WITH V1",
+                                                     "ALTERNATES WITH V2", "INDEPENDENT SEQ"};
+        uint32_t rc = pl_page_color(PL_PAGE_LAYER1 + u.route_idx);
+        int cur = pick_m->layer_route[u.route_idx];
+        for (int r = 0; r < PL_ROUTES; r++) {
+            int x, y, w, h, on = r == cur;
+            pl_pick_rect(PL_ROUTES, r, &x, &y, &w, &h);
+            lv_area_t a = {x, y, x + w - 1, y + h - 1};
+            lv_draw_fill(layer, &f, &a);
+            b.width = on ? 2 : 1;
+            b.color = lv_color_hex(on ? rc : C_TILE_BRD);
+            lv_draw_border(layer, &b, &a);
+            l.font = &bc_22;
+            l.color = lv_color_hex(on ? rc : C_TEXT);
+            l.text = RNAME[r];
+            lv_area_t ta = {a.x1 + 2, a.y1 + h / 2 - 22, a.x2 - 2, a.y2};
+            lv_draw_label(layer, &l, &ta);
+            l.font = &bc_15;
+            l.color = lv_color_hex(C_DIM);
+            l.text = RDESC[r];
             lv_area_t sa = {a.x1 + 2, a.y1 + h / 2 + 8, a.x2 - 2, a.y2};
             lv_draw_label(layer, &l, &sa);
         }
@@ -1186,6 +1269,7 @@ void ui_open_morph(void)
 static void select_tab(pl_model_t *m, int group, int tab, uint32_t ms, int from_bsp)
 {
     release_all(m);
+    us_close_pick();
     u.overlay = OVL_NONE;
     u.ed.state = PL_EDIT_OFF;
     u.dish = 0;
@@ -1202,7 +1286,9 @@ static void select_tab(pl_model_t *m, int group, int tab, uint32_t ms, int from_
         us_set_synth(x->page);
         return;
     }
-    u.page = x->kind == PL_TAB_USER ? PL_USER_FIRST + u.user : x->page;
+    u.page = x->kind == PL_TAB_USER ? PL_USER_FIRST + u.user
+           : x->kind == PL_TAB_MOD  ? PL_PAGE_MOD1 + u.mod
+                                    : x->page;
     if (!from_bsp) {
         link_page(u.page);
         pl_model_page_sent(m, ms);
@@ -1404,14 +1490,20 @@ static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap
             set_knob(m, u.pick_page, u.pick_enc, t);
         }
         u.overlay = u.val_back;
-    } else if (u.overlay == OVL_USER) {
-        int up = pl_pick_at(PL_USER_PAGES, x0, y0);
-        if (up >= 0 && up == pl_pick_at(PL_USER_PAGES, x1, y1)) {
-            u.user = up;
+    } else if (u.overlay == OVL_MOD) {
+        int k = pl_pick_at(PL_MOD_PAGES, x0, y0);
+        if (k >= 0 && k == pl_pick_at(PL_MOD_PAGES, x1, y1)) {
+            u.mod = k;
             select_tab(m, PL_GRP_FX, u.tab[PL_GRP_FX], ms, 0);
         } else {
             u.overlay = OVL_NONE;
         }
+    } else if (u.overlay == OVL_ROUTE) {
+        int r = pl_pick_at(PL_ROUTES, x0, y0);
+        if (r >= 0 && r == pl_pick_at(PL_ROUTES, x1, y1) && pl_model_layer_route(m, u.route_idx, r) >= 0) {
+            link_layer_route(u.route_idx, r);
+        }
+        u.overlay = OVL_NONE;
     } else if (u.overlay == OVL_MODE) {
         int modes[4], n = pl_nav_modes(m->mode, modes);
         int i = pl_nav_mode_at(n, x0, y0);
@@ -1512,15 +1604,15 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
             if (t >= 0) {
                 u.nav_touch = 1;
                 const pl_tab_t *tab = pl_ia_tab(u.group, t);
-                if (t == u.tab[u.group] && tab && tab->kind == PL_TAB_USER) {
+                if (t == u.tab[u.group] && tab && tab->kind == PL_TAB_MOD) {
                     release_all(m);
-                    u.overlay = OVL_USER;
+                    u.overlay = OVL_MOD;
                 } else {
                     select_tab(m, u.group, t, ms, 0);
                 }
             } else if (tap && pl_nav_tab_tap(u.group, x0, y0, x1, y1) < 0) {
-                const char *acts[2];
-                int act_on[2];
+                const char *acts[3];
+                int act_on[3];
                 int n_acts = tab_actions(m, acts, act_on);
                 int a = pl_nav_act_tap(u.group, n_acts, x0, y0, x1, y1);
                 if (a >= 0) {
@@ -1531,6 +1623,13 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
                     } else if (!strcmp(acts[a], "EDIT")) {
                         release_all(m);
                         pl_edit_start(&u.ed, u.user);
+                    } else if (!strcmp(acts[a], "M-") || !strcmp(acts[a], "M+")) {
+                        u.mod = (u.mod + (acts[a][1] == '-' ? 3 : 1)) & 3;
+                        select_tab(m, PL_GRP_FX, u.tab[PL_GRP_FX], ms, 0);
+                    } else if (!strcmp(acts[a], "ROUTE")) {
+                        release_all(m);
+                        u.route_idx = u.group - PL_GRP_V3;
+                        u.overlay = OVL_ROUTE;
                     } else if (!strcmp(acts[a], "DISH")) {
                         release_all(m);
                         u.dish = 1;
@@ -1572,8 +1671,8 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
     if (m->goto_page >= 0 && !down && u.grab < 0 && !editing()) {
         int g, t;
         if (pl_ia_find(m->goto_page, &g, &t)) {
-            if (is_user(m->goto_page)) {
-                u.user = m->goto_page - PL_USER_FIRST;
+            if (is_mod(m->goto_page)) {
+                u.mod = m->goto_page - PL_PAGE_MOD1;
             }
             select_tab(m, g, t, ms, 1);
         }
@@ -1611,10 +1710,10 @@ static void check_bar_redraw(const pl_model_t *m, uint32_t ms)
 static void check_bars_redraw(const pl_model_t *m, uint32_t ms)
 {
     check_bar_redraw(m, ms);
-    const char *acts[2];
-    int act_on[2];
+    const char *acts[3];
+    int act_on[3];
     int n_acts = tab_actions(m, acts, act_on);
-    int tkey = u.group | u.tab[u.group] << 4 | u.user << 8 | u.dish << 12 | n_acts << 14 |
+    int tkey = u.group | u.tab[u.group] << 4 | u.mod << 8 | u.dish << 12 | n_acts << 14 |
                (n_acts > 0 ? act_on[0] << 16 : 0);
     if (tkey != u.drawn_tabs) {
         u.drawn_tabs = tkey;
@@ -1624,7 +1723,8 @@ static void check_bars_redraw(const pl_model_t *m, uint32_t ms)
     if (m->have && m->mode == 1) {
         pl_ia_find(m->bsp_page, &bsp_grp, &bsp_tab);
     }
-    int dkey = u.group | (bsp_grp + 1) << 4;
+    const pl_tab_t *ct = cur_tab();
+    int dkey = u.group | (bsp_grp + 1) << 4 | ((u.group == PL_GRP_FX && ct && ct->kind == PL_TAB_MOD) << 8);
     if (dkey != u.drawn_dock) {
         u.drawn_dock = dkey;
         lv_obj_invalidate(u.dock);
@@ -1636,14 +1736,18 @@ static int pick_state_key(const pl_model_t *m)
     if (editing() && u.ed.state == PL_EDIT_PICK_PAGE) {
         return 0x100000;
     }
-    if (u.overlay == OVL_USER) {
-        int k = 0x200000 | u.user | m->user_have << 4;
-        for (int up = 0; up < PL_USER_PAGES; up++) {
-            for (int e = 1; e < PL_KNOBS; e++) {
-                k ^= (m->user_t[up][e][0].pe != PL_NONE) << (8 + up);
+    if (u.overlay == OVL_MOD) {
+        int k = 0x200000 | u.mod | m->mod_have << 4;
+        for (int mk = 0; mk < PL_MOD_PAGES; mk++) {
+            k ^= m->mod_knob[mk][1] << (8 + 3 * mk);
+            for (int i = 0; i < PL_MOD_TARGETS; i++) {
+                k ^= (m->mod_t[mk][i].page != PL_NONE) << (16 + 4 * mk + i);
             }
         }
         return k;
+    }
+    if (u.overlay == OVL_ROUTE) {
+        return 0x600000 | (u.route_idx << 4) | m->layer_route[u.route_idx];
     }
     if (u.overlay == OVL_MODE) {
         return 0x300000 | m->mode << 4 | m->demo;
@@ -1694,7 +1798,8 @@ void ui_step(pl_model_t *m, int down, int x, int y, uint32_t ms)
     int show_seq = !ovl && !u.dish && t && t->kind == PL_TAB_SEQ;
     int show_xy = !ovl && !u.dish && xy_on();
     int show_grid = edit_grid || reverb_grid ||
-                    (!ovl && !u.dish && t && (t->kind == PL_TAB_PAGE || (t->kind == PL_TAB_USER && !show_xy)));
+                    (!ovl && !u.dish && t &&
+                     (t->kind == PL_TAB_PAGE || t->kind == PL_TAB_MOD || (t->kind == PL_TAB_USER && !show_xy)));
     int show_mod = show_grid && !ovl && is_mod(u.page);
 
     ui_show(u.tabs, show_tabs);

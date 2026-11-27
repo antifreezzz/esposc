@@ -21,7 +21,12 @@ typedef struct {
 // Цели макро ставятся не сразу, а шагом связки: не больше стольких ручек за кусок (пересчёт до ~70 мкс на ручку).
 #define ACID_LINK_PER_CHUNK 2
 #define ACID_LINK_DEFER (ACID_PAGES * ACID_KNOBS)
-#define ACID_LINK_PAGES (ACID_PAGE_PITCH + 1)
+#define ACID_LINK_PAGES (ACID_PAGE_PITCH + 3)
+#define ACID_LINK_LOCKS 8
+
+typedef struct {
+    uint8_t synth, pat, step, enc, val;
+} acid_link_lock_ev_t;
 
 typedef struct {
     uint8_t bsp_pos[ACID_KNOBS]; // последнее значение энкодера BSP, 0xFF - не крутили
@@ -48,7 +53,8 @@ typedef struct {
     acid_seq_t *seq;
     uint8_t hold_synth, hold_pat;
     int16_t hold_step;
-    uint8_t lock_pend, lock_synth, lock_pat, lock_step, lock_enc, lock_val;
+    acid_link_lock_ev_t lock_q[ACID_LINK_LOCKS];
+    uint8_t lock_head, lock_n, seq_save;
 } acid_link_t;
 
 // И при каждой смене режима демо <-> live. Свои страницы и модуляторы не трогает.
@@ -58,6 +64,7 @@ void acid_link_use_mod(acid_link_t *l, acid_mod_t *m);
 void acid_link_use_seq(acid_link_t *l, acid_seq_t *q);
 void acid_link_seq_hold(acid_link_t *l, int synth, int pat, int step);
 int acid_link_lock_take(acid_link_t *l, uint8_t *synth, uint8_t *pat, uint8_t *step, uint8_t *enc, uint8_t *val);
+int acid_link_take_seq_save(acid_link_t *l);
 
 // Следующее событие для панели после вызова, который вернул 1 (цели слота своей страницы). 0 - больше нет.
 int acid_link_take(acid_link_t *l, acid_link_ev_t *out);

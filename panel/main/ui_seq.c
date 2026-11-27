@@ -122,7 +122,7 @@ static void tool_draw(lv_event_t *e)
     lv_area_t a;
     char buf[32];
     uint32_t sc = synth_color();
-    static const char *const SYNTH_NAMES[] = {"S1", "S2", "V3", "V4"};
+    static const char *const SYNTH_NAMES[] = {"V1", "V2", "V3", "V4"};
     rect_area(PL_ST_SYNTH, 0, 0, &a);
     snprintf(buf, sizeof buf, "%s%s", SYNTH_NAMES[g.synth % PL_SEQ_SYNTHS], g.synth >= 2 && m && m->layer_route[g.synth - 2] != 4 ? "*" : "");
     button(layer, &a, buf, 1, sc);
@@ -389,7 +389,7 @@ static void pick_draw(lv_event_t *e)
         } else if (g.picking == PICK_VOICES) {
             static const char *const names[] = {"2+2", "2+1+1", "3+1", "1+1+1+1", "V3 ROUTE", "V4 ROUTE", "DONE"};
             if (s == 4 || s == 5) {
-                static const char *const route[] = {"S1", "S2", "DUO1", "DUO2", "OWN"};
+                static const char *const route[] = {"V1", "V2", "DUO1", "DUO2", "OWN"};
                 snprintf(buf, sizeof buf, "V%d: %s\n%s", s - 1, route[g.m->layer_route[s - 4] % PL_ROUTES], g.m->raw[PL_PAGE_LAYER1 + s - 4][1] == PL_LAYER_OFF ? "TYPE OFF" : "TYPE ON");
             } else {
                 static const char *const mapping[] = {"V3>S1 V4>S2", "V3>S1 V4 OWN", "V3+V4>S1", "ALL OWN"};

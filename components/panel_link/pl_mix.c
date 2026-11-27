@@ -13,7 +13,7 @@
 
 int pl_mix_is(int page)
 {
-    return page >= PL_PAGE_MIX_DRUMS && page < PL_PAGE_MIX_DRUMS + PL_MIX_PAGES;
+    return (page >= PL_PAGE_MIX_DRUMS && page <= PL_PAGE_MIX_V2) || page == PL_PAGE_MIX_V3 || page == PL_PAGE_MIX_V4;
 }
 
 // Энкодер TRANS по типу: 303 - E10, Plaits - E9, у чашки и выключенного слоя нет (0).
@@ -30,7 +30,7 @@ static const uint8_t DRUMS[PL_KNOBS][2] = {
     [14] = {PAGE_FX, 5},                                                                               // посыл ударки
 };
 
-int pl_mix_target(int page, int enc, int type, int ltype, int *tpage, int *tenc)
+int pl_mix_target_route(int page, int enc, int type, int route, int *tpage, int *tenc)
 {
     if (!pl_mix_is(page) || enc < 1 || enc >= PL_KNOBS) {
         return 0;
@@ -38,18 +38,38 @@ int pl_mix_target(int page, int enc, int type, int ltype, int *tpage, int *tenc)
     int p = -1, e = 0;
     if (page == PL_PAGE_MIX_DRUMS) {
         p = DRUMS[enc][0], e = DRUMS[enc][1];
-    } else {
-        int k = page - PL_PAGE_MIX_SYN1; // синт 0 или 1
+    } else if (page == PL_PAGE_MIX_V1 || page == PL_PAGE_MIX_V2) {
+        int k = page - PL_PAGE_MIX_V1; // V1 или V2
         switch (enc) {
         case 1: p = PAGE_MIX, e = 3 + k; break;
         case 2: p = PAGE_MIX, e = 13 + k; break;
         case 3: p = PAGE_FX, e = 3 + k; break;
-        case 4: p = PAGE_FX, e = 12 + k; break;
-        case 5: p = PL_PAGE_SYNTH1 + k, e = trans_enc(type); break;
-        case 6: p = PL_PAGE_LAYER1 + k, e = trans_enc(ltype); break;
+        case 4: p = PL_PAGE_SYNTH1 + k, e = trans_enc(type); break;
+        case 5:
+        case 6:
+        case 7: p = PL_PAGE_SYNTH1 + k, e = DRIVE_ENC + enc - 5; break;
+        default: break;
+        }
+    } else {
+        int idx = page - PL_PAGE_MIX_V3; // V3 (0) или V4 (1)
+        int bus = idx == 0 ? (route == 1 || route == 3 ? 1 : 0) : (route == 0 || route == 2 ? 0 : 1);
+        int lpage = PL_PAGE_LAYER1 + idx;
+        switch (enc) {
+        case 1: p = PAGE_FX, e = 12 + idx; break;
+        case 2: p = PAGE_MIX, e = 13 + bus; break;
+        case 3: p = PAGE_FX, e = 3 + bus; break;
+        case 4:
+            if (type != PL_LAYER_OFF) {
+                p = lpage, e = trans_enc(type);
+            }
+            break;
+        case 5:
+        case 6:
         case 7:
-        case 8:
-        case 9: p = PL_PAGE_SYNTH1 + k, e = DRIVE_ENC + enc - 7; break;
+            if (type != PL_LAYER_OFF) {
+                p = lpage, e = DRIVE_ENC + enc - 5;
+            }
+            break;
         default: break;
         }
     }
@@ -58,4 +78,11 @@ int pl_mix_target(int page, int enc, int type, int ltype, int *tpage, int *tenc)
     }
     *tpage = p, *tenc = e;
     return 1;
+}
+
+int pl_mix_target(int page, int enc, int type, int ltype, int *tpage, int *tenc)
+{
+    (void)ltype;
+    int route = page == PL_PAGE_MIX_V4 ? 1 : 0;
+    return pl_mix_target_route(page, enc, type, route, tpage, tenc);
 }

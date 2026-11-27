@@ -132,7 +132,23 @@ TEST(test_label_follows_model)
     CHECK(strcmp(pl_knob_label(3, 6, raw), "INDEX") == 0);
     raw[1] = 4; // шум
     CHECK(strcmp(pl_knob_label(4, 7, raw), "COLOR") == 0);
-    CHECK(strcmp(pl_page_name(6), "SYNTH 1") == 0);
+    char buf[12];
+    CHECK(strcmp(pl_page_name(6), "V1") == 0);
+    CHECK(strcmp(pl_page_name(7), "V2") == 0);
+    CHECK(strcmp(pl_page_name(10), "V3") == 0);
+    CHECK(strcmp(pl_page_name(11), "V4") == 0);
+    CHECK(strcmp(pl_knob_label(0, 3, raw), "V1") == 0);
+    CHECK(strcmp(pl_knob_label(0, 4, raw), "V2") == 0);
+    CHECK(strcmp(pl_knob_label(0, 13, raw), "PAN V1") == 0);
+    CHECK(strcmp(pl_knob_label(0, 14, raw), "PAN V2") == 0);
+    CHECK(strcmp(pl_knob_label(8, 3, raw), "DLY V1") == 0);
+    CHECK(strcmp(pl_knob_label(8, 4, raw), "DLY V2") == 0);
+    CHECK(strcmp(pl_value_text(9, 4, 1, raw, buf), "V1") == 0);
+    CHECK(strcmp(pl_value_text(9, 4, 2, raw, buf), "V2") == 0);
+    CHECK(strcmp(pl_value_text(PL_PAGE_MOD1, 4, 1, raw, buf), "V1 NOTE") == 0);
+    CHECK(strcmp(pl_value_text(PL_PAGE_MOD1, 4, 2, raw, buf), "V2 NOTE") == 0);
+    CHECK(strcmp(pl_value_text(PL_PAGE_MOD1, 4, 3, raw, buf), "V1 ACC") == 0);
+    CHECK(strcmp(pl_value_text(PL_PAGE_MOD1, 4, 4, raw, buf), "V2 ACC") == 0);
 }
 
 TEST(test_labels_depend)
@@ -236,7 +252,7 @@ TEST(test_slot_label)
     CHECK(strcmp(pl_slot_label(t, raw, buf), "CUTOFF +2") == 0);
     raw[6][1] = 11; // Plaits: подпись по типу
     CHECK(strcmp(pl_slot_label(t, raw, buf), "HARMONICS +2") == 0);
-    CHECK(strcmp(pl_user_name(0), "USER 1") == 0);
+    CHECK(strcmp(pl_user_name(0), "MACRO") == 0);
     CHECK(strcmp(pl_user_name(5), "USER 6") == 0);
     CHECK(pl_user_name(6) == NULL && pl_user_name(-1) == NULL);
 }
@@ -277,7 +293,7 @@ TEST(test_fx_reverb_labels)
     CHECK(strcmp(pl_value_text(8, 15, 0, raw, buf), "0") == 0);
     CHECK(strcmp(pl_value_text(8, 15, 64, raw, buf), "64") == 0);
     CHECK(strcmp(pl_value_text(8, 15, 127, raw, buf), "127") == 0);
-    static const char *const name[6] = {"RVB S1", "RVB S2", "RVB DRUMS", "DECAY", "DAMP", "WIDTH"};
+    static const char *const name[6] = {"RVB V1", "RVB V2", "RVB DRUMS", "DECAY", "DAMP", "WIDTH"};
     CHECK(strcmp(pl_page_name(PL_PAGE_REVERB), "REVERB") == 0);
     CHECK(pl_page_color(PL_PAGE_REVERB) == pl_page_color(8));
     for (int e = 1; e < PL_KNOBS; e++) {

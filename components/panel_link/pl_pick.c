@@ -1,6 +1,7 @@
 #include "pl_pick.h"
 
 #include "pl_labels.h"
+#include "pl_mix.h"
 #include <string.h>
 #include "pl_view.h"
 
@@ -83,11 +84,11 @@ int pl_pick_view(const pl_model_t *m, int page, int enc, int *tp, int *te)
     if (is_mod(page)) { // ручки модулятора: свои списки (форма, синхронизация, запуск)
         return pl_pick_kind(page, enc, m->mod_knob[page - PL_PAGE_MOD1]);
     }
+    if (pl_mix_is(page)) { // вкладка MIX: класс цели, пустой слот - ничего
+        return pl_view_mix(m, page, enc, tp, te) ? pl_pick_kind(*tp, *te, m->raw[*tp]) : PL_PICK_NONE;
+    }
     if (page >= PL_PAGE_MOD1 + PL_MOD_PAGES) {
         return PL_PICK_NONE;
-    }
-    if (page >= PL_PAGE_MIX_DRUMS) { // вкладка MIX: класс цели, пустой слот - ничего
-        return pl_view_mix(m, page, enc, tp, te) ? pl_pick_kind(*tp, *te, m->raw[*tp]) : PL_PICK_NONE;
     }
     if (page < PL_PAGES) {
         return page >= 0 ? pl_pick_kind(page, enc, m->raw[page]) : PL_PICK_NONE;

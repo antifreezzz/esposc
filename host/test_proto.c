@@ -227,7 +227,8 @@ TEST(test_page_bsp)
     CHECK(pl_page_bsp(PL_PAGE_LAYER1) == 16 && pl_page_bsp(PL_PAGE_LAYER1 + 1) == 17);
     CHECK(pl_page_bsp(PL_PAGE_GRIDS) == -1);
     CHECK(pl_page_bsp(PL_USER_FIRST) == 10 && pl_page_bsp(PL_USER_FIRST + 5) == 15);
-    CHECK(pl_page_bsp(PL_PAGE_MIX_DRUMS) == -1 && pl_page_bsp(PL_PAGE_MIX_SYN1 + 1) == -1);
+    CHECK(pl_page_bsp(PL_PAGE_MIX_DRUMS) == -1 && pl_page_bsp(PL_PAGE_MIX_V2) == -1);
+    CHECK(pl_page_bsp(PL_PAGE_MIX_V3) == -1 && pl_page_bsp(PL_PAGE_MIX_V4) == -1);
     CHECK(pl_page_bsp(PL_PAGE_MOD1) == 19 && pl_page_bsp(PL_PAGE_MOD1 + 3) == 22);
     CHECK(pl_page_bsp(PL_PAGE_MOD1 + 4) == -1);
 }

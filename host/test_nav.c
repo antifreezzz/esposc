@@ -8,7 +8,8 @@
 
 TEST(test_main_bar)
 {
-    CHECK(pl_nav_at(PL_BAR_MAIN, 260) == PL_NAV_PLAY);
+    CHECK(pl_nav_at(PL_BAR_MAIN, 200) == PL_NAV_PROJ);
+    CHECK(pl_nav_at(PL_BAR_MAIN, 270) == PL_NAV_PLAY);
     CHECK(pl_nav_at(PL_BAR_MAIN, 360) == PL_NAV_MODE);
     CHECK(pl_nav_at(PL_BAR_MAIN, 40) == PL_NAV_NONE);  // имя группы - надпись
     CHECK(pl_nav_at(PL_BAR_MAIN, 450) == PL_NAV_NONE); // загрузка ядер - надпись
@@ -95,24 +96,24 @@ TEST(test_zones)
 
 TEST(test_dock_tap)
 {
-    CHECK(pl_nav_dock_tap(40, 450, 42, 460) == PL_GRP_PERF);
-    CHECK(pl_nav_dock_tap(200, 450, 200, 470) == PL_GRP_SYN1);
-    CHECK(pl_nav_dock_tap(200, 450, 200, 420) == PL_GRP_SYN1); // палец чуть ушёл вверх
-    CHECK(pl_nav_dock_tap(200, 450, 200, 380) == -1);
-    CHECK(pl_nav_dock_tap(200, 450, 300, 450) == -1); // съехал на соседнюю
-    CHECK(pl_nav_dock_tap(440, 450, 440, 450) == PL_GRP_MOD);
+    CHECK(pl_nav_dock_tap(34, 450, 36, 460) == PL_GRP_PERF);
+    CHECK(pl_nav_dock_tap(170, 450, 170, 470) == PL_GRP_V1);
+    CHECK(pl_nav_dock_tap(170, 450, 170, 420) == PL_GRP_V1); // палец чуть ушёл вверх
+    CHECK(pl_nav_dock_tap(170, 450, 170, 380) == -1);
+    CHECK(pl_nav_dock_tap(170, 450, 300, 450) == -1); // съехал на соседнюю
+    CHECK(pl_nav_dock_tap(445, 450, 445, 450) == PL_GRP_FX);
     CHECK(pl_nav_dock_tap(200, 300, 200, 450) == -1); // начали не в доке
 }
 
 TEST(test_tab_tap)
 {
-    CHECK(pl_nav_tab_tap(PL_GRP_SYN1, 10, 60, 12, 60) == 0);
-    CHECK(pl_nav_tab_tap(PL_GRP_SYN1, 390, 60, 390, 60) == 3);
-    CHECK(pl_nav_tab_tap(PL_GRP_SYN1, 410, 60, 410, 60) == -1); // правее вкладок - действие
-    CHECK(pl_nav_tab_tap(PL_GRP_SYN1, 10, 60, 10, 100) == -1);
+    CHECK(pl_nav_tab_tap(PL_GRP_V1, 10, 60, 12, 60) == 0);
+    CHECK(pl_nav_tab_tap(PL_GRP_V1, 200, 60, 200, 60) == 2);
+    CHECK(pl_nav_tab_tap(PL_GRP_V1, 300, 60, 300, 60) == -1); // правее вкладок - действие
+    CHECK(pl_nav_tab_tap(PL_GRP_V1, 10, 60, 10, 100) == -1);
     CHECK(pl_nav_tab_tap(PL_GRP_DRUMS, 470, 60, 470, 60) == 6);
     CHECK(pl_nav_tab_tap(PL_GRP_PERF, 10, 60, 10, 60) == -1); // у PERF вкладок нет
-    CHECK(pl_nav_tab_tap(PL_GRP_SYN1, 10, 20, 10, 60) == -1);
+    CHECK(pl_nav_tab_tap(PL_GRP_V1, 10, 20, 10, 60) == -1);
 }
 
 // Действия страницы правее вкладок: поровну, под палец, у DRUMS места нет.
@@ -126,8 +127,10 @@ TEST(test_actions)
             CHECK(pl_nav_act_tap(PL_GRP_FX, n, (x0 + x1) / 2, 58, (x0 + x1) / 2, 60) == i);
         }
     }
-    pl_nav_act_rect(PL_GRP_SYN1, 1, 0, &x0, &x1);
-    CHECK(x0 >= 400 && x1 - x0 >= 44);
+    for (int i = 0; i < 3; i++) {
+        pl_nav_act_rect(PL_GRP_V1, 3, i, &x0, &x1);
+        CHECK(x0 >= pl_ia_tabs_width(PL_GRP_V1) && x1 <= 480 && x1 - x0 >= 44);
+    }
     pl_nav_act_rect(PL_GRP_DRUMS, 1, 0, &x0, &x1);
     CHECK(x0 == x1);
     CHECK(pl_nav_act_tap(PL_GRP_DRUMS, 1, 470, 58, 470, 58) == -1);

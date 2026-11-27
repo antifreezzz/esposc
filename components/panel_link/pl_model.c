@@ -90,11 +90,16 @@ static int pos_enc(const pl_model_t *m, const pl_knob_t *k)
     if (k->src != SRC_BSP || !pl_mix_is(m->bsp_page)) {
         return k->enc;
     }
-    int t = m->bsp_page == PL_PAGE_MIX_SYN1 + 1; // у ударки типы не важны
     for (int e = 1; e < PL_KNOBS; e++) {
-        int tp, te;
-        if (pl_mix_target(m->bsp_page, e, m->raw[PL_PAGE_SYNTH1 + t][1], m->raw[PL_PAGE_LAYER1 + t][1], &tp, &te) &&
-            tp == k->page && te == k->enc) {
+        int tp, te, type = 0, route = 0;
+        if (m->bsp_page == PL_PAGE_MIX_V1 || m->bsp_page == PL_PAGE_MIX_V2) {
+            type = m->raw[PL_PAGE_SYNTH1 + (m->bsp_page - PL_PAGE_MIX_V1)][1];
+        } else if (m->bsp_page == PL_PAGE_MIX_V3 || m->bsp_page == PL_PAGE_MIX_V4) {
+            int idx = m->bsp_page - PL_PAGE_MIX_V3;
+            type = m->raw[PL_PAGE_LAYER1 + idx][1];
+            route = m->layer_route[idx];
+        }
+        if (pl_mix_target_route(m->bsp_page, e, type, route, &tp, &te) && tp == k->page && te == k->enc) {
             return e;
         }
     }

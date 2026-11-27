@@ -57,8 +57,10 @@ static void user_src(const pl_model_t *m, int up, int enc, pl_cell_t *c)
 
 int pl_view_mix(const pl_model_t *m, int page, int enc, int *tpage, int *tenc)
 {
-    int k = page == PL_PAGE_MIX_SYN1 + 1; // у ударки типы не важны
-    return pl_mix_target(page, enc, m->raw[PL_PAGE_SYNTH1 + k][1], m->raw[PL_PAGE_LAYER1 + k][1], tpage, tenc);
+    int v = page == PL_PAGE_MIX_V2 ? 1 : page == PL_PAGE_MIX_V3 ? 2 : page == PL_PAGE_MIX_V4 ? 3 : 0;
+    int src_page = v < 2 ? PL_PAGE_SYNTH1 + v : PL_PAGE_LAYER1 + (v - 2);
+    int route = v >= 2 ? m->layer_route[v - 2] : 0;
+    return pl_mix_target_route(page, enc, m->raw[src_page][1], route, tpage, tenc);
 }
 
 // Ячейка страницы модулятора: подписи и значения его ручек, под именем глубины - цель.
@@ -183,7 +185,13 @@ const char *pl_view_page_name(int page)
         return pl_page_name(page);
     }
     if (pl_mix_is(page)) {
-        static const char *const MIX[PL_MIX_PAGES] = {"DRUMS MIX", "SYNTH 1 MIX", "SYNTH 2 MIX"};
+        if (page == PL_PAGE_MIX_V3) {
+            return "V3 MIX";
+        }
+        if (page == PL_PAGE_MIX_V4) {
+            return "V4 MIX";
+        }
+        static const char *const MIX[PL_MIX_PAGES] = {"DRUMS MIX", "V1 MIX", "V2 MIX"};
         return MIX[page - PL_PAGE_MIX_DRUMS];
     }
     return page < PL_PAGES ? pl_page_name(page) : pl_user_name(page - PL_USER_FIRST);
@@ -195,7 +203,10 @@ uint32_t pl_view_page_color(int page)
         return pl_page_color(page);
     }
     if (pl_mix_is(page)) {
-        return pl_page_color(page == PL_PAGE_MIX_DRUMS ? 1 : PL_PAGE_SYNTH1 + page - PL_PAGE_MIX_SYN1);
+        if (page == PL_PAGE_MIX_V3 || page == PL_PAGE_MIX_V4) {
+            return pl_page_color(PL_PAGE_LAYER1 + page - PL_PAGE_MIX_V3);
+        }
+        return pl_page_color(page == PL_PAGE_MIX_DRUMS ? 1 : PL_PAGE_SYNTH1 + page - PL_PAGE_MIX_V1);
     }
     if (page >= PL_USER_FIRST && page < PL_USER_FIRST + PL_USER_PAGES) {
         return USER_COLOR;

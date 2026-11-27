@@ -11,6 +11,7 @@ enum {
     PL_NAV_NONE,
     PL_NAV_CLOSE,  // закрыть оверлей
     PL_NAV_ACTION, // DONE, BACK
+    PL_NAV_PROJ,   // проекты P01..P16 и INIT
     PL_NAV_PLAY,   // тап - пуск и стоп секвенсеров, сдвиг вбок - темп
     PL_NAV_MODE,   // тап - выбор режима
 };

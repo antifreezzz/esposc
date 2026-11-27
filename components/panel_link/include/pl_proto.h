@@ -26,10 +26,16 @@
 // Встроенные страницы псевдонимов (вкладки MIX инструментов): следом за своими, номера BSP нет.
 #define PL_MIX_PAGES 3
 #define PL_PAGE_MIX_DRUMS (PL_USER_FIRST + PL_USER_PAGES) // 20
-#define PL_PAGE_MIX_SYN1 (PL_PAGE_MIX_DRUMS + 1)          // 21, синт 2 - следом
+#define PL_PAGE_MIX_V1 (PL_PAGE_MIX_DRUMS + 1)            // 21
+#define PL_PAGE_MIX_V2 (PL_PAGE_MIX_V1 + 1)               // 22
+#define PL_PAGE_MIX_SYN1 PL_PAGE_MIX_V1
 // Модуляторы: страницы 23..26 внутри, на BSP 19..22.
 #define PL_MOD_PAGES 4
 #define PL_PAGE_MOD1 (PL_PAGE_MIX_DRUMS + PL_MIX_PAGES) // 23
+// Вкладки MIX для V3 и V4: за подэкраном PITCH (28), номера BSP нет.
+#define PL_PAGE_MIX_V3 (PL_PAGE_PITCH + 1)                // 29
+#define PL_PAGE_MIX_V4 (PL_PAGE_MIX_V3 + 1)               // 30
+#define PL_VIEW_PAGES (PL_PAGE_MIX_V4 + 1)                // 31
 #define PL_BSP_MOD_FIRST 19
 #define PL_MOD_TARGETS 4
 // Кадр PL_MOD_POS: выходы модуляторов и следом место каждого в периоде - у LFO фаза 0..255, у огибающей

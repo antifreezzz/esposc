@@ -14,10 +14,10 @@ typedef struct {
 
 // Кнопки по видам шапки; NONE закрывает список. Заголовок - отдельно, между кнопками.
 static const btn_t BTN[PL_BARS][3] = {
-    [PL_BAR_MAIN] = {{PL_NAV_PLAY, 228, 312}, {PL_NAV_MODE, 318, 400}},
+    [PL_BAR_MAIN] = {{PL_NAV_PROJ, 172, 230}, {PL_NAV_PLAY, 236, 316}, {PL_NAV_MODE, 322, 398}},
     [PL_BAR_OVERLAY] = {{PL_NAV_CLOSE, 4, 84}, {PL_NAV_ACTION, 396, 476}},
 };
-static const short TITLE[PL_BARS][2] = {[PL_BAR_MAIN] = {8, 224}, [PL_BAR_OVERLAY] = {92, 388}};
+static const short TITLE[PL_BARS][2] = {[PL_BAR_MAIN] = {8, 168}, [PL_BAR_OVERLAY] = {92, 388}};
 
 int pl_nav_at(int bar, int x)
 {

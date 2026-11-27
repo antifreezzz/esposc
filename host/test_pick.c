@@ -219,9 +219,9 @@ TEST(test_view_mix)
     pl_model_init(&m);
     m.have = 1;
     int tp, te;
-    CHECK(pl_pick_view(&m, PL_PAGE_MIX_SYN1, 1, &tp, &te) == PL_PICK_NONE && tp == 0 && te == 3);
-    CHECK(pl_pick_view(&m, PL_PAGE_MIX_SYN1, 5, &tp, &te) == PL_PICK_GRID && tp == PL_PAGE_SYNTH1 && te == 9);
-    CHECK(pl_pick_view(&m, PL_PAGE_MIX_SYN1, 12, &tp, &te) == PL_PICK_NONE); // пустой слот
+    CHECK(pl_pick_view(&m, PL_PAGE_MIX_V1, 1, &tp, &te) == PL_PICK_NONE && tp == 0 && te == 3);
+    CHECK(pl_pick_view(&m, PL_PAGE_MIX_V1, 4, &tp, &te) == PL_PICK_GRID && tp == PL_PAGE_SYNTH1 && te == 9);
+    CHECK(pl_pick_view(&m, PL_PAGE_MIX_V1, 12, &tp, &te) == PL_PICK_NONE); // пустой слот
 }
 
 // GLIDE синта и слоя: тап открывает подэкран PITCH, крутит только сдвиг пальца. У 303 - E9, у Plaits - E8.
