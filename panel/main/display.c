@@ -199,19 +199,46 @@ static esp_err_t touch_start(void)
     return esp_lcd_touch_new_i2c_gt911(io, &cfg, &s_touch);
 }
 
-int display_touch(int *x, int *y)
+int display_touch2(int *x1, int *y1, int *x2, int *y2)
 {
+    static int s_prim_id = -1;
     if (!s_touch || esp_lcd_touch_read_data(s_touch) != ESP_OK) {
         return 0;
     }
-    esp_lcd_touch_point_data_t p[1];
+    esp_lcd_touch_point_data_t p[2];
     uint8_t n = 0;
-    if (esp_lcd_touch_get_data(s_touch, p, &n, 1) != ESP_OK || n == 0) {
+    if (esp_lcd_touch_get_data(s_touch, p, &n, 2) != ESP_OK || n == 0) {
+        s_prim_id = -1;
         return 0;
     }
-    *x = p[0].x;
-    *y = p[0].y;
+    int i1 = -1;
+    if (s_prim_id >= 0) {
+        for (uint8_t i = 0; i < n; i++) {
+            if (p[i].track_id == s_prim_id) {
+                i1 = i;
+                break;
+            }
+        }
+    }
+    if (i1 < 0) {
+        i1 = 0;
+        s_prim_id = p[0].track_id;
+    }
+    *x1 = p[i1].x;
+    *y1 = p[i1].y;
+    if (n >= 2) {
+        int i2 = i1 == 0 ? 1 : 0;
+        *x2 = p[i2].x;
+        *y2 = p[i2].y;
+        return 2;
+    }
     return 1;
+}
+
+int display_touch(int *x, int *y)
+{
+    int x2 = 0, y2 = 0;
+    return display_touch2(x, y, &x2, &y2) > 0;
 }
 
 static esp_err_t screen_start(void)

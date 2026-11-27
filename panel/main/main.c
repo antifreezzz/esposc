@@ -85,17 +85,20 @@ void app_main(void)
     uint32_t stats_ms = 0;
     for (;;) {
         uint32_t ms = (uint32_t)(esp_timer_get_time() / 1000);
-        int x = 0, y = 0;
-        int down = display_touch(&x, &y);
+        int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+        int n_touch = display_touch2(&x1, &y1, &x2, &y2);
+        int down = n_touch > 0;
 #ifdef UI_BENCH
-        ui_bench_touch(ms, &down, &x, &y);
+        ui_bench_touch(ms, &down, &x1, &y1);
+        n_touch = down ? 1 : 0;
 #endif
         link_poll(s_model, ms);
 #ifdef SEQ_UI_BENCH
-        seq_ui_bench(ms, &down, &x, &y);
+        seq_ui_bench(ms, &down, &x1, &y1);
+        n_touch = down ? 1 : 0;
 #endif
         int64_t t0 = esp_timer_get_time();
-        ui_step(s_model, down, x, y, ms);
+        ui_step2(s_model, n_touch, x1, y1, x2, y2, ms);
         int64_t dt = esp_timer_get_time() - t0;
         step_us += dt;
         step_max = dt > step_max ? dt : step_max;

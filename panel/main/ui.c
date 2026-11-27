@@ -15,6 +15,7 @@
 #include "pl_mod.h"
 #include "pl_nav.h"
 #include "pl_pick.h"
+#include "pl_qmod.h"
 #include "pl_seq_ui.h"
 #include "pl_view.h"
 #include "ui_priv.h"
@@ -37,7 +38,7 @@
 #define LOAD_WARN 85
 #define LOAD_STALE_MS 2000
 
-enum { OVL_NONE, OVL_VAL, OVL_MOD, OVL_ROUTE, OVL_MODE, OVL_MORPH, OVL_SUB }; // OVL_SUB - подэкран REVERB или PITCH
+enum { OVL_NONE, OVL_VAL, OVL_MOD, OVL_ROUTE, OVL_QMOD, OVL_MODE, OVL_MORPH, OVL_SUB }; // OVL_SUB - подэкран REVERB или PITCH
 
 typedef struct {
     lv_obj_t *card, *arc, *val, *name, *sub, *pdot, *empty_dot;
@@ -56,6 +57,11 @@ static struct {
     int user;               // макро-страница на панели всегда 0 (MACRO)
     int mod;                // активный модулятор 0..3 во вкладке FX -> MOD
     int route_idx;          // для OVL_ROUTE: 0 (V3) или 1 (V4)
+    int qm_vp, qm_venc;     // ручка экрана, из которой открыт OVL_QMOD
+    int qm_tp, qm_te;       // модулируемая цель (tpage, tenc) для OVL_QMOD
+    int qm_mod;             // выбранный модулятор 0..3 в OVL_QMOD
+    int qm_drag, qm_sent;   // активный ползунок в OVL_QMOD
+    int mod_arm;            // однопальцевый режим "+MOD": следующий тап по ручке открывает OVL_QMOD
     int page;               // открытая страница ручек (0..PL_VIEW_PAGES-1)
     int dish;               // 1 - на странице с чашкой открыт экран чашки вместо карточек
     int overlay;            // OVL_* поверх экрана
@@ -69,11 +75,11 @@ static struct {
     int play_touch, bpm_drag, bpm0;
     int nav_touch; // касание переключило экран по нажатию: до отпускания оно больше ничего не делает
     uint8_t xy_view; // бит своей страницы: вместо сетки XY-пэд
-    lv_obj_t *bar, *tabs, *dock, *grid, *pick;
+    lv_obj_t *bar, *tabs, *dock, *grid, *pick, *qmod_btn;
     knob_t knob[KNOBS];
     lv_obj_t *big_box, *big, *big_val, *big_name, *big_sub, *bsp_mark;
     uint32_t big_color;
-    int big_sym, drawn_grab;
+    int big_sym, drawn_grab, drawn_qmod_btn;
     lv_obj_t *toast, *toast_name, *toast_val;
     lv_obj_t *chip_page[PL_TARGETS], *chip_val[PL_TARGETS];
     uint32_t toast_color;
@@ -81,6 +87,7 @@ static struct {
     int pick_page, pick_enc, pick_tp, pick_te;
     int drawn_tabs, drawn_dock, drawn_pick;
     char drawn_bar[96];
+    char qm_act[16];
     int flash_cell;
     uint32_t flash_until, now;
 } u;
@@ -218,20 +225,24 @@ static int tab_actions(const pl_model_t *m, const char *acts[3], int on[3])
         acts[1] = "M+", on[1] = 0;
         return 2;
     }
+    int n = 0;
     if ((u.group == PL_GRP_V3 || u.group == PL_GRP_V4) &&
         (t->kind == PL_TAB_SEQ || t->page == PL_PAGE_MIX_V3 || t->page == PL_PAGE_MIX_V4)) {
-        acts[0] = "ROUTE", on[0] = 0;
+        acts[n] = "ROUTE", on[n] = 0;
+        n++;
+    } else if (u.dish) {
+        acts[n] = "KNOBS", on[n] = 0;
         return 1;
+    } else if (t->kind == PL_TAB_PAGE && m && pl_view_dish(m, u.page)) {
+        acts[n] = "DISH", on[n] = 0;
+        n++;
     }
-    if (u.dish) {
-        acts[0] = "KNOBS", on[0] = 0;
-        return 1;
+    if (!u.dish && ((u.group >= PL_GRP_V1 && u.group <= PL_GRP_V4 && t->kind == PL_TAB_PAGE) ||
+                    (u.group == PL_GRP_FX && t->page == 8))) {
+        acts[n] = "+MOD", on[n] = u.mod_arm;
+        n++;
     }
-    if (t->kind == PL_TAB_PAGE && m && pl_view_dish(m, u.page)) {
-        acts[0] = "DISH", on[0] = 0;
-        return 1;
-    }
-    return 0;
+    return n;
 }
 
 static void draw_pill(lv_layer_t *layer, const lv_area_t *a, const char *text, int on, uint32_t c, int radius)
@@ -330,6 +341,13 @@ static void overlay_title(const pl_model_t *m, char nav[40], uint32_t *nc, const
     } else if (u.overlay == OVL_ROUTE) {
         snprintf(nav, 40, u.route_idx == 0 ? "V3 ROUTE" : "V4 ROUTE");
         *nc = pl_page_color(PL_PAGE_LAYER1 + u.route_idx);
+    } else if (u.overlay == OVL_QMOD && m) {
+        pl_cell_t c;
+        pl_view_cell(m, u.qm_tp, u.qm_te, &c);
+        snprintf(nav, 40, "%.12s / %.14s", pl_view_page_name(u.qm_tp), c.label ? c.label : "?");
+        *nc = C_MOD;
+        snprintf(u.qm_act, sizeof u.qm_act, "M%u PAGE", (unsigned)(u.qm_mod & 3) + 1);
+        *act = u.qm_act;
     } else if (u.overlay == OVL_MODE) {
         snprintf(nav, 40, "MODE");
         *nc = C_TEXT;
@@ -770,6 +788,109 @@ static void pick_draw(lv_event_t *e)
         return;
     }
 
+    if (u.overlay == OVL_QMOD) {
+        int k = u.qm_mod;
+        const uint8_t *mr = pick_m->mod_knob[k];
+        int shape = mr[1] < 8 ? mr[1] : 0, sync = mr[3], is_env = shape == PL_MOD_SHAPE_ENV;
+        int slot = pl_qmod_find(pick_m, k, u.qm_tp, u.qm_te, NULL);
+        char buf[16], txt[32];
+        // M1..M4
+        for (int i = 0; i < PL_MOD_PAGES; i++) {
+            int x, y, w, h, on = i == k, bound = pl_qmod_find(pick_m, i, u.qm_tp, u.qm_te, NULL) >= 0;
+            pl_qmod_rect(PL_QM_MOD, i, shape, sync, &x, &y, &w, &h);
+            lv_area_t a = {x, y, x + w - 1, y + h - 1};
+            snprintf(txt, sizeof txt, bound ? "M%d*" : "M%d", i + 1);
+            draw_pill(layer, &a, txt, on, C_MOD, 10);
+        }
+        // DEPTH
+        int x, y, w, h;
+        pl_qmod_rect(PL_QM_DEPTH, 0, shape, sync, &x, &y, &w, &h);
+        lv_area_t da = {x, y, x + w - 1, y + h - 1};
+        f.radius = 10;
+        f.color = lv_color_hex(C_TILE);
+        lv_draw_fill(layer, &f, &da);
+        int dv = slot >= 0 ? mr[9 + slot] : 64;
+        int cx = x + w / 2, px = x + dv * (w - 1) / 127;
+        int bx0 = px < cx ? px : cx, bx1 = px > cx ? px : cx;
+        if (slot >= 0 && bx1 > bx0) {
+            f.radius = 6;
+            f.color = lv_color_hex(ui_mix(C_MOD, C_BAR, 150));
+            lv_area_t fill = {bx0, y + 4, bx1, y + h - 5};
+            lv_draw_fill(layer, &f, &fill);
+        }
+        f.radius = 1;
+        f.color = lv_color_hex(C_DIM);
+        lv_area_t mid = {cx, y + 6, cx + 1, y + h - 7};
+        lv_draw_fill(layer, &f, &mid);
+        b.radius = 10;
+        b.width = slot >= 0 ? 2 : 1;
+        b.color = lv_color_hex(slot >= 0 ? C_MOD : C_TILE_BRD);
+        lv_draw_border(layer, &b, &da);
+        if (slot >= 0) {
+            snprintf(txt, sizeof txt, "DEPTH %+d", dv - 64);
+        } else {
+            snprintf(txt, sizeof txt, "DRAG DEPTH TO BIND");
+        }
+        l.font = &bc_17;
+        l.color = lv_color_hex(slot >= 0 ? C_TEXT : C_DIM);
+        l.text = txt;
+        lv_area_t dta = {x + 4, y + (h - 16) / 2, x + w - 5, y + h - 1};
+        lv_draw_label(layer, &l, &dta);
+
+        // UNLINK
+        pl_qmod_rect(PL_QM_UNLINK, 0, shape, sync, &x, &y, &w, &h);
+        lv_area_t ua = {x, y, x + w - 1, y + h - 1};
+        draw_pill(layer, &ua, "UNLINK", slot >= 0, C_BAD, 10);
+
+        // SHAPE (SIN..ENV)
+        for (int i = 0; i < 8; i++) {
+            pl_qmod_rect(PL_QM_SHAPE, i, shape, sync, &x, &y, &w, &h);
+            lv_area_t sa = {x, y, x + w - 1, y + h - 1};
+            draw_pill(layer, &sa, pl_value_text(PL_PAGE_MOD1 + k, 1, i, mr, buf), i == shape, C_MOD, 10);
+        }
+        // QUICK TRIG / SYNC
+        for (int i = 0; i < PL_QMOD_QUICK_N; i++) {
+            pl_qmod_rect(PL_QM_QUICK, i, shape, sync, &x, &y, &w, &h);
+            lv_area_t qa = {x, y, x + w - 1, y + h - 1};
+            int qv = is_env ? pl_qmod_trig_val(u.qm_tp, i) : pl_qmod_sync_val(i);
+            int cur = is_env ? mr[4] : sync;
+            draw_pill(layer, &qa, pl_value_text(PL_PAGE_MOD1 + k, is_env ? 4 : 3, qv, mr, buf), cur == qv, C_MOD, 10);
+        }
+        // PAR1 (ATTACK / RATE) + PAR2 (DECAY / AMOUNT)
+        for (int p = 0; p < 2; p++) {
+            int id = p == 0 ? PL_QM_PAR1 : PL_QM_PAR2;
+            if (!pl_qmod_rect(id, 0, shape, sync, &x, &y, &w, &h)) {
+                continue;
+            }
+            int enc = is_env ? (6 + p) : (p == 0 ? 2 : 8);
+            int pv = mr[enc];
+            uint32_t pc = is_env || p == 1 ? C_MOD : 0x8fc4d8;
+            lv_area_t pa = {x, y, x + w - 1, y + h - 1};
+            f.radius = 10;
+            f.color = lv_color_hex(C_TILE);
+            lv_draw_fill(layer, &f, &pa);
+            int fw = pv * (w - 8) / 127;
+            if (fw > 0) {
+                f.radius = 6;
+                f.color = lv_color_hex(ui_mix(pc, C_BAR, 155));
+                lv_area_t fill = {x + 4, y + 4, x + 4 + fw, y + h - 5};
+                lv_draw_fill(layer, &f, &fill);
+            }
+            b.radius = 10;
+            b.width = 1;
+            b.color = lv_color_hex(C_TILE_BRD);
+            lv_draw_border(layer, &b, &pa);
+            const char *lab = pl_knob_label(PL_PAGE_MOD1 + k, enc, mr);
+            snprintf(txt, sizeof txt, "%s  %s", lab ? lab : "", pl_value_text(PL_PAGE_MOD1 + k, enc, pv, mr, buf));
+            l.font = &bc_17;
+            l.color = lv_color_hex(C_TEXT);
+            l.text = txt;
+            lv_area_t pta = {x + 4, y + (h - 16) / 2, x + w - 5, y + h - 1};
+            lv_draw_label(layer, &l, &pta);
+        }
+        return;
+    }
+
     if (u.overlay == OVL_MODE) {
         int modes[4], n = pl_nav_modes(pick_m->mode, modes);
         int cur = pick_m->mode ? (pick_m->demo == PL_DEMO_DRONE ? PL_DEMO_DRONE : PL_MODE_LIVE) : pick_m->demo;
@@ -967,6 +1088,15 @@ static void build(void)
     lv_obj_set_style_border_color(u.bsp_mark, lv_color_hex(C_BSP), 0);
     lv_obj_set_style_border_width(u.bsp_mark, 3, 0);
 
+    u.qmod_btn = ui_box(u.grid, 388, 6, 84, 40, C_TILE);
+    lv_obj_set_style_radius(u.qmod_btn, 10, 0);
+    lv_obj_set_style_border_width(u.qmod_btn, 2, 0);
+    lv_obj_set_style_border_color(u.qmod_btn, lv_color_hex(C_MOD), 0);
+    lv_obj_t *qml = ui_label(u.qmod_btn, &bc_17, C_MOD);
+    lv_label_set_text(qml, "+MOD");
+    lv_obj_center(qml);
+    ui_show(u.qmod_btn, 0);
+
     uc_build(scr);
     ug_build(scr);
     us_build(scr);
@@ -1001,6 +1131,7 @@ static void build(void)
     u.page = 1;
     u.grab = u.pick_page = u.drawn_grab = u.flash_cell = -1;
     u.drawn_tabs = u.drawn_dock = u.drawn_pick = -1;
+    u.drawn_qmod_btn = 0;
     u.big_sym = -1;
 }
 
@@ -1265,6 +1396,20 @@ void ui_open_morph(void)
     u.overlay = OVL_MORPH;
 }
 
+static void open_qmod(const pl_model_t *m, int vp, int venc, int tp, int te)
+{
+    u.qm_vp = vp;
+    u.qm_venc = venc;
+    u.qm_tp = tp;
+    u.qm_te = te;
+    u.qm_mod = pl_qmod_default_mod(m, tp, te);
+    u.qm_drag = PL_QM_NONE;
+    u.qm_sent = -1;
+    u.mod_arm = 0;
+    u.grab = -1;
+    u.overlay = OVL_QMOD;
+}
+
 // Открыть группу и вкладку: на вкладке с ручками сообщить страницу синту, чтобы энкодеры BSP крутили её.
 static void select_tab(pl_model_t *m, int group, int tab, uint32_t ms, int from_bsp)
 {
@@ -1273,6 +1418,7 @@ static void select_tab(pl_model_t *m, int group, int tab, uint32_t ms, int from_
     u.overlay = OVL_NONE;
     u.ed.state = PL_EDIT_OFF;
     u.dish = 0;
+    u.mod_arm = 0;
     u.flash_cell = -1;
     u.group = group;
     if (tab >= 0 && tab < pl_ia_tabs(group)) {
@@ -1472,6 +1618,85 @@ static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap
         knob_input(m, ev, down, x, y, x0, y0);
         return;
     }
+    if (u.overlay == OVL_QMOD) {
+        if (y0 < TOP_H) {
+            if (tap && nav == PL_NAV_CLOSE) {
+                u.overlay = OVL_NONE;
+            } else if (tap && nav == PL_NAV_ACTION) {
+                int g = -1, t = -1;
+                if (pl_ia_find(PL_PAGE_MOD1, &g, &t)) {
+                    u.mod = u.qm_mod;
+                    select_tab(m, g, t, ms, 0);
+                }
+            }
+            return;
+        }
+        int k = u.qm_mod;
+        const uint8_t *mr = m->mod_knob[k];
+        int shape = mr[1] < 8 ? mr[1] : 0, sync = mr[3], is_env = shape == PL_MOD_SHAPE_ENV;
+        if (!down || ev == PL_PRESS_END || ev == PL_PRESS_RELEASE) {
+            u.qm_drag = PL_QM_NONE;
+            u.qm_sent = -1;
+        }
+        if (pl_press_began(&u.press)) {
+            int idx = -1, id = pl_qmod_at(x0, y0, shape, sync, &idx);
+            if (id == PL_QM_DEPTH || id == PL_QM_PAR1 || id == PL_QM_PAR2) {
+                u.qm_drag = id;
+                u.qm_sent = -1;
+            }
+        }
+        if (down && u.qm_drag != PL_QM_NONE) {
+            int v = pl_qmod_bar_val(u.qm_drag, shape, sync, x);
+            if (v != u.qm_sent) {
+                if (u.qm_drag == PL_QM_DEPTH) {
+                    pl_mod_edit_t ed;
+                    int has_ed = 0, denc = -1;
+                    if (pl_qmod_set_depth(m, k, u.qm_tp, u.qm_te, v, &ed, &has_ed, &denc)) {
+                        if (has_ed) {
+                            link_mod_edit(&ed);
+                        }
+                        link_set(PL_PAGE_MOD1 + k, denc, v);
+                    }
+                } else {
+                    int enc = u.qm_drag == PL_QM_PAR1 ? (is_env ? 6 : 2) : (is_env ? 7 : 8);
+                    set_knob(m, PL_PAGE_MOD1 + k, enc, v);
+                }
+                u.qm_sent = v;
+            }
+            return;
+        }
+        if (tap) {
+            int i1 = -1, i2 = -1, id = pl_qmod_at(x0, y0, shape, sync, &i1);
+            if (id != PL_QM_NONE && id == pl_qmod_at(x1, y1, shape, sync, &i2) && i1 == i2) {
+                if (id == PL_QM_MOD) {
+                    u.qm_mod = i1;
+                } else if (id == PL_QM_UNLINK) {
+                    pl_mod_edit_t ed;
+                    if (pl_qmod_unlink(m, k, u.qm_tp, u.qm_te, &ed)) {
+                        link_mod_edit(&ed);
+                        link_set(PL_PAGE_MOD1 + k, 9 + ed.idx, 64);
+                    }
+                } else if (id == PL_QM_SHAPE) {
+                    set_knob(m, PL_PAGE_MOD1 + k, 1, i1);
+                } else if (id == PL_QM_QUICK) {
+                    int enc = is_env ? 4 : 3;
+                    int v = is_env ? pl_qmod_trig_val(u.qm_tp, i1) : pl_qmod_sync_val(i1);
+                    set_knob(m, PL_PAGE_MOD1 + k, enc, v);
+                } else if (id == PL_QM_DEPTH) {
+                    int v = pl_qmod_bar_val(PL_QM_DEPTH, shape, sync, x1);
+                    pl_mod_edit_t ed;
+                    int has_ed = 0, denc = -1;
+                    if (pl_qmod_set_depth(m, k, u.qm_tp, u.qm_te, v, &ed, &has_ed, &denc)) {
+                        if (has_ed) {
+                            link_mod_edit(&ed);
+                        }
+                        link_set(PL_PAGE_MOD1 + k, denc, v);
+                    }
+                }
+            }
+        }
+        return;
+    }
     if (!tap) {
         return;
     }
@@ -1630,6 +1855,8 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
                         release_all(m);
                         u.route_idx = u.group - PL_GRP_V3;
                         u.overlay = OVL_ROUTE;
+                    } else if (!strcmp(acts[a], "+MOD")) {
+                        u.mod_arm = !u.mod_arm;
                     } else if (!strcmp(acts[a], "DISH")) {
                         release_all(m);
                         u.dish = 1;
@@ -1660,10 +1887,21 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
                 }
             } else {
                 int cell = pl_grid_cell(x0, y0);
-                if (tap && m->have && cell >= 0 && cell == pl_grid_cell(x1, y1)) {
-                    card_tap(m, cell, ms);
+                if (u.mod_arm && m->have) {
+                    if (tap) {
+                        int tp, te;
+                        if (cell >= 0 && cell == pl_grid_cell(x1, y1) && pl_qmod_resolve(m, u.page, cell + 1, &tp, &te)) {
+                            open_qmod(m, u.page, cell + 1, tp, te);
+                        } else {
+                            u.mod_arm = 0;
+                        }
+                    }
+                } else {
+                    if (tap && m->have && cell >= 0 && cell == pl_grid_cell(x1, y1)) {
+                        card_tap(m, cell, ms);
+                    }
+                    knob_input(m, ev, down, x, y, x0, y0);
                 }
-                knob_input(m, ev, down, x, y, x0, y0);
             }
         }
     }
@@ -1713,8 +1951,13 @@ static void check_bars_redraw(const pl_model_t *m, uint32_t ms)
     const char *acts[3];
     int act_on[3];
     int n_acts = tab_actions(m, acts, act_on);
-    int tkey = u.group | u.tab[u.group] << 4 | u.mod << 8 | u.dish << 12 | n_acts << 14 |
-               (n_acts > 0 ? act_on[0] << 16 : 0);
+    int am = 0;
+    for (int i = 0; i < n_acts; i++) {
+        if (act_on[i]) {
+            am |= 1 << i;
+        }
+    }
+    int tkey = u.group | u.tab[u.group] << 4 | u.mod << 8 | u.dish << 12 | n_acts << 14 | am << 16;
     if (tkey != u.drawn_tabs) {
         u.drawn_tabs = tkey;
         lv_obj_invalidate(u.tabs);
@@ -1749,6 +1992,21 @@ static int pick_state_key(const pl_model_t *m)
     if (u.overlay == OVL_ROUTE) {
         return 0x600000 | (u.route_idx << 4) | m->layer_route[u.route_idx];
     }
+    if (u.overlay == OVL_QMOD) {
+        int k = u.qm_mod;
+        int slot = pl_qmod_find(m, k, u.qm_tp, u.qm_te, NULL);
+        const uint8_t *mr = m->mod_knob[k];
+        uint32_t h = (uint32_t)(k + 1) * 2654435761u ^ (uint32_t)(slot + 2) * 2246822519u;
+        for (int i = 0; i < PL_MOD_PAGES; i++) {
+            h ^= (uint32_t)(pl_qmod_find(m, i, u.qm_tp, u.qm_te, NULL) + 2) << (4 * i);
+        }
+        static const uint8_t IDX[] = {1, 2, 3, 4, 6, 7, 8};
+        for (unsigned j = 0; j < sizeof IDX; j++) {
+            h = h * 131u + mr[IDX[j]];
+        }
+        h = h * 131u + (slot >= 0 ? mr[9 + slot] : 64);
+        return (int)(0x700000 | (h & 0x0FFFFF));
+    }
     if (u.overlay == OVL_MODE) {
         return 0x300000 | m->mode << 4 | m->demo;
     }
@@ -1773,9 +2031,20 @@ void ui_start(void)
     lvgl_port_unlock();
 }
 
-void ui_step(pl_model_t *m, int down, int x, int y, uint32_t ms)
+void ui_step2(pl_model_t *m, int n_touch, int x1, int y1, int x2, int y2, uint32_t ms)
 {
-    input(m, down, x, y, ms);
+    static int was2;
+    int down2 = n_touch >= 2;
+    int tap2 = down2 && !was2;
+    was2 = down2;
+    if (tap2 && !overlay_on() && u.grab >= 0 && x2 >= 388 && x2 < 472 && y2 >= WORK_Y + 6 && y2 < WORK_Y + 46) {
+        int tp, te;
+        if (pl_qmod_resolve(m, view_page(), u.grab + 1, &tp, &te)) {
+            open_qmod(m, view_page(), u.grab + 1, tp, te);
+            u.nav_touch = 1;
+        }
+    }
+    input(m, n_touch > 0, x1, y1, ms);
     int bp = active_bsp_page();
     if (bp >= 0 && pl_model_page_resend(m, bp, ms)) {
         link_page(bp);
@@ -1801,6 +2070,12 @@ void ui_step(pl_model_t *m, int down, int x, int y, uint32_t ms)
                     (!ovl && !u.dish && t &&
                      (t->kind == PL_TAB_PAGE || t->kind == PL_TAB_MOD || (t->kind == PL_TAB_USER && !show_xy)));
     int show_mod = show_grid && !ovl && is_mod(u.page);
+    int qmod_vis = show_grid && !ovl && u.grab >= 0 &&
+                   pl_qmod_resolve(m, view_page(), u.grab + 1, &(int){0}, &(int){0});
+    if (qmod_vis != u.drawn_qmod_btn) {
+        u.drawn_qmod_btn = qmod_vis;
+        ui_show(u.qmod_btn, qmod_vis);
+    }
 
     ui_show(u.tabs, show_tabs);
     ui_show(u.dock, !ovl);
@@ -1840,4 +2115,9 @@ void ui_step(pl_model_t *m, int down, int x, int y, uint32_t ms)
     check_bars_redraw(m, ms);
     draw_toast(m, ms);
     lvgl_port_unlock();
+}
+
+void ui_step(pl_model_t *m, int down, int x, int y, uint32_t ms)
+{
+    ui_step2(m, down ? 1 : 0, x, y, 0, 0, ms);
 }
