@@ -9,6 +9,7 @@
 #define PL_PATCH_SLOTS 16
 #define PL_PROJ_SLOTS 16
 #define PL_PROJ_SYNC_MAX_PER_STEP 8
+#define PL_KIT_SLOTS 16
 
 uint32_t pl_crc32(const void *data, size_t len);
 
@@ -69,3 +70,29 @@ typedef struct {
 void pl_proj_sync_start(pl_proj_sync_t *s, const pl_proj_blob_t *blob);
 int pl_proj_sync_active(const pl_proj_sync_t *s);
 int pl_proj_sync_step(pl_proj_sync_t *s, pl_proj_emit_fn emit, void *ctx);
+
+// Наборы ударки K01..K16: страницы 1..5 (KIT, CYM, TOMS, RIM, BELL) плюс посылы MIX, FX и реверба.
+typedef struct {
+    uint8_t magic[4];            // {'K','T','1',1}
+    uint8_t used;                // 1 - занят
+    uint8_t pages[5][PL_KNOBS];  // страницы 1..5 (KIT, CYM, TOMS, RIM, BELL)
+    uint8_t mix[4];              // MIX enc 5..8 (бочка, хэты, клэп, малый)
+    uint8_t fx_send;             // FX enc 5 (посыл ударки в дилэй)
+    uint8_t rv_send;             // REVERB enc 3 (посыл ударки в реверб)
+    uint8_t pad;
+    uint32_t crc32;              // CRC32 по байтам до поля crc32
+} pl_kit_t;
+
+int pl_kit_capture(pl_kit_t *out, const pl_model_t *m);
+int pl_kit_valid(const pl_kit_t *k);
+int pl_kit_apply_model(pl_model_t *m, const pl_kit_t *k);
+const char *pl_kit_summary(uint8_t toms_m, uint8_t rim_m, uint8_t bell_m, char buf[16]);
+
+typedef struct {
+    pl_kit_t kit;
+    int active, idx;
+} pl_kit_sync_t;
+
+void pl_kit_sync_start(pl_kit_sync_t *s, const pl_kit_t *k);
+int pl_kit_sync_active(const pl_kit_sync_t *s);
+int pl_kit_sync_step(pl_kit_sync_t *s, pl_proj_emit_fn emit, void *ctx);

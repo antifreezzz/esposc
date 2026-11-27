@@ -45,7 +45,7 @@
 
 enum { DRTAB_SOUND, DRTAB_SEQ, DRTAB_MIX };
 
-enum { OVL_NONE, OVL_VAL, OVL_MOD, OVL_ROUTE, OVL_QMOD, OVL_PROJ, OVL_PATCH, OVL_MODE, OVL_MORPH, OVL_SUB }; // OVL_SUB - подэкран REVERB или PITCH
+enum { OVL_NONE, OVL_VAL, OVL_MOD, OVL_ROUTE, OVL_QMOD, OVL_PROJ, OVL_PATCH, OVL_MODE, OVL_MORPH, OVL_SUB, OVL_KIT }; // OVL_SUB - подэкран REVERB или PITCH
 
 typedef struct {
     lv_obj_t *card, *arc, *val, *name, *sub, *pdot, *empty_dot;
@@ -74,6 +74,7 @@ static struct {
     int proj_init_arm;      // подтверждение сброса INIT -> SURE?
     uint32_t proj_init_until;
     pl_proj_sync_t psync;
+    pl_kit_sync_t ksync;
     int page;               // открытая страница ручек (0..PL_VIEW_PAGES-1)
     int drum_pg;            // страница карточек SOUND у барабана с > 12 ручками (TOMS, RIM, BELL): 0 или 1
     int drum;               // выбранный барабан 0..7 на вкладках DRUMS SOUND/SEQ
@@ -308,6 +309,12 @@ static int tab_actions(const pl_model_t *m, const char *acts[3], int on[3])
         acts[n] = "PATCH", on[n] = 0;
         n++;
     }
+    if (!u.dish && u.group == PL_GRP_DRUMS &&
+        (drum_tab() == DRTAB_SOUND || drum_tab() == DRTAB_MIX)) {
+        acts[n] = "KIT";
+        on[n] = 0;
+        n++;
+    }
     if (!u.dish && ((u.group >= PL_GRP_V1 && u.group <= PL_GRP_V4 && t->kind == PL_TAB_PAGE) ||
                     (u.group == PL_GRP_FX && t->page == 8) ||
                     (u.group == PL_GRP_DRUMS && drum_tab() == DRTAB_SOUND && t->kind == PL_TAB_PAGE))) {
@@ -431,6 +438,9 @@ static void overlay_title(const pl_model_t *m, char nav[40], uint32_t *nc, const
     } else if (u.overlay == OVL_PATCH) {
         snprintf(nav, 40, "V%u PATCH - HOLD SAVE", (unsigned)(u.patch_voice & 3) + 1);
         *nc = group_color(PL_GRP_V1 + (u.patch_voice & 3));
+    } else if (u.overlay == OVL_KIT) {
+        snprintf(nav, 40, "DRUM KITS - HOLD SAVE");
+        *nc = group_color(PL_GRP_DRUMS);
     } else if (u.overlay == OVL_MODE) {
         snprintf(nav, 40, "MODE");
         *nc = C_TEXT;
@@ -1112,6 +1122,39 @@ static void pick_draw(lv_event_t *e)
             lv_draw_label(layer, &l, &ta);
             l.font = &bc_15;
             l.color = lv_color_hex(compat ? C_DIM : C_MUTED);
+            l.text = sub;
+            lv_area_t sa = {a.x1 + 2, a.y1 + h / 2 + 8, a.x2 - 2, a.y2};
+            lv_draw_label(layer, &l, &sa);
+        }
+        return;
+    }
+
+    if (u.overlay == OVL_KIT) {
+        uint32_t kc = group_color(PL_GRP_DRUMS);
+        uint8_t km[3];
+        for (int i = 0; i < PL_KIT_SLOTS; i++) {
+            int x, y, w, h, used = pstore_kit_used(i);
+            pl_pick_rect(PL_KIT_SLOTS, i, &x, &y, &w, &h);
+            lv_area_t a = {x, y, x + w - 1, y + h - 1};
+            lv_draw_fill(layer, &f, &a);
+            b.width = 1;
+            b.color = lv_color_hex(used ? kc : C_TILE_BRD);
+            lv_draw_border(layer, &b, &a);
+            char title[12], sub[16];
+            snprintf(title, sizeof title, "K%02u", (unsigned)(i & 15) + 1);
+            if (used) {
+                pstore_kit_models(i, km);
+                pl_kit_summary(km[0], km[1], km[2], sub);
+            } else {
+                snprintf(sub, sizeof sub, "EMPTY");
+            }
+            l.font = &bc_22;
+            l.color = lv_color_hex(used ? kc : C_MUTED);
+            l.text = title;
+            lv_area_t ta = {a.x1 + 2, a.y1 + h / 2 - 22, a.x2 - 2, a.y2};
+            lv_draw_label(layer, &l, &ta);
+            l.font = &bc_15;
+            l.color = lv_color_hex(used ? C_DIM : C_MUTED);
             l.text = sub;
             lv_area_t sa = {a.x1 + 2, a.y1 + h / 2 + 8, a.x2 - 2, a.y2};
             lv_draw_label(layer, &l, &sa);
@@ -2027,6 +2070,34 @@ static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap
         }
         return;
     }
+    if (u.overlay == OVL_KIT) {
+        if (tap && y0 < TOP_H) {
+            if (nav == PL_NAV_CLOSE) {
+                u.overlay = OVL_NONE;
+            }
+            return;
+        }
+        if (ev == PL_PRESS_HOLD) {
+            int slot = pl_pick_at(PL_KIT_SLOTS, x0, y0);
+            if (slot >= 0 && m->have && pstore_kit_save(slot, m)) {
+                u.nav_touch = 1;
+            }
+            return;
+        }
+        if (tap) {
+            int slot = pl_pick_at(PL_KIT_SLOTS, x0, y0);
+            if (slot >= 0 && slot == pl_pick_at(PL_KIT_SLOTS, x1, y1) && pstore_kit_used(slot)) {
+                pl_kit_t kt;
+                if (pstore_kit_load(slot, &kt) && pl_kit_apply_model(m, &kt)) {
+                    if (pl_model_linked(m, ms)) {
+                        pl_kit_sync_start(&u.ksync, &kt);
+                    }
+                    u.overlay = OVL_NONE;
+                }
+            }
+        }
+        return;
+    }
     if (!tap) {
         return;
     }
@@ -2193,6 +2264,9 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
                         release_all(m);
                         u.patch_voice = u.group - PL_GRP_V1;
                         u.overlay = OVL_PATCH;
+                    } else if (!strcmp(acts[a], "KIT")) {
+                        release_all(m);
+                        u.overlay = OVL_KIT;
                     } else if (!strcmp(acts[a], "+MOD")) {
                         u.mod_arm = !u.mod_arm;
                     } else if (!strcmp(acts[a], "DISH")) {
@@ -2365,6 +2439,9 @@ static int pick_state_key(const pl_model_t *m)
     if (u.overlay == OVL_PATCH) {
         return 0x900000 | (int)((pstore_rev() & 0xFF) << 12) | (u.patch_voice & 3);
     }
+    if (u.overlay == OVL_KIT) {
+        return 0xA00000 | (int)((pstore_rev() & 0xFFFF) << 2);
+    }
     if (u.overlay == OVL_MODE) {
         return 0x300000 | m->mode << 4 | m->demo;
     }
@@ -2413,6 +2490,9 @@ void ui_step2(pl_model_t *m, int n_touch, int x1, int y1, int x2, int y2, uint32
     input(m, n_touch > 0, x1, y1, ms);
     if (pl_proj_sync_active(&u.psync)) {
         pl_proj_sync_step(&u.psync, emit_proj_frame, NULL);
+    }
+    if (pl_kit_sync_active(&u.ksync)) {
+        pl_kit_sync_step(&u.ksync, emit_proj_frame, NULL);
     }
     int bp = active_bsp_page();
     if (bp >= 0 && pl_model_page_resend(m, bp, ms)) {

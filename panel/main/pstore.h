@@ -17,3 +17,8 @@ int pstore_proj_used(int slot);
 int pstore_proj_bpm(int slot);
 int pstore_proj_save(int slot, const pl_model_t *m);
 const pl_proj_blob_t *pstore_proj_stage(int slot);
+
+int pstore_kit_used(int slot);
+void pstore_kit_models(int slot, uint8_t out[3]);
+int pstore_kit_save(int slot, const pl_model_t *m);
+int pstore_kit_load(int slot, pl_kit_t *out);

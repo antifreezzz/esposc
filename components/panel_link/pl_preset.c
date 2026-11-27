@@ -1,6 +1,7 @@
 #include "pl_preset.h"
 
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "pl_labels.h"
@@ -8,6 +9,7 @@
 
 static const uint8_t PT_MAGIC[4] = {'P', 'T', '1', 1};
 static const uint8_t PJ_MAGIC[4] = {'P', 'J', '1', 1};
+static const uint8_t KT_MAGIC[4] = {'K', 'T', '1', 1};
 
 enum {
     SYNC_IDLE = 0,
@@ -591,6 +593,117 @@ int pl_proj_sync_step(pl_proj_sync_t *s, pl_proj_emit_fn emit, void *ctx)
         s->stage = SYNC_IDLE;
         s->blob = NULL;
         return 1;
+    }
+    return sent;
+}
+
+int pl_kit_capture(pl_kit_t *out, const pl_model_t *m)
+{
+    if (!out || !m || !m->have) {
+        return 0;
+    }
+    memset(out, 0, sizeof *out);
+    memcpy(out->magic, KT_MAGIC, sizeof KT_MAGIC);
+    out->used = 1;
+    for (int p = 0; p < 5; p++) {
+        memcpy(out->pages[p], m->raw[p + 1], PL_KNOBS);
+    }
+    for (int e = 0; e < 4; e++) {
+        out->mix[e] = m->raw[0][5 + e];
+    }
+    out->fx_send = m->raw[8][5];
+    out->rv_send = m->reverb[3];
+    out->crc32 = pl_crc32(out, offsetof(pl_kit_t, crc32));
+    return 1;
+}
+
+int pl_kit_valid(const pl_kit_t *k)
+{
+    if (!k || memcmp(k->magic, KT_MAGIC, sizeof KT_MAGIC) != 0 || k->used != 1) {
+        return 0;
+    }
+    return pl_crc32(k, offsetof(pl_kit_t, crc32)) == k->crc32;
+}
+
+int pl_kit_apply_model(pl_model_t *m, const pl_kit_t *k)
+{
+    if (!m || !pl_kit_valid(k)) {
+        return 0;
+    }
+    for (int p = 1; p <= 5; p++) {
+        const uint8_t *raw = k->pages[p - 1];
+        for (int e = 1; e <= 15; e++) {
+            if (pl_knob_label(p, e, raw) && pl_pick_kind(p, e, raw) != PL_PICK_TRIGGER) {
+                m->raw[p][e] = raw[e];
+                m->held[p][e] = 1;
+            }
+        }
+    }
+    for (int e = 0; e < 4; e++) {
+        m->raw[0][5 + e] = k->mix[e];
+        m->held[0][5 + e] = 1;
+    }
+    m->raw[8][5] = k->fx_send;
+    m->held[8][5] = 1;
+    m->reverb[3] = k->rv_send;
+    m->reverb_held[3] = 1;
+    return 1;
+}
+
+const char *pl_kit_summary(uint8_t toms_m, uint8_t rim_m, uint8_t bell_m, char buf[16])
+{
+    static const char *const NAME[5] = {"ANL", "SQR", "FM", "MOD", "NSE"};
+    snprintf(buf, 16, "%s/%s/%s", NAME[toms_m < 5 ? toms_m : 0], NAME[rim_m < 5 ? rim_m : 0],
+             NAME[bell_m < 5 ? bell_m : 0]);
+    return buf;
+}
+
+void pl_kit_sync_start(pl_kit_sync_t *s, const pl_kit_t *k)
+{
+    if (!s) {
+        return;
+    }
+    if (!pl_kit_valid(k)) {
+        memset(s, 0, sizeof *s);
+        return;
+    }
+    memset(s, 0, sizeof *s);
+    s->kit = *k;
+    s->active = 1;
+    s->idx = 0;
+}
+
+int pl_kit_sync_active(const pl_kit_sync_t *s)
+{
+    return s && s->active;
+}
+
+int pl_kit_sync_step(pl_kit_sync_t *s, pl_proj_emit_fn emit, void *ctx)
+{
+    if (!pl_kit_sync_active(s) || !emit) {
+        return 0;
+    }
+    int sent = 0;
+    while (s->idx < 81 && sent < PL_PROJ_SYNC_MAX_PER_STEP) {
+        int i = s->idx++;
+        if (i < 75) {
+            int p = 1 + i / 15, e = 1 + i % 15;
+            const uint8_t *raw = s->kit.pages[p - 1];
+            if (!pl_knob_label(p, e, raw) || pl_pick_kind(p, e, raw) == PL_PICK_TRIGGER) {
+                continue;
+            }
+            sent += emit_set(emit, ctx, p, e, raw[e]);
+        } else if (i < 79) {
+            int k = i - 75;
+            sent += emit_set(emit, ctx, 0, 5 + k, s->kit.mix[k]);
+        } else if (i == 79) {
+            sent += emit_set(emit, ctx, 8, 5, s->kit.fx_send);
+        } else {
+            sent += emit_set(emit, ctx, PL_PAGE_REVERB, 3, s->kit.rv_send);
+        }
+    }
+    if (s->idx >= 81) {
+        s->active = 0;
     }
     return sent;
 }

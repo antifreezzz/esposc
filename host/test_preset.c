@@ -5,6 +5,7 @@
 #include "acid_seq.h"
 #include "acid_synth.h"
 #include "pl_labels.h"
+#include "pl_pick.h"
 #include "pl_preset.h"
 #include "test.h"
 
@@ -446,10 +447,143 @@ TEST(test_proj_sync_end_to_end_live_synth)
     CHECK(live.scene.user[1][0][3] == 55);
 }
 
+TEST(test_kit_capture_validate_apply_and_summary)
+{
+    static pl_model_t m, d;
+    pl_kit_t k;
+    pl_model_init(&m);
+    CHECK(!pl_kit_capture(&k, &m)); // снимка ещё нет
+    m.have = 1;
+    for (int p = 1; p <= 5; p++) {
+        for (int e = 0; e < PL_KNOBS; e++) {
+            m.raw[p][e] = (uint8_t)(p * 16 + e);
+        }
+    }
+    for (int e = 5; e <= 8; e++) m.raw[0][e] = (uint8_t)(60 + e);
+    m.raw[8][5] = 77;
+    m.reverb[3] = 88;
+
+    CHECK(pl_kit_capture(&k, &m));
+    CHECK(pl_kit_valid(&k));
+    CHECK(k.used == 1);
+    CHECK(k.pages[0][2] == (uint8_t)(16 + 2));
+    CHECK(k.pages[4][15] == (uint8_t)(80 + 15));
+    CHECK(k.mix[0] == 65 && k.mix[3] == 68);
+    CHECK(k.fx_send == 77 && k.rv_send == 88);
+
+    // Порча CRC32 отвергается.
+    k.pages[2][7] ^= 0x40;
+    CHECK(!pl_kit_valid(&k));
+    k.pages[2][7] ^= 0x40;
+    CHECK(pl_kit_valid(&k));
+
+    pl_model_init(&d);
+    CHECK(pl_kit_apply_model(&d, &k));
+    CHECK(d.raw[1][2] == k.pages[0][2] && d.held[1][2] == 1);
+    CHECK(d.raw[3][2] == k.pages[2][2] && d.held[3][2] == 1);
+    CHECK(d.raw[0][5] == k.mix[0] && d.held[0][8] == 1 && d.raw[0][8] == k.mix[3]);
+    CHECK(d.raw[8][5] == 77 && d.held[8][5] == 1);
+    CHECK(d.reverb[3] == 88 && d.reverb_held[3] == 1);
+    CHECK(d.raw[2][14] == 0); // у CYMBALS нет подписи на энкодере 15
+
+    char sub[16];
+    CHECK(!strcmp(pl_kit_summary(0, 1, 2, sub), "ANL/SQR/FM"));
+    CHECK(!strcmp(pl_kit_summary(7, 4, 9, sub), "ANL/NSE/ANL")); // вне 0..4 - ANL
+    CHECK(pl_kit_summary(0, 1, 2, sub) == sub);
+}
+
+TEST(test_kit_sync_live_keeps_modulation)
+{
+    static pl_model_t src;
+    static harness_t live;
+    static pl_kit_t kit;
+    static pl_kit_sync_t sync;
+    reset_live(&live);
+
+    // Базы ручек и две цели M1: бочка (1, 2) и томы (3, 2).
+    acid_synth_set_knob(&live.synth, 1, 2, 40);
+    acid_synth_set_knob(&live.synth, 3, 2, 50);
+    CHECK(acid_mod_target(&live.mod, 0, 0, 1, 2));
+    CHECK(acid_mod_target(&live.mod, 0, 1, 3, 2));
+    CHECK(acid_mod_set(&live.mod, 0, ACID_MOD_DEPTH1, 84));
+    CHECK(acid_mod_set(&live.mod, 0, ACID_MOD_DEPTH1 + 1, 84));
+    for (int i = 0; i < 16; i++) {
+        acid_mod_step(&live.mod, &live.synth, 64);
+    }
+    CHECK(live.synth.mod_mask[1] & (1u << 2));
+    CHECK(live.synth.mod_mask[3] & (1u << 2));
+    CHECK(live.synth.mod_base[1][2] == 40);
+    CHECK(live.synth.mod_base[3][2] == 50);
+    uint16_t mask1 = live.synth.mod_mask[1], mask3 = live.synth.mod_mask[3];
+
+    pl_model_init(&src);
+    src.have = 1;
+    for (int p = 1; p <= 5; p++) {
+        for (int e = 0; e < PL_KNOBS; e++) {
+            src.raw[p][e] = (uint8_t)(20 + p * 10 + e);
+        }
+    }
+    src.raw[3][1] = 2; // модель перкуссии - список 0..4
+    src.raw[4][1] = 1;
+    src.raw[5][1] = 3;
+    src.raw[1][2] = 100;
+    src.raw[3][2] = 110;
+    for (int e = 5; e <= 8; e++) src.raw[0][e] = (uint8_t)(70 + e);
+    src.raw[8][5] = 93;
+    src.reverb[3] = 81;
+    CHECK(pl_kit_capture(&kit, &src));
+    CHECK(pl_kit_valid(&kit));
+
+    pl_kit_sync_start(&sync, &kit);
+    CHECK(pl_kit_sync_active(&sync));
+    int steps = 0, maxn = 0;
+    while (pl_kit_sync_active(&sync)) {
+        step_nf = 0;
+        int n = pl_kit_sync_step(&sync, collect_cb, NULL);
+        CHECK(n == step_nf);
+        CHECK(n <= PL_PROJ_SYNC_MAX_PER_STEP);
+        if (n > maxn) maxn = n;
+        for (int i = 0; i < step_nf; i++) {
+            CHECK(step_frames[i].type == PL_SET);
+            feed_frame(&live, step_frames[i].type, step_frames[i].payload, step_frames[i].len);
+        }
+        steps++;
+        CHECK(steps < 200);
+    }
+    CHECK(steps > 0 && maxn <= PL_PROJ_SYNC_MAX_PER_STEP);
+    CHECK(!pl_kit_sync_active(&sync));
+
+    // Все ручки набора 1..5 доехали до синта.
+    for (int p = 1; p <= 5; p++) {
+        for (int e = 1; e <= 15; e++) {
+            if (pl_knob_label(p, e, kit.pages[p - 1]) &&
+                pl_pick_kind(p, e, kit.pages[p - 1]) != PL_PICK_TRIGGER) {
+                CHECK(acid_synth_user_knob(&live.synth, p, e) == kit.pages[p - 1][e]);
+            }
+        }
+    }
+    for (int e = 5; e <= 8; e++) {
+        CHECK(acid_synth_user_knob(&live.synth, 0, e) == kit.mix[e - 5]);
+    }
+    CHECK(acid_synth_user_knob(&live.synth, 8, 5) == kit.fx_send);
+    CHECK(acid_synth_user_knob(&live.synth, ACID_PAGE_REVERB, 3) == kit.rv_send);
+
+    // Модуляция не сломалась: маска цела, базы обновились, цели на месте.
+    CHECK(live.synth.mod_mask[1] == mask1 && live.synth.mod_mask[3] == mask3);
+    CHECK(live.synth.mod_mask[1] & (1u << 2));
+    CHECK(live.synth.mod_mask[3] & (1u << 2));
+    CHECK(live.synth.mod_base[1][2] == 100);
+    CHECK(live.synth.mod_base[3][2] == 110);
+    CHECK(live.mod.m[0].t[0].page == 1 && live.mod.m[0].t[0].enc == 2);
+    CHECK(live.mod.m[0].t[1].page == 3 && live.mod.m[0].t[1].enc == 2);
+}
+
 int main(void)
 {
     RUN(test_patch_capture_validate_and_cross_voice);
     RUN(test_proj_blob_roundtrip_and_init);
     RUN(test_proj_sync_end_to_end_live_synth);
+    RUN(test_kit_capture_validate_apply_and_summary);
+    RUN(test_kit_sync_live_keeps_modulation);
     TEST_MAIN_END();
 }
