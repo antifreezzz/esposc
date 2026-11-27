@@ -36,10 +36,10 @@ static const char *const RESEED[2] = {"-", "RESEED"};
 static const char *const RELIEF[4] = {"HEIGHT", "EDGE", "FOLD", "VOID"};
 static const char *const ORBIT[5] = {"CIRCLE", "EIGHT", "LISS 3:2", "ROSE", "EPI"};
 static const char *const FX[16] = {NULL, "CRUSH BITS", "CRUSH RATE", "DLY S1", "DLY S2", "DLY DRUMS", "DLY TIME",
-                                   "DLY FB", "DLY TONE", "STUTTER", "MOTION", "WIDTH", "LYR1 VOL", "LYR2 VOL", "LYR HALF",
+                                   "DLY FB", "DLY TONE", "STUTTER", "MOTION", "WIDTH", "V3 VOL", "V4 VOL", NULL,
                                    "REVERB"};
 static const char *const REVERB[16] = {NULL, "RVB S1", "RVB S2", "RVB DRUMS", "DECAY", "DAMP", "WIDTH"};
-static const char *const PITCH[16] = {NULL, "S1 GLIDE", "S2 GLIDE", "TUNING", "S1 GATE", "S2 GATE"};
+static const char *const PITCH[16] = {NULL, "V1/3 GLD", "V2/4 GLD", "TUNING", "V1/3 GAT", "V2/4 GAT"};
 static const char *const GLIDE_STEP[7] = {"SMOOTH", "SEMI", "QUARTER", "SEMI GL", "QRTR GL", "SEMI ART", "QRTR ART"};
 static const char *const TUNING[6] = {"EQUAL", "JUST", "PYTHAG", "MEANTONE", "RAST", "BAYATI"}; // как ACID_TUNING_*
 static const char *const GRIDS[16] = {NULL, "ON", "X", "Y", "KICK", "SNARE", "HAT", "CHAOS", "HAT MODE",
@@ -320,8 +320,8 @@ const char *pl_value_text(int page, int enc, int v, const uint8_t page_raw[16], 
     if ((as_synth(page) == 6 || as_synth(page) == 7) && synth_kind(page_raw) == KPETRI && enc == 12 && v == 127) {
         return "FOLLOW"; // центр орбиты едет за пожирателем
     }
-    if ((page == 8 || page == PETRI_PG) && enc == 14) {
-        return v >= 64 ? "ON" : "OFF"; // LYR HALF, FREEZE: переключатели
+    if (page == PETRI_PG && enc == 14) {
+        return v >= 64 ? "ON" : "OFF"; // FREEZE: переключатель
     }
     snprintf(buf, 12, "%d", v);
     return buf;

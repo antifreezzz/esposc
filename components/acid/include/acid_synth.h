@@ -146,7 +146,8 @@ typedef struct acid_synth {
     acid_petri_t petri[ACID_SLOTS]; // голоса чашки Петри синтов 1 и 2
     float petri_depth[3];           // маршруты: пожиратели -> срез, мутаген -> резонанс, вихрь и прыжок -> огибающая
     float layer_gain[ACID_SLOTS]; // FX энкодеры 13-14
-    int layer_half;    // FX энкодер 15 (64 и выше): слои на половинной частоте
+    int layer_half;    // FX энкодер 15 (64 и выше): внутренний режим половинной частоты (для демо)
+    uint8_t auto_half[ACID_SLOTS]; // приоритетный Auto-Eco по цене моделей ядра 0
     acid_kick_t kick;
     acid_hat_t hat;
     acid_clap_t clap;
@@ -188,7 +189,8 @@ typedef struct acid_synth {
     const acid_bank_t *bank;
     uint8_t cym_tail[2], cym_tune[2], cym_pan[2];
     acid_perc_t perc; // страницы 3-5: томы, рим, ковбелл
-    // Ступень защиты: 0 нет, 1 перкуссия и тарелки на одном голосе, 2 и слои на половинной частоте, 3 и слои молчат.
+    // Ступень защиты: 0 нет, 1 перкуссия и тарелки на одном голосе, 2 слои на половинной частоте,
+    // 3 приглушён младший по приоритету слой (или единственный слой и реверб), 4 оба слоя и реверб.
     int tight, calm;  // ступень; спокойных блоков
     int hot;          // блоков подряд выше порога на ступени 1 или 2
     int calm_need, was2; // спокойных блоков для ухода со ступеней слоёв 2-3 (растёт при повторах); заходили на них с последнего 0
@@ -311,6 +313,8 @@ void acid_synth_set_knob(acid_synth_t *s, int page, int enc, int v);
 void acid_synth_petri(acid_synth_t *s, const acid_petri_frame_t *f);
 // Действующее значение ручки 0..127 (как на экране BSP); нетронутая - умолчание. Вне диапазона - 0.
 int acid_synth_knob(const acid_synth_t *s, int page, int enc);
+// Пользовательская база ручки без временного наложения лока шага секвенсера.
+int acid_synth_user_knob(const acid_synth_t *s, int page, int enc);
 // События запусков с прошлого вызова (ACID_TRIG_*) и сброс маски; позиция клока в тиках (24 на четверть).
 unsigned acid_synth_take_trig(acid_synth_t *s);
 uint32_t acid_synth_clock_pos(const acid_synth_t *s);

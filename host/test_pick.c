@@ -46,10 +46,7 @@ TEST(test_kind_other_pages)
     CHECK(kind(8, 6) == PL_PICK_GRID);  // DLY TIME
     CHECK(kind(8, 9) == PL_PICK_GRID);  // STUTTER
     CHECK(kind(8, 10) == PL_PICK_GRID); // MOTION
-    CHECK(kind(8, 14) == PL_PICK_TOGGLE); // LYR HALF
-    CHECK(pl_pick_next(8, 14, raw, 0) == 127); // порог 64
-    CHECK(pl_pick_next(8, 14, raw, 63) == 127);
-    CHECK(pl_pick_next(8, 14, raw, 64) == 0);
+    CHECK(kind(8, 14) == PL_PICK_NONE); // LYR HALF убран с экрана
     // REVERB: крутилка, но тап открывает подэкран. Захват только сдвигом пальца, как у списков:
     // удержание без сдвига остаётся тапом, иначе дрожание пальца крутит ручку вместо входа.
     CHECK(kind(8, 15) == PL_PICK_NONE);

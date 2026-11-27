@@ -19,10 +19,10 @@ static int is_synth(int page)
     return page == PL_PAGE_SYNTH1 || page == PL_PAGE_SYNTH1 + 1 || page == PL_PAGE_LAYER1 || page == PL_PAGE_LAYER1 + 1;
 }
 
-// Переключатели 0..127 с порогом 64: LYR HALF, FREEZE.
+// Переключатели 0..127 с порогом 64: FREEZE.
 static int half_toggle(int page, int enc)
 {
-    return (page == FX || page == PL_PAGE_PETRI) && enc == 14;
+    return page == PL_PAGE_PETRI && enc == 14;
 }
 
 int pl_pick_sub(int page, int enc, const uint8_t raw[16])
