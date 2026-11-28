@@ -202,7 +202,7 @@ static void reset_project_state(void)
         s_drone = 0;
     }
     acid_synth_use_seq(&s_synth, (s_live || s_seq_mode) ? &s_seq : NULL);
-    acid_synth_use_dseq(&s_synth, (s_live || s_seq_mode) ? &s_dseq : NULL);
+    acid_synth_use_dseq(&s_synth, (s_live && !s_drone) || s_seq_mode ? &s_dseq : NULL);
     acid_synth_use_grids(&s_synth, s_gpat);
     acid_synth_set_drone(&s_synth, 0);
     acid_seq_clk_init(&s_seq_clk);
@@ -411,10 +411,11 @@ static void render_block(float *l, float *r)
             acid_midi_event_t clk = {.type = ACID_MIDI_CLOCK};
             acid_synth_midi(&s_synth, &clk);
         } else {
-            // Свой клок секвенсера: в режиме СЕКВ всегда, с BSP - пока его клок молчит. Считает каждый кусок:
-            // молчание BSP отсчитывается и при стоящем секвенсере.
-            int n = acid_seq_clk_run(&s_seq_clk, s_seq.bpm, CHUNK, SR);
-            if (s_seq_mode || (s_live && (seq_run_mask(&s_seq) || s_dseq.run))) {
+            // Свой клок: в режиме СЕКВ или ДРОН с BSP всегда, в LIVE - пока молчит клок BSP.
+            // Считает каждый кусок: молчание BSP отсчитывается и при стоящем секвенсере.
+            int bpm = s_drone ? 125 : s_seq.bpm;
+            int n = acid_seq_clk_run(&s_seq_clk, bpm, CHUNK, SR);
+            if (s_seq_mode || (s_live && (s_drone || seq_run_mask(&s_seq) || s_dseq.run))) {
                 for (; n > 0; n--) {
                     acid_midi_event_t clk = {.type = ACID_MIDI_CLOCK};
                     acid_synth_midi(&s_synth, &clk);
@@ -503,9 +504,7 @@ static void block_fade(float *l, float *r, float g0, float g1)
 static void enter_mode(int live, const uint8_t *blob, int blob_ok)
 {
     s_live = live;
-    if (!live) {
-        s_drone = s_demo_song == NSONGS;
-    }
+    s_drone = !live && s_demo_song == NSONGS;
     s_seq_mode = !live && s_demo_song == MODE_SEQ;
     acid_synth_init(&s_synth, (float)SR);
     acid_synth_set_bank(&s_synth, s_bank);
@@ -518,8 +517,8 @@ static void enter_mode(int live, const uint8_t *blob, int blob_ok)
         acid_demo_init(&s_demo, s_songs[s_demo_song]);
         s_demo_on = 1;
     }
-    acid_synth_use_seq(&s_synth, live || s_seq_mode ? &s_seq : NULL); // позиция с начала песни
-    acid_synth_use_dseq(&s_synth, live || s_seq_mode ? &s_dseq : NULL);
+    acid_synth_use_seq(&s_synth, (live && !s_drone) || s_seq_mode ? &s_seq : NULL); // позиция с начала песни
+    acid_synth_use_dseq(&s_synth, (live && !s_drone) || s_seq_mode ? &s_dseq : NULL);
     acid_synth_use_grids(&s_synth, s_gpat);
     acid_seq_clk_init(&s_seq_clk);
     if (s_seq_mode) {
@@ -681,6 +680,22 @@ static void stress_seq(void)
 }
 #endif
 
+static void set_live_drone(int on)
+{
+    s_drone = on != 0;
+    if (s_drone) {
+        acid_synth_use_seq(&s_synth, NULL);
+        acid_synth_use_dseq(&s_synth, NULL);
+        acid_synth_set_drone(&s_synth, 1);
+    } else {
+        acid_synth_set_drone(&s_synth, 0);
+        acid_synth_use_seq(&s_synth, &s_seq);
+        acid_synth_use_dseq(&s_synth, &s_dseq);
+    }
+    panel_uart_snapshot_due();
+    ESP_LOGI(TAG, "live drone %d", s_drone);
+}
+
 static void synth_task(void *arg)
 {
     (void)arg;
@@ -750,10 +765,7 @@ static void synth_task(void *arg)
         }
         if (!BENCH && panel_uart_take_demo() && fade == 0) {
             if (live) {
-                s_drone = !s_drone;
-                acid_synth_set_drone(&s_synth, s_drone);
-                panel_uart_snapshot_due();
-                ESP_LOGI(TAG, "live drone %d", s_drone);
+                set_live_drone(!s_drone);
             } else {
                 fade = FADE_BLOCKS; // тап по статусу панели: следующая песня или дрон, синт с нуля
                 next_song = 1;
@@ -764,10 +776,7 @@ static void synth_task(void *arg)
         if (want >= 0 && fade == 0 && pl_mode_ok(live, want)) {
             if (live) {
                 if ((want == PL_DEMO_DRONE) != s_drone) {
-                    s_drone = !s_drone;
-                    acid_synth_set_drone(&s_synth, s_drone);
-                    panel_uart_snapshot_due();
-                    ESP_LOGI(TAG, "live drone %d", s_drone);
+                    set_live_drone(!s_drone);
                 }
             } else if (want != s_demo_song) {
                 fade = FADE_BLOCKS;
@@ -819,9 +828,9 @@ static void synth_task(void *arg)
         // Свои страницы, модуляторы и сцены - действия пользователя, пишутся и в демо.
         custom_pending |= s_custom.save;
         mod_pending |= acid_mod_take_save(&s_mod);
-        // Секвенсер: правки с панели и смена ▶ (Stop BSP тоже) - во flash, run переживает выключение.
+        // Секвенсер: правки с панели, локи с BSP и смена ▶ (Stop BSP тоже) - во flash, run переживает выключение.
         int seq_run = seq_run_mask(&s_seq);
-        seq_pending |= s_seq_save || seq_run != last_seq_run;
+        seq_pending |= s_seq_save || acid_link_take_seq_save(&s_link) || seq_run != last_seq_run;
         s_seq_save = 0;
         gpat_pending |= s_gpat_save;
         s_gpat_save = 0;

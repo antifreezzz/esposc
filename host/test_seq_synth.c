@@ -404,8 +404,56 @@ TEST(test_own_route_joins_running_transport)
     CHECK(q.t[2].run == 0 && q.t[3].run == 0);
 }
 
+TEST(test_use_seq_clears_stale_sounding_and_locks)
+{
+    setup();
+    acid_synth_use_seq(&s, &q);
+    acid_seq_set_step(&q, 0, 0, 0, 0 | ACID_SEQ_SLIDE);
+    acid_seq_set_lock(&q, 0, 0, 0, 2, 110);
+    acid_synth_set_knob(&s, 6, 2, 40);
+    ev(ACID_MIDI_START, 0, 0, 0);
+    acid_synth_seq_run(&s, 0, 1);
+    ticks(1);
+    CHECK(q.t[0].sounding == 36 && q.t[0].locked_mask != 0);
+
+    // Смена режима с переинициализацией синта не должна оставлять залипшую ноту и маску локов.
+    acid_synth_init(&s, SR);
+    acid_synth_use_seq(&s, &q);
+    CHECK(q.t[0].sounding == -1 && q.t[0].locked_mask == 0);
+    ev(ACID_MIDI_NOTE_ON, 4, 36, 100);
+    render(TICK_SAMPLES * 2);
+    ev(ACID_MIDI_NOTE_OFF, 4, 36, 0);
+    render(TICK_SAMPLES * 4);
+    CHECK(s.slot[0].nheld == 0);
+
+    // Отключение секвенсера должно снимать активные локи и отпускать звучащую ноту секвенсера.
+    setup();
+    acid_synth_use_seq(&s, &q);
+    acid_seq_set_step(&q, 0, 0, 0, 0 | ACID_SEQ_SLIDE);
+    acid_seq_set_lock(&q, 0, 0, 0, 2, 110);
+    acid_synth_set_knob(&s, 6, 2, 40);
+    ev(ACID_MIDI_START, 0, 0, 0);
+    acid_synth_seq_run(&s, 0, 1);
+    ticks(1);
+    acid_synth_use_seq(&s, NULL);
+    CHECK(s.lock_mask[0] == 0 && acid_synth_knob(&s, 6, 2) == 40 && q.t[0].sounding == -1 && s.slot[0].nheld == 0);
+}
+
+TEST(test_user_knob_reads_lock_base)
+{
+    setup();
+    acid_synth_set_knob(&s, 6, 2, 40);
+    acid_seq_lock_t lock = {0, 2, 110};
+    acid_synth_seq_locks(&s, 0, &lock, 1, 0);
+    CHECK(acid_synth_user_knob(&s, 6, 2) == 40 && acid_synth_knob(&s, 6, 2) == 110);
+    acid_synth_set_knob(&s, 6, 2, 55);
+    CHECK(acid_synth_user_knob(&s, 6, 2) == 55);
+}
+
 int main(void)
 {
+    RUN(test_use_seq_clears_stale_sounding_and_locks);
+    RUN(test_user_knob_reads_lock_base);
     RUN(test_own_route_joins_running_transport);
     RUN(test_lock_save_base_and_manual_edit);
     RUN(test_seq_plays_note);

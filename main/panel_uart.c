@@ -292,7 +292,7 @@ static void send_snapshot(void)
     snap.bsp_page = (uint8_t)acid_link_page(s_link, s_synth);
     for (int p = 0; p < PL_PAGES; p++) {
         for (int e = 0; e < PL_KNOBS; e++) {
-            snap.raw[p][e] = (uint8_t)acid_synth_knob(s_synth, p, e);
+            snap.raw[p][e] = (uint8_t)acid_synth_user_knob(s_synth, p, e);
             int i = p * PL_KNOBS + e;
             snap2.held[i / 8] |= (uint8_t)((s_link->held[p][e] ? 1 : 0) << (i % 8));
         }
@@ -476,6 +476,8 @@ static void link_task(void *arg)
                 } else if (type == PL_MODE && len == 1) {
                     s_mode_due = p[0];
                 } else if (type == PL_HELLO) {
+                    seq_frame_t hf = {.type = PL_SEQ_HOLD, .p = {0xFF, 0, 0}};
+                    xQueueSend(s_seq_q, &hf, 0);
                     s_snapshot_due = 1;
                 }
                 got = pl_rx_next(&rx, &type, &p, &len);

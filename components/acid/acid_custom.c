@@ -88,7 +88,7 @@ int acid_custom_value(const acid_custom_t *c, const acid_synth_t *s, int up, int
     }
     if (acid_custom_is_alias(c, up, enc)) {
         const acid_target_t *t = &c->t[up][enc][0];
-        return acid_synth_knob(s, t->page, t->enc);
+        return acid_synth_user_knob(s, t->page, t->enc);
     }
     return c->val[up][enc];
 }
