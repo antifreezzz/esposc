@@ -1,4 +1,5 @@
 #pragma once
+#include "acid_dseq.h"
 #include "acid_link.h"
 #include "acid_scene.h"
 #include "acid_seq.h"
@@ -39,6 +40,8 @@ int panel_uart_receive_page(int *page);
 void panel_uart_send_knob(const acid_link_ev_t *ev);
 // Отправить панели снимок при первой возможности.
 void panel_uart_snapshot_due(void);
+// Отправить панели сведения о слоте и версии (PL_SYS_INFO) при первой возможности.
+void panel_uart_sys_info_due(void);
 // Правка цели своей страницы с панели: 1 если есть (без ожидания).
 int panel_uart_receive_edit(pl_custom_edit_t *out);
 // Правка цели модулятора с панели: 1 если есть (без ожидания).
@@ -57,3 +60,15 @@ int panel_uart_receive_petri(acid_petri_frame_t *out);
 uint32_t panel_uart_petri_count(void);
 // Загрузка ядер для панели: последнее значение уходит при следующем обороте задачи связи (новое затирает).
 void panel_uart_send_load(const pl_load_t *l);
+int panel_uart_receive_seq_chunk(pl_seq_chunk_t *out);
+int panel_uart_receive_scene_data(pl_scene_data_t *out);
+int panel_uart_receive_proj_ctl(uint8_t *op);
+void panel_uart_scene_data_due(unsigned mask);
+// Секвенсер ударки для кадров PL_DSEQ_META и PL_DSEQ_POS; звать до panel_uart_start.
+void panel_uart_use_dseq(const acid_dseq_t *dq);
+// Прислать панели позицию секвенсера ударки заново (в ней run), даже если не менялась.
+void panel_uart_dseq_pos_due(void);
+// Кадр секвенсера ударки с панели (PL_DSEQ_STEP..PL_DSEQ_ROW): 1 если есть (без ожидания), нагрузка в p.
+#define PANEL_DSEQ_MAX 10
+int panel_uart_receive_dseq(uint8_t *type, uint8_t p[PANEL_DSEQ_MAX]);
+int panel_uart_receive_dseq_pat(pl_dseq_pat_drum_t *out);

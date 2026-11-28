@@ -51,7 +51,7 @@ TEST(test_value_lists_match_synth)
 {
     static const char *const SHAPE[] = {"SIN", "TRI", "SAW", "RAMP", "SQR", "S&H", "DRIFT", "ENV"};
     static const char *const SYNC[] = {"FREE", "1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BARS", "4 BARS", "8 BARS"};
-    static const char *const TRIG[] = {"FREE", "S1 NOTE", "S2 NOTE", "S1 ACC", "S2 ACC", "KICK", "SNARE",
+    static const char *const TRIG[] = {"FREE", "V1 NOTE", "V2 NOTE", "V1 ACC", "V2 ACC", "KICK", "SNARE",
                                        "HAT",  "CLAP",    "PERC",    "BEAT",   "BAR",    "4 BARS", "STEP"};
     uint8_t raw[16] = {0};
     char buf[12];

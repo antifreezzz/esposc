@@ -5,9 +5,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "display.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "link.h"
+#include "pl_drum.h"
 #include "pl_gesture.h"
 #include "pl_ia.h"
 #include "pl_labels.h"
@@ -15,8 +17,13 @@
 #include "pl_mod.h"
 #include "pl_nav.h"
 #include "pl_pick.h"
+#include "pl_preset.h"
+#include "pl_qmod.h"
 #include "pl_seq_ui.h"
+#include "pl_sys_ui.h"
 #include "pl_view.h"
+#include "pstore.h"
+#include "sys_cfg.h"
 #include "ui_priv.h"
 
 // Каркас по инструментам: шапка 40 px (группа и сводка, PLAY с темпом, режим, загрузка ядер),
@@ -33,11 +40,15 @@
 #define BIG_BOX 244 // круглый диск подложки под большую дугу в центре
 #define BIG_D 210   // большая дуга захваченной ручки
 #define KNOBS 15    // энкодеры 2..16 (ячейки 0..14)
+#define DRUM_H 40   // полоса барабанов под вкладками (SOUND и SEQ)
+#define DRUM_CARDS PL_DRUM_CARDS // карточек на SOUND: 3 столбца по 4 ряда
 #define FLASH_MS 150
 #define LOAD_WARN 85
 #define LOAD_STALE_MS 2000
 
-enum { OVL_NONE, OVL_VAL, OVL_USER, OVL_MODE, OVL_MORPH, OVL_SUB }; // OVL_SUB - подэкран REVERB или PITCH
+enum { DRTAB_SOUND, DRTAB_SEQ, DRTAB_MIX };
+
+enum { OVL_NONE, OVL_VAL, OVL_MOD, OVL_ROUTE, OVL_QMOD, OVL_PROJ, OVL_PATCH, OVL_MODE, OVL_MORPH, OVL_SUB, OVL_KIT, OVL_SYS }; // OVL_SUB - подэкран REVERB или PITCH
 
 typedef struct {
     lv_obj_t *card, *arc, *val, *name, *sub, *pdot, *empty_dot;
@@ -53,9 +64,27 @@ typedef struct {
 static struct {
     int group;              // открытая группа дока PL_GRP_*
     int tab[PL_GROUPS];     // последняя открытая вкладка каждой группы
-    int user;               // какая своя страница открыта на вкладке USER (0..5)
-    int page;               // открытая страница ручек (0..22)
+    int user;               // макро-страница на панели всегда 0 (MACRO)
+    int mod;                // активный модулятор 0..3 во вкладке FX -> MOD
+    int route_idx;          // для OVL_ROUTE: 0 (V3) или 1 (V4)
+    int qm_vp, qm_venc;     // ручка экрана, из которой открыт OVL_QMOD
+    int qm_tp, qm_te;       // модулируемая цель (tpage, tenc) для OVL_QMOD
+    int qm_mod;             // выбранный модулятор 0..3 в OVL_QMOD
+    int qm_drag, qm_sent;   // активный ползунок в OVL_QMOD
+    int mod_arm;            // однопальцевый режим "+MOD": следующий тап по ручке открывает OVL_QMOD
+    int cur_proj;           // активный проект 0..15 или -1
+    int patch_voice;        // голос 0..3 для OVL_PATCH
+    int proj_init_arm;      // подтверждение сброса INIT -> SURE?
+    uint32_t proj_init_until;
+    pl_proj_sync_t psync;
+    pl_kit_sync_t ksync;
+    int page;               // открытая страница ручек (0..PL_VIEW_PAGES-1)
+    int drum_pg;            // страница карточек SOUND у барабана с > 12 ручками (TOMS, RIM, BELL): 0 или 1
+    int drum;               // выбранный барабан 0..7 на вкладках DRUMS SOUND/SEQ
+    int drawn_drum;         // нарисованный выбор в полосе барабанов
+    int drum_layout;        // раскладка карточек: 0 - обычная, 1+drum - SOUND, -1 - ещё не раскладывали
     int dish;               // 1 - на странице с чашкой открыт экран чашки вместо карточек
+    int drums_grids_view;   // DRUMS/SEQ: 0 - шаги секвенсера ударки, 1 - экран Grids (генератор)
     int overlay;            // OVL_* поверх экрана
     int sub;                // страница подэкрана OVL_SUB: PL_PAGE_REVERB, PL_PAGE_PITCH
     int val_back;           // куда вернуться из сетки значений OVL_VAL: OVL_NONE или OVL_SUB
@@ -67,11 +96,11 @@ static struct {
     int play_touch, bpm_drag, bpm0;
     int nav_touch; // касание переключило экран по нажатию: до отпускания оно больше ничего не делает
     uint8_t xy_view; // бит своей страницы: вместо сетки XY-пэд
-    lv_obj_t *bar, *tabs, *dock, *grid, *pick;
+    lv_obj_t *bar, *tabs, *dock, *grid, *pick, *qmod_btn, *drum_bar;
     knob_t knob[KNOBS];
     lv_obj_t *big_box, *big, *big_val, *big_name, *big_sub, *bsp_mark;
     uint32_t big_color;
-    int big_sym, drawn_grab;
+    int big_sym, drawn_grab, drawn_qmod_btn;
     lv_obj_t *toast, *toast_name, *toast_val;
     lv_obj_t *chip_page[PL_TARGETS], *chip_val[PL_TARGETS];
     uint32_t toast_color;
@@ -79,8 +108,12 @@ static struct {
     int pick_page, pick_enc, pick_tp, pick_te;
     int drawn_tabs, drawn_dock, drawn_pick;
     char drawn_bar[96];
+    char qm_act[16];
+    char prj_btn[8];
     int flash_cell;
     uint32_t flash_until, now;
+    int sys_bl_drag, sys_bl_val, sys_ota_hold;
+    uint32_t sys_ota_t0;
 } u;
 
 static const pl_model_t *pick_m; // модель для отрисовки в событиях LV_EVENT_DRAW_MAIN
@@ -153,7 +186,7 @@ static int editing(void)
 
 static int overlay_on(void)
 {
-    return editing() || u.overlay != OVL_NONE || us_picking();
+    return editing() || u.overlay != OVL_NONE || us_picking() || ud_picking();
 }
 
 static int bar_kind(void)
@@ -161,14 +194,20 @@ static int bar_kind(void)
     return overlay_on() ? PL_BAR_OVERLAY : PL_BAR_MAIN;
 }
 
+static const pl_tab_t *cur_tab(void);
+
 static uint32_t group_color(int g)
 {
     switch (g) {
     case PL_GRP_DRUMS: return pl_page_color(1);
-    case PL_GRP_SYN1: return pl_page_color(PL_PAGE_SYNTH1);
-    case PL_GRP_SYN2: return pl_page_color(PL_PAGE_SYNTH1 + 1);
-    case PL_GRP_FX: return pl_page_color(8);
-    case PL_GRP_MOD: return C_MOD;
+    case PL_GRP_V1: return pl_page_color(PL_PAGE_SYNTH1);
+    case PL_GRP_V2: return pl_page_color(PL_PAGE_SYNTH1 + 1);
+    case PL_GRP_V3: return pl_page_color(PL_PAGE_LAYER1);
+    case PL_GRP_V4: return pl_page_color(PL_PAGE_LAYER1 + 1);
+    case PL_GRP_FX: {
+        const pl_tab_t *t = cur_tab();
+        return g == u.group && t && t->kind == PL_TAB_MOD ? C_MOD : pl_page_color(8);
+    }
     default: return C_TEXT;
     }
 }
@@ -190,8 +229,62 @@ static int view_page(void)
     return u.ed.state == PL_EDIT_PICK_KNOB ? u.ed.page : u.overlay == OVL_SUB ? u.sub : u.page;
 }
 
-// Какие кнопки действий стоят правее вкладок у открытой вкладки (до двух).
-static int tab_actions(const pl_model_t *m, const char *acts[2], int on[2])
+// Вкладки барабанов: 0 SOUND, 1 SEQ (Grids), 2 MIX.
+static int drum_tab(void)
+{
+    return u.group == PL_GRP_DRUMS ? u.tab[PL_GRP_DRUMS] : -1;
+}
+
+static int drums_sound_tab(void)
+{
+    return drum_tab() == DRTAB_SOUND;
+}
+
+static int drums_strip_on(void)
+{
+    // В виде STEPS полоса нужна (выбор барабана), в GRIDS - перекрыла бы верхний ряд.
+    return drum_tab() == DRTAB_SOUND || (drum_tab() == DRTAB_SEQ && !u.drums_grids_view && !ud_picking());
+}
+
+// Сетка SOUND показывает ручки выбранного барабана, остальные виды - страницу как раньше.
+static int in_drums_sound_view(void)
+{
+    return drums_sound_tab() && !overlay_on() && !u.dish;
+}
+
+// Страница и энкодер карточки слота 0..14 на текущем экране: 1 - слот есть.
+static int view_slot(int slot, int *page, int *enc)
+{
+    if (slot < 0 || slot >= KNOBS) {
+        return 0;
+    }
+    if (in_drums_sound_view()) {
+        return pl_drum_page_knob(u.drum, u.drum_pg, slot, page, enc);
+    }
+    *page = view_page();
+    *enc = slot + 1;
+    return 1;
+}
+
+// Ячейка сетки: на SOUND карточки сдвинуты вниз на полосу барабанов.
+static int cell_at(int x, int y)
+{
+    return pl_grid_cell(x, y - (in_drums_sound_view() ? DRUM_H : 0));
+}
+
+static void drum_rect(int drum, int *x0, int *x1)
+{
+    *x0 = W * drum / PL_DRUMS;
+    *x1 = W * (drum + 1) / PL_DRUMS;
+}
+
+static int drum_at(int x)
+{
+    return x >= 0 && x < W ? x * PL_DRUMS / W : -1;
+}
+
+// Какие кнопки действий стоят правее вкладок у открытой вкладки (до трёх).
+static int tab_actions(const pl_model_t *m, const char *acts[3], int on[3])
 {
     const pl_tab_t *t = cur_tab();
     if (!t || !pl_ia_tabs(u.group)) {
@@ -205,15 +298,47 @@ static int tab_actions(const pl_model_t *m, const char *acts[2], int on[2])
         }
         return 1;
     }
-    if (u.dish) {
-        acts[0] = "KNOBS", on[0] = 0;
-        return 1;
+    if (t->kind == PL_TAB_MOD) {
+        acts[0] = "M-", on[0] = 0;
+        acts[1] = "M+", on[1] = 0;
+        return 2;
     }
-    if (t->kind == PL_TAB_PAGE && m && pl_view_dish(m, u.page)) {
-        acts[0] = "DISH", on[0] = 0;
-        return 1;
+    if (!u.dish && u.group == PL_GRP_DRUMS && drum_tab() == DRTAB_SEQ) {
+        acts[0] = "GRIDS GEN";
+        on[0] = 0;
+        acts[1] = u.drums_grids_view ? "STEPS" : "GRIDS";
+        on[1] = u.drums_grids_view;
+        return 2;
     }
-    return 0;
+    int n = 0;
+    if ((u.group == PL_GRP_V3 || u.group == PL_GRP_V4) &&
+        (t->kind == PL_TAB_SEQ || t->page == PL_PAGE_MIX_V3 || t->page == PL_PAGE_MIX_V4)) {
+        acts[n] = "ROUTE", on[n] = 0;
+        n++;
+    } else if (u.dish) {
+        acts[n] = "KNOBS", on[n] = 0;
+        return 1;
+    } else if (t->kind == PL_TAB_PAGE && m && pl_view_dish(m, u.page)) {
+        acts[n] = "DISH", on[n] = 0;
+        n++;
+    }
+    if (!u.dish && u.group >= PL_GRP_V1 && u.group <= PL_GRP_V4 && t->kind == PL_TAB_PAGE) {
+        acts[n] = "PATCH", on[n] = 0;
+        n++;
+    }
+    if (!u.dish && u.group == PL_GRP_DRUMS &&
+        (drum_tab() == DRTAB_SOUND || drum_tab() == DRTAB_MIX)) {
+        acts[n] = "KIT";
+        on[n] = 0;
+        n++;
+    }
+    if (!u.dish && ((u.group >= PL_GRP_V1 && u.group <= PL_GRP_V4 && t->kind == PL_TAB_PAGE) ||
+                    (u.group == PL_GRP_FX && t->page == 8) ||
+                    (u.group == PL_GRP_DRUMS && drum_tab() == DRTAB_SOUND && t->kind == PL_TAB_PAGE))) {
+        acts[n] = "+MOD", on[n] = u.mod_arm;
+        n++;
+    }
+    return n;
 }
 
 static void draw_pill(lv_layer_t *layer, const lv_area_t *a, const char *text, int on, uint32_t c, int radius)
@@ -240,32 +365,43 @@ static void draw_pill(lv_layer_t *layer, const lv_area_t *a, const char *text, i
     lv_draw_label(layer, &l, &ta);
 }
 
-// Заголовок и сводка в основной шапке: имя группы и что внутри (тип синта, модель ударки, дилэй, своя страница).
+// Заголовок и сводка в основной шапке: имя группы и что внутри (тип синта, маршрут, модель ударки, дилэй, макро, мод).
 static void main_title(const pl_model_t *m, const char **title, char sub[24])
 {
     sub[0] = 0;
     const pl_tab_t *t = cur_tab();
-    if (u.group == PL_GRP_SYN1 || u.group == PL_GRP_SYN2) {
-        int k = u.group - PL_GRP_SYN1;
-        *title = k ? "SYNTH 2" : "SYNTH 1";
-        int sp = t && t->page == PL_PAGE_LAYER1 + k ? t->page : PL_PAGE_SYNTH1 + k;
+    if (u.group >= PL_GRP_V1 && u.group <= PL_GRP_V4) {
+        int v = u.group - PL_GRP_V1;
+        *title = pl_ia_group_name(u.group);
+        int sp = v < 2 ? PL_PAGE_SYNTH1 + v : PL_PAGE_LAYER1 + (v - 2);
         if (m && m->have) {
             char tmp[24]; // сводка пишет в свой буфер: источник и приёмник snprintf не пересекаются
-            snprintf(sub, 24, "%s", pl_page_summary(sp, m->raw[sp], tmp));
+            pl_page_summary(sp, m->raw[sp], tmp);
+            if (v >= 2) {
+                static const char *const RTAG[PL_ROUTES] = {"LYR V1", "LYR V2", "DUO V1", "DUO V2", "OWN"};
+                int r = m->layer_route[v - 2] % PL_ROUTES;
+                if (m->raw[sp][1] == PL_LAYER_OFF) {
+                    snprintf(sub, 24, "OFF - %s", RTAG[r]);
+                } else {
+                    snprintf(sub, 24, "%.11s - %s", tmp, RTAG[r]);
+                }
+            } else {
+                snprintf(sub, 24, "%s", tmp);
+            }
         }
         return;
     }
-    *title = pl_ia_group_name(u.group);
+    *title = t && t->kind == PL_TAB_MOD ? "MOD" : pl_ia_group_name(u.group);
     if (!m || !t) {
         return;
     }
-    if (t->kind == PL_TAB_PAGE && is_mod(u.page) && (m->mod_have >> (u.page - PL_PAGE_MOD1) & 1)) {
+    if (t->kind == PL_TAB_MOD && (m->mod_have >> u.mod & 1)) {
         const uint8_t *raw = pl_model_raw(m, u.page);
         char a[12], b[12];
-        snprintf(sub, 24, "%s %s", pl_value_text(u.page, 1, raw[1], raw, a),
+        snprintf(sub, 24, "M%d %s %s", u.mod + 1, pl_value_text(u.page, 1, raw[1], raw, a),
                  pl_value_text(u.page, 4, raw[4], raw, b));
     } else if (t->kind == PL_TAB_USER) {
-        snprintf(sub, 24, "%s", pl_user_name(u.user));
+        snprintf(sub, 24, "MACRO");
     } else if (m->have) {
         int sp = t->page < PL_PAGES ? t->page : 1;
         char tmp[24];
@@ -295,9 +431,33 @@ static void overlay_title(const pl_model_t *m, char nav[40], uint32_t *nc, const
         pl_view_cell(m, u.pick_page, u.pick_enc, &c);
         snprintf(nav, 40, "%s / %s", pl_view_page_name(u.pick_page), c.label ? c.label : "?");
         *nc = pl_view_page_color(u.pick_page);
-    } else if (u.overlay == OVL_USER) {
-        snprintf(nav, 40, "USER PAGE");
-        *nc = pl_view_page_color(PL_USER_FIRST);
+    } else if (u.overlay == OVL_MOD) {
+        snprintf(nav, 40, "MODULATOR");
+        *nc = C_MOD;
+    } else if (u.overlay == OVL_ROUTE) {
+        snprintf(nav, 40, u.route_idx == 0 ? "V3 ROUTE" : "V4 ROUTE");
+        *nc = pl_page_color(PL_PAGE_LAYER1 + u.route_idx);
+    } else if (u.overlay == OVL_QMOD && m) {
+        pl_cell_t c;
+        pl_view_cell(m, u.qm_tp, u.qm_te, &c);
+        snprintf(nav, 40, "%.12s / %.14s", pl_view_page_name(u.qm_tp), c.label ? c.label : "?");
+        *nc = C_MOD;
+        snprintf(u.qm_act, sizeof u.qm_act, "M%u PAGE", (unsigned)(u.qm_mod & 3) + 1);
+        *act = u.qm_act;
+    } else if (u.overlay == OVL_PROJ) {
+        if (u.cur_proj >= 0 && u.cur_proj < PL_PROJ_SLOTS) {
+            snprintf(nav, 40, "PROJECT P%02u - HOLD SAVE", (unsigned)(u.cur_proj & 15) + 1);
+        } else {
+            snprintf(nav, 40, "PROJECTS - HOLD SAVE");
+        }
+        *nc = C_ACCENT;
+        *act = (u.proj_init_arm && (int32_t)(u.proj_init_until - u.now) > 0) ? "SURE?" : "INIT";
+    } else if (u.overlay == OVL_PATCH) {
+        snprintf(nav, 40, "V%u PATCH - HOLD SAVE", (unsigned)(u.patch_voice & 3) + 1);
+        *nc = group_color(PL_GRP_V1 + (u.patch_voice & 3));
+    } else if (u.overlay == OVL_KIT) {
+        snprintf(nav, 40, "DRUM KITS - HOLD SAVE");
+        *nc = group_color(PL_GRP_DRUMS);
     } else if (u.overlay == OVL_MODE) {
         snprintf(nav, 40, "MODE");
         *nc = C_TEXT;
@@ -307,8 +467,11 @@ static void overlay_title(const pl_model_t *m, char nav[40], uint32_t *nc, const
     } else if (u.overlay == OVL_SUB) {
         snprintf(nav, 40, "%s", pl_view_page_name(u.sub));
         *nc = pl_view_page_color(u.sub);
+    } else if (u.overlay == OVL_SYS) {
+        snprintf(nav, 40, "SETTINGS");
+        *nc = C_ACCENT;
     } else {
-        snprintf(nav, 40, "SEQ");
+        snprintf(nav, 40, "%s", ud_picking() ? "DRUM SEQ" : "SEQ");
         *nc = group_color(u.group);
     }
 }
@@ -316,6 +479,7 @@ static void overlay_title(const pl_model_t *m, char nav[40], uint32_t *nc, const
 static int seq_running(const pl_model_t *m)
 {
     if (m) for (int s = 0; s < PL_SEQ_SYNTHS; s++) if ((m->seq_have >> s & 1) && m->seq[s].run) return 1;
+    if (m && m->dseq_have && m->dseq.run) return 1;
     return 0;
 }
 
@@ -382,12 +546,14 @@ static void bar_draw(lv_event_t *e)
 
     const char *title;
     char sub[24];
+    int t0, t1;
+    pl_nav_title(PL_BAR_MAIN, &t0, &t1);
     main_title(m, &title, sub);
     l.font = &bc_22;
     l.align = LV_TEXT_ALIGN_LEFT;
     l.color = lv_color_hex(group_color(u.group));
     l.text = title;
-    lv_area_t ta = {12, 8, 224, TOP_H - 1};
+    lv_area_t ta = {t0, 8, t1 - 1, TOP_H - 1};
     lv_draw_label(layer, &l, &ta);
     if (sub[0]) {
         lv_point_t sz;
@@ -395,9 +561,20 @@ static void bar_draw(lv_event_t *e)
         l.font = &bc_17;
         l.color = lv_color_hex(C_DIM);
         l.text = sub;
-        lv_area_t sa = {12 + sz.x + 10, 11, 224, TOP_H - 1};
+        lv_area_t sa = {t0 + sz.x + 8, 11, t1 - 1, TOP_H - 1};
         lv_draw_label(layer, &l, &sa);
     }
+
+    int px0, px1;
+    pl_nav_rect(PL_BAR_MAIN, PL_NAV_PROJ, &px0, &px1);
+    lv_area_t pja = {px0, 6, px1 - 1, TOP_H - 7};
+    int syncing = pl_proj_sync_active(&u.psync);
+    if (u.cur_proj >= 0 && u.cur_proj < PL_PROJ_SLOTS) {
+        snprintf(u.prj_btn, sizeof u.prj_btn, "P%02u", (unsigned)(u.cur_proj & 15) + 1);
+    } else {
+        snprintf(u.prj_btn, sizeof u.prj_btn, "PRJ");
+    }
+    draw_pill(layer, &pja, u.prj_btn, u.cur_proj >= 0 || syncing, C_ACCENT, 8);
 
     // Плашка PLAY с треугольником/квадратом и темпом.
     int x0, x1, ext = 0;
@@ -453,7 +630,16 @@ static void bar_draw(lv_event_t *e)
     lv_area_t sta = {x0 + 2, 11, x1 - 3, TOP_H - 7};
     lv_draw_label(layer, &l, &sta);
 
-    // Загрузка ядер двумя строками справа.
+    // Загрузка ядер двумя строками справа; тап открывает настройки.
+    int sx0, sx1;
+    pl_nav_rect(PL_BAR_MAIN, PL_NAV_SYS, &sx0, &sx1);
+    lv_area_t sya = {sx0, 6, sx1 - 1, TOP_H - 7};
+    f.radius = 8;
+    f.color = lv_color_hex(C_TILE);
+    lv_draw_fill(layer, &f, &sya);
+    b.width = 1;
+    b.color = lv_color_hex(C_TILE_BRD);
+    lv_draw_border(layer, &b, &sya);
     if (m && m->have_load && (int32_t)(u.now - m->load_ms) <= LOAD_STALE_MS) {
         const pl_load_t *ld = &m->load;
         int worst = ld->c1_worst > ld->c0_worst ? ld->c1_worst : ld->c0_worst;
@@ -469,11 +655,18 @@ static void bar_draw(lv_event_t *e)
         l.align = LV_TEXT_ALIGN_RIGHT;
         l.color = lv_color_hex(lc);
         l.text = c1;
-        lv_area_t la1 = {402, 4, 470, 20};
+        lv_area_t la1 = {sx0 + 3, 6, sx1 - 6, 19};
         lv_draw_label(layer, &l, &la1);
         l.text = c0;
-        lv_area_t la2 = {402, 21, 470, 37};
+        lv_area_t la2 = {sx0 + 3, 20, sx1 - 6, 33};
         lv_draw_label(layer, &l, &la2);
+    } else {
+        l.font = &bc_15;
+        l.align = LV_TEXT_ALIGN_CENTER;
+        l.color = lv_color_hex(C_DIM);
+        l.text = "SYS";
+        lv_area_t la = {sx0 + 2, 12, sx1 - 3, TOP_H - 7};
+        lv_draw_label(layer, &l, &la);
     }
 }
 
@@ -498,25 +691,39 @@ static void tabs_draw(lv_event_t *e)
         pl_ia_tab_rect(u.group, t, &x0, &x1);
         const pl_tab_t *tab = pl_ia_tab(u.group, t);
         int on = t == u.tab[u.group];
-        int bsp = pl_ia_tab_bsp(u.group, t, u.user);
+        int sub = tab->kind == PL_TAB_MOD ? u.mod : u.user;
+        int bsp = pl_ia_tab_bsp(u.group, t, sub);
+        if (u.group == PL_GRP_DRUMS && t == DRTAB_SOUND) {
+            bsp = pl_drum_page(u.drum); // страница на BSP - у выбранного барабана
+        }
         if (bsp >= 0) {
             char num[16];
             snprintf(num, sizeof num, "%d", bsp);
             lv_point_t nsz, tsz;
             lv_text_get_size(&nsz, num, &bc_15, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
             lv_text_get_size(&tsz, tab->name, &bc_17, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-            int sx = x0 + (x1 - x0 - (nsz.x + 4 + tsz.x)) / 2;
-            l.font = &bc_15;
-            l.align = LV_TEXT_ALIGN_LEFT;
-            l.color = lv_color_hex(on ? ui_mix(pc, C_BG, 90) : C_MUTED);
-            l.text = num;
-            lv_area_t na = {sx, base.y1 + 11, sx + nsz.x + 4, base.y2};
-            lv_draw_label(layer, &l, &na);
-            l.font = &bc_17;
-            l.color = lv_color_hex(on ? pc : C_DIM);
-            l.text = tab->name;
-            lv_area_t ta = {sx + nsz.x + 4, base.y1 + 9, x1 - 1, base.y2};
-            lv_draw_label(layer, &l, &ta);
+            int gap = nsz.x + 4 + tsz.x <= x1 - x0 - 2 ? 4 : 2;
+            if (nsz.x + gap + tsz.x <= x1 - x0) {
+                int sx = x0 + (x1 - x0 - (nsz.x + gap + tsz.x)) / 2;
+                l.font = &bc_15;
+                l.align = LV_TEXT_ALIGN_LEFT;
+                l.color = lv_color_hex(on ? ui_mix(pc, C_BG, 90) : C_MUTED);
+                l.text = num;
+                lv_area_t na = {sx, base.y1 + 11, sx + nsz.x + gap, base.y2};
+                lv_draw_label(layer, &l, &na);
+                l.font = &bc_17;
+                l.color = lv_color_hex(on ? pc : C_DIM);
+                l.text = tab->name;
+                lv_area_t ta = {sx + nsz.x + gap, base.y1 + 9, x1 - 1, base.y2};
+                lv_draw_label(layer, &l, &ta);
+            } else {
+                l.font = &bc_17;
+                l.align = LV_TEXT_ALIGN_CENTER;
+                l.color = lv_color_hex(on ? pc : C_DIM);
+                l.text = tab->name;
+                lv_area_t ta = {x0, base.y1 + 9, x1 - 1, base.y2};
+                lv_draw_label(layer, &l, &ta);
+            }
         } else {
             l.font = &bc_17;
             l.align = LV_TEXT_ALIGN_CENTER;
@@ -532,8 +739,8 @@ static void tabs_draw(lv_event_t *e)
             lv_draw_fill(layer, &f, &ul);
         }
     }
-    const char *acts[2];
-    int act_on[2];
+    const char *acts[3];
+    int act_on[3];
     int n = tab_actions(pick_m, acts, act_on);
     for (int i = 0; i < n; i++) {
         int x0, x1;
@@ -541,6 +748,52 @@ static void tabs_draw(lv_event_t *e)
         if (x1 > x0) {
             lv_area_t ba = {x0, base.y1 + 4, x1 - 4, base.y2 - 5};
             draw_pill(layer, &ba, acts[i], act_on[i], C_ACCENT, 8);
+        }
+    }
+}
+
+// Бит барабана: в такте экрана есть хоть один удар в пределах длины.
+static int dseq_active_mask(const pl_model_t *m)
+{
+    if (!m || !m->dseq_have) {
+        return 0;
+    }
+    const pl_dseq_dump_t *d = &m->dseq;
+    int len = d->len[d->edit];
+    int mask = 0;
+    for (int dr = 0; dr < PL_DRUMS; dr++) {
+        for (int s = 0; s < len && s < PL_DSEQ_STEPS; s++) {
+            if (d->pat[d->edit][dr][s] & 3) {
+                mask |= 1 << dr;
+                break;
+            }
+        }
+    }
+    return mask;
+}
+
+static void drum_draw(lv_event_t *e)
+{
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t base;
+    lv_obj_get_coords(u.drum_bar, &base);
+    uint32_t pc = group_color(PL_GRP_DRUMS);
+    int active_mask = dseq_active_mask(pick_m);
+    lv_draw_fill_dsc_t f;
+    lv_draw_fill_dsc_init(&f);
+    f.radius = 2;
+    f.color = lv_color_hex(C_ACCENT);
+    for (int d = 0; d < PL_DRUMS; d++) {
+        int x0, x1;
+        drum_rect(d, &x0, &x1);
+        lv_area_t a = {base.x1 + x0 + 2, base.y1 + 3, base.x1 + x1 - 3, base.y2 - 3};
+        char nm[12];
+        snprintf(nm, sizeof nm, "%s%s", pl_drum_name(d),
+                 pl_drum_count(d) > DRUM_CARDS ? (d == u.drum && u.drum_pg ? "-" : "+") : "");
+        draw_pill(layer, &a, nm, d == u.drum, pc, 8);
+        if ((active_mask >> d) & 1) {
+            lv_area_t dot = {a.x2 - 7, a.y1 + 4, a.x2 - 4, a.y1 + 7};
+            lv_draw_fill(layer, &f, &dot);
         }
     }
 }
@@ -558,7 +811,7 @@ static void dock_draw(lv_event_t *e)
 
     int bsp_grp = -1, bsp_tab = -1;
     if (pick_m && pick_m->have && pick_m->mode == 1) {
-        pl_ia_find(pick_m->bsp_page, &bsp_grp, &bsp_tab);
+        pl_ia_find(pick_m->bsp_page, -1, &bsp_grp, &bsp_tab, NULL);
     }
     lv_draw_border_dsc_t b;
     lv_draw_border_dsc_init(&b);
@@ -584,9 +837,10 @@ static void dock_draw(lv_event_t *e)
             b.color = lv_color_hex(pc);
             lv_draw_border(layer, &b, &ba);
         } else if (en) {
+            int mid = (x0 + x1) / 2;
             f.radius = 2;
             f.color = lv_color_hex(ui_mix(pc, C_BAR, 115));
-            lv_area_t bar = {x0 + 34, base.y2 - 8, x0 + 45, base.y2 - 6};
+            lv_area_t bar = {mid - 6, base.y2 - 8, mid + 5, base.y2 - 6};
             lv_draw_fill(layer, &f, &bar);
         }
         l.color = lv_color_hex(on ? pc : en ? C_DIM : C_MUTED);
@@ -596,7 +850,7 @@ static void dock_draw(lv_event_t *e)
         if (g == bsp_grp) {
             f.radius = 4;
             f.color = lv_color_hex(C_BSP);
-            lv_area_t dot = {x0 + 62, base.y1 + 9, x0 + 69, base.y1 + 16};
+            lv_area_t dot = {x1 - 14, base.y1 + 9, x1 - 7, base.y1 + 16};
             lv_draw_fill(layer, &f, &dot);
         }
     }
@@ -615,6 +869,28 @@ static const char *mode_desc(int live, int mode)
     case PL_DEMO_ACID: return "DEMO 125 BPM";
     default: return "YOUR KNOBS, SEQUENCER";
     }
+}
+
+// ASCII-безопасная строка для шрифтов панели: байты вне 0x20..0x7E заменяются на '?', слишком длинная строка
+// обрезается по max знакам и получает ".." (шрифты bc_15/bc_17/bc_22 знают только ASCII).
+static void sys_ascii_fit(char *dst, size_t dst_sz, const char *src, size_t max)
+{
+    if (!dst || dst_sz == 0) {
+        return;
+    }
+    size_t n = 0;
+    if (src) {
+        while (src[n] && n < max && n + 1 < dst_sz) {
+            unsigned char c = (unsigned char)src[n];
+            dst[n] = (c < 0x20 || c > 0x7E) ? '?' : (char)c;
+            n++;
+        }
+    }
+    if (src && src[n] && n + 2 < dst_sz) {
+        dst[n++] = '.';
+        dst[n++] = '.';
+    }
+    dst[n] = '\0';
 }
 
 // Сетка оверлея: значения списка, выбор USER 1-6, выбор режима или выбор страницы цели в редакторе.
@@ -657,24 +933,28 @@ static void pick_draw(lv_event_t *e)
         return;
     }
 
-    if (u.overlay == OVL_USER) {
-        uint32_t pc = pl_view_page_color(PL_USER_FIRST);
-        for (int up = 0; up < PL_USER_PAGES; up++) {
-            int x, y, w, h, on = up == u.user, n = 0;
-            pl_pick_rect(PL_USER_PAGES, up, &x, &y, &w, &h);
+    if (u.overlay == OVL_MOD) {
+        for (int k = 0; k < PL_MOD_PAGES; k++) {
+            int x, y, w, h, on = k == u.mod, n = 0;
+            pl_pick_rect(PL_MOD_PAGES, k, &x, &y, &w, &h);
             lv_area_t a = {x, y, x + w - 1, y + h - 1};
             lv_draw_fill(layer, &f, &a);
             b.width = on ? 2 : 1;
-            b.color = lv_color_hex(on ? pc : C_TILE_BRD);
+            b.color = lv_color_hex(on ? C_MOD : C_TILE_BRD);
             lv_draw_border(layer, &b, &a);
-            for (int enc = 1; enc < PL_KNOBS; enc++) {
-                n += pick_m->user_t[up][enc][0].pe != PL_NONE;
+            for (int i = 0; i < PL_MOD_TARGETS; i++) {
+                n += pick_m->mod_t[k][i].page != PL_NONE;
             }
-            char title[20], sub[24];
-            snprintf(title, sizeof title, "%d  %s", pl_page_bsp(PL_USER_FIRST + up), pl_user_name(up));
-            snprintf(sub, sizeof sub, !(pick_m->user_have >> up & 1) ? "" : n ? "%d KNOBS" : "EMPTY", n);
+            char title[20], sub[28], sh[12];
+            snprintf(title, sizeof title, "%d  M%d", PL_BSP_MOD_FIRST + k, k + 1);
+            if (pick_m->mod_have >> k & 1) {
+                const uint8_t *mr = pick_m->mod_knob[k];
+                snprintf(sub, sizeof sub, "%s - %d TGT", pl_value_text(PL_PAGE_MOD1 + k, 1, mr[1], mr, sh), n);
+            } else {
+                sub[0] = 0;
+            }
             l.font = &bc_22;
-            l.color = lv_color_hex(on ? pc : C_TEXT);
+            l.color = lv_color_hex(on ? C_MOD : C_TEXT);
             l.text = title;
             lv_area_t ta = {a.x1 + 2, a.y1 + h / 2 - 22, a.x2 - 2, a.y2};
             lv_draw_label(layer, &l, &ta);
@@ -683,6 +963,137 @@ static void pick_draw(lv_event_t *e)
             l.text = sub;
             lv_area_t sa = {a.x1 + 2, a.y1 + h / 2 + 8, a.x2 - 2, a.y2};
             lv_draw_label(layer, &l, &sa);
+        }
+        return;
+    }
+
+    if (u.overlay == OVL_ROUTE) {
+        static const char *const RNAME[PL_ROUTES] = {"LAYER V1", "LAYER V2", "DUO V1", "DUO V2", "OWN TRACK"};
+        static const char *const RDESC[PL_ROUTES] = {"FOLLOWS V1 NOTES", "FOLLOWS V2 NOTES", "ALTERNATES WITH V1",
+                                                     "ALTERNATES WITH V2", "INDEPENDENT SEQ"};
+        uint32_t rc = pl_page_color(PL_PAGE_LAYER1 + u.route_idx);
+        int cur = pick_m->layer_route[u.route_idx];
+        for (int r = 0; r < PL_ROUTES; r++) {
+            int x, y, w, h, on = r == cur;
+            pl_pick_rect(PL_ROUTES, r, &x, &y, &w, &h);
+            lv_area_t a = {x, y, x + w - 1, y + h - 1};
+            lv_draw_fill(layer, &f, &a);
+            b.width = on ? 2 : 1;
+            b.color = lv_color_hex(on ? rc : C_TILE_BRD);
+            lv_draw_border(layer, &b, &a);
+            l.font = &bc_22;
+            l.color = lv_color_hex(on ? rc : C_TEXT);
+            l.text = RNAME[r];
+            lv_area_t ta = {a.x1 + 2, a.y1 + h / 2 - 22, a.x2 - 2, a.y2};
+            lv_draw_label(layer, &l, &ta);
+            l.font = &bc_15;
+            l.color = lv_color_hex(C_DIM);
+            l.text = RDESC[r];
+            lv_area_t sa = {a.x1 + 2, a.y1 + h / 2 + 8, a.x2 - 2, a.y2};
+            lv_draw_label(layer, &l, &sa);
+        }
+        return;
+    }
+
+    if (u.overlay == OVL_QMOD) {
+        int k = u.qm_mod;
+        const uint8_t *mr = pick_m->mod_knob[k];
+        int shape = mr[1] < 8 ? mr[1] : 0, sync = mr[3], is_env = shape == PL_MOD_SHAPE_ENV;
+        int slot = pl_qmod_find(pick_m, k, u.qm_tp, u.qm_te, NULL);
+        char buf[16], txt[32];
+        // M1..M4
+        for (int i = 0; i < PL_MOD_PAGES; i++) {
+            int x, y, w, h, on = i == k, bound = pl_qmod_find(pick_m, i, u.qm_tp, u.qm_te, NULL) >= 0;
+            pl_qmod_rect(PL_QM_MOD, i, shape, sync, &x, &y, &w, &h);
+            lv_area_t a = {x, y, x + w - 1, y + h - 1};
+            snprintf(txt, sizeof txt, bound ? "M%d*" : "M%d", i + 1);
+            draw_pill(layer, &a, txt, on, C_MOD, 10);
+        }
+        // DEPTH
+        int x, y, w, h;
+        pl_qmod_rect(PL_QM_DEPTH, 0, shape, sync, &x, &y, &w, &h);
+        lv_area_t da = {x, y, x + w - 1, y + h - 1};
+        f.radius = 10;
+        f.color = lv_color_hex(C_TILE);
+        lv_draw_fill(layer, &f, &da);
+        int dv = slot >= 0 ? mr[9 + slot] : 64;
+        int cx = x + w / 2, px = x + dv * (w - 1) / 127;
+        int bx0 = px < cx ? px : cx, bx1 = px > cx ? px : cx;
+        if (slot >= 0 && bx1 > bx0) {
+            f.radius = 6;
+            f.color = lv_color_hex(ui_mix(C_MOD, C_BAR, 150));
+            lv_area_t fill = {bx0, y + 4, bx1, y + h - 5};
+            lv_draw_fill(layer, &f, &fill);
+        }
+        f.radius = 1;
+        f.color = lv_color_hex(C_DIM);
+        lv_area_t mid = {cx, y + 6, cx + 1, y + h - 7};
+        lv_draw_fill(layer, &f, &mid);
+        b.radius = 10;
+        b.width = slot >= 0 ? 2 : 1;
+        b.color = lv_color_hex(slot >= 0 ? C_MOD : C_TILE_BRD);
+        lv_draw_border(layer, &b, &da);
+        if (slot >= 0) {
+            snprintf(txt, sizeof txt, "DEPTH %+d", dv - 64);
+        } else {
+            snprintf(txt, sizeof txt, "DRAG DEPTH TO BIND");
+        }
+        l.font = &bc_17;
+        l.color = lv_color_hex(slot >= 0 ? C_TEXT : C_DIM);
+        l.text = txt;
+        lv_area_t dta = {x + 4, y + (h - 16) / 2, x + w - 5, y + h - 1};
+        lv_draw_label(layer, &l, &dta);
+
+        // UNLINK
+        pl_qmod_rect(PL_QM_UNLINK, 0, shape, sync, &x, &y, &w, &h);
+        lv_area_t ua = {x, y, x + w - 1, y + h - 1};
+        draw_pill(layer, &ua, "UNLINK", slot >= 0, C_BAD, 10);
+
+        // SHAPE (SIN..ENV)
+        for (int i = 0; i < 8; i++) {
+            pl_qmod_rect(PL_QM_SHAPE, i, shape, sync, &x, &y, &w, &h);
+            lv_area_t sa = {x, y, x + w - 1, y + h - 1};
+            draw_pill(layer, &sa, pl_value_text(PL_PAGE_MOD1 + k, 1, i, mr, buf), i == shape, C_MOD, 10);
+        }
+        // QUICK TRIG / SYNC
+        for (int i = 0; i < PL_QMOD_QUICK_N; i++) {
+            pl_qmod_rect(PL_QM_QUICK, i, shape, sync, &x, &y, &w, &h);
+            lv_area_t qa = {x, y, x + w - 1, y + h - 1};
+            int qv = is_env ? pl_qmod_trig_val(u.qm_tp, i) : pl_qmod_sync_val(i);
+            int cur = is_env ? mr[4] : sync;
+            draw_pill(layer, &qa, pl_value_text(PL_PAGE_MOD1 + k, is_env ? 4 : 3, qv, mr, buf), cur == qv, C_MOD, 10);
+        }
+        // PAR1 (ATTACK / RATE) + PAR2 (DECAY / AMOUNT)
+        for (int p = 0; p < 2; p++) {
+            int id = p == 0 ? PL_QM_PAR1 : PL_QM_PAR2;
+            if (!pl_qmod_rect(id, 0, shape, sync, &x, &y, &w, &h)) {
+                continue;
+            }
+            int enc = is_env ? (6 + p) : (p == 0 ? 2 : 8);
+            int pv = mr[enc];
+            uint32_t pc = is_env || p == 1 ? C_MOD : 0x8fc4d8;
+            lv_area_t pa = {x, y, x + w - 1, y + h - 1};
+            f.radius = 10;
+            f.color = lv_color_hex(C_TILE);
+            lv_draw_fill(layer, &f, &pa);
+            int fw = pv * (w - 8) / 127;
+            if (fw > 0) {
+                f.radius = 6;
+                f.color = lv_color_hex(ui_mix(pc, C_BAR, 155));
+                lv_area_t fill = {x + 4, y + 4, x + 4 + fw, y + h - 5};
+                lv_draw_fill(layer, &f, &fill);
+            }
+            b.radius = 10;
+            b.width = 1;
+            b.color = lv_color_hex(C_TILE_BRD);
+            lv_draw_border(layer, &b, &pa);
+            const char *lab = pl_knob_label(PL_PAGE_MOD1 + k, enc, mr);
+            snprintf(txt, sizeof txt, "%s  %s", lab ? lab : "", pl_value_text(PL_PAGE_MOD1 + k, enc, pv, mr, buf));
+            l.font = &bc_17;
+            l.color = lv_color_hex(C_TEXT);
+            l.text = txt;
+            lv_area_t pta = {x + 4, y + (h - 16) / 2, x + w - 5, y + h - 1};
+            lv_draw_label(layer, &l, &pta);
         }
         return;
     }
@@ -735,6 +1146,311 @@ static void pick_draw(lv_event_t *e)
             lv_area_t sa = {a.x1 + 2, a.y1 + h / 2 + 12, a.x2 - 2, a.y2};
             lv_draw_label(layer, &l, &sa);
         }
+        return;
+    }
+
+    if (u.overlay == OVL_PROJ) {
+        int syncing = pl_proj_sync_active(&u.psync);
+        for (int i = 0; i < PL_PROJ_SLOTS; i++) {
+            int x, y, w, h, used = pstore_proj_used(i), on = i == u.cur_proj;
+            pl_pick_rect(PL_PROJ_SLOTS, i, &x, &y, &w, &h);
+            lv_area_t a = {x, y, x + w - 1, y + h - 1};
+            lv_draw_fill(layer, &f, &a);
+            b.width = on ? 2 : 1;
+            b.color = lv_color_hex(on ? C_ACCENT : C_TILE_BRD);
+            lv_draw_border(layer, &b, &a);
+            char title[12], sub[16];
+            snprintf(title, sizeof title, "P%02u", (unsigned)(i & 15) + 1);
+            if (syncing && on) {
+                snprintf(sub, sizeof sub, "SYNC...");
+            } else if (used) {
+                snprintf(sub, sizeof sub, "%d BPM", pstore_proj_bpm(i));
+            } else {
+                snprintf(sub, sizeof sub, "EMPTY");
+            }
+            l.font = &bc_22;
+            l.color = lv_color_hex(on ? C_ACCENT : used ? C_TEXT : C_MUTED);
+            l.text = title;
+            lv_area_t ta = {a.x1 + 2, a.y1 + h / 2 - 22, a.x2 - 2, a.y2};
+            lv_draw_label(layer, &l, &ta);
+            l.font = &bc_15;
+            l.color = lv_color_hex(syncing && on ? C_ACCENT : used ? C_DIM : C_MUTED);
+            l.text = sub;
+            lv_area_t sa = {a.x1 + 2, a.y1 + h / 2 + 8, a.x2 - 2, a.y2};
+            lv_draw_label(layer, &l, &sa);
+        }
+        return;
+    }
+
+    if (u.overlay == OVL_PATCH) {
+        uint32_t vc = group_color(PL_GRP_V1 + (u.patch_voice & 3));
+        uint8_t fake_raw[PL_KNOBS] = {0};
+        for (int i = 0; i < PL_PATCH_SLOTS; i++) {
+            int x, y, w, h, used = pstore_patch_used(i);
+            int ptype = used ? pstore_patch_type(i) : 0;
+            int compat = used && !(u.patch_voice >= 2 && ptype == PL_TYPE_PETRI);
+            pl_pick_rect(PL_PATCH_SLOTS, i, &x, &y, &w, &h);
+            lv_area_t a = {x, y, x + w - 1, y + h - 1};
+            lv_draw_fill(layer, &f, &a);
+            b.width = 1;
+            b.color = lv_color_hex(compat ? vc : C_TILE_BRD);
+            lv_draw_border(layer, &b, &a);
+            char title[12], sub[16], vbuf[12];
+            snprintf(title, sizeof title, "U%02u", (unsigned)(i & 15) + 1);
+            if (!used) {
+                snprintf(sub, sizeof sub, "EMPTY");
+            } else {
+                fake_raw[1] = (uint8_t)ptype;
+                snprintf(sub, sizeof sub, "%.11s", pl_value_text(PL_PAGE_SYNTH1, 1, ptype, fake_raw, vbuf));
+            }
+            l.font = &bc_22;
+            l.color = lv_color_hex(compat ? C_TEXT : C_MUTED);
+            l.text = title;
+            lv_area_t ta = {a.x1 + 2, a.y1 + h / 2 - 22, a.x2 - 2, a.y2};
+            lv_draw_label(layer, &l, &ta);
+            l.font = &bc_15;
+            l.color = lv_color_hex(compat ? C_DIM : C_MUTED);
+            l.text = sub;
+            lv_area_t sa = {a.x1 + 2, a.y1 + h / 2 + 8, a.x2 - 2, a.y2};
+            lv_draw_label(layer, &l, &sa);
+        }
+        return;
+    }
+
+    if (u.overlay == OVL_KIT) {
+        uint32_t kc = group_color(PL_GRP_DRUMS);
+        uint8_t km[3];
+        for (int i = 0; i < PL_KIT_SLOTS; i++) {
+            int x, y, w, h, used = pstore_kit_used(i);
+            pl_pick_rect(PL_KIT_SLOTS, i, &x, &y, &w, &h);
+            lv_area_t a = {x, y, x + w - 1, y + h - 1};
+            lv_draw_fill(layer, &f, &a);
+            b.width = 1;
+            b.color = lv_color_hex(used ? kc : C_TILE_BRD);
+            lv_draw_border(layer, &b, &a);
+            char title[12], sub[16];
+            snprintf(title, sizeof title, "K%02u", (unsigned)(i & 15) + 1);
+            if (used) {
+                pstore_kit_models(i, km);
+                pl_kit_summary(km[0], km[1], km[2], sub);
+            } else {
+                snprintf(sub, sizeof sub, "EMPTY");
+            }
+            l.font = &bc_22;
+            l.color = lv_color_hex(used ? kc : C_MUTED);
+            l.text = title;
+            lv_area_t ta = {a.x1 + 2, a.y1 + h / 2 - 22, a.x2 - 2, a.y2};
+            lv_draw_label(layer, &l, &ta);
+            l.font = &bc_15;
+            l.color = lv_color_hex(used ? C_DIM : C_MUTED);
+            l.text = sub;
+            lv_area_t sa = {a.x1 + 2, a.y1 + h / 2 + 8, a.x2 - 2, a.y2};
+            lv_draw_label(layer, &l, &sa);
+        }
+        return;
+    }
+
+    if (u.overlay == OVL_SYS) {
+        int x, y, w, h;
+        char buf[64];
+
+        // Карточка сведений: версии, слоты OTA и загрузка синта.
+        pl_sys_ui_rect(PL_SYS_INFO_CARD, &x, &y, &w, &h);
+        lv_area_t ia = {x, y, x + w - 1, y + h - 1};
+        lv_draw_fill(layer, &f, &ia);
+        b.width = 1;
+        b.color = lv_color_hex(C_TILE_BRD);
+        lv_draw_border(layer, &b, &ia);
+
+        int lab_x = x + 14;
+        int val_x = x + 88;
+        int slot_x = x + w - 108;
+        int right = x + w - 14;
+        char ver[32];
+        char slot[16];
+
+        int ps = sys_ota_slot();
+        const char *pslot = ps == 0 ? "OTA_0" : ps == 1 ? "OTA_1" : "FACT";
+        sys_ascii_fit(ver, sizeof ver, sys_ota_version(), 22);
+        snprintf(slot, sizeof slot, "%s%s", pslot, sys_ota_pending() ? " TEST" : "");
+        l.font = &bc_17;
+        l.align = LV_TEXT_ALIGN_LEFT;
+        l.color = lv_color_hex(C_TEXT);
+        l.text = "PANEL";
+        lv_area_t r1l = {lab_x, y + 12, val_x - 6, y + 34};
+        lv_draw_label(layer, &l, &r1l);
+        l.text = ver;
+        lv_area_t r1v = {val_x, y + 12, slot_x - 6, y + 34};
+        lv_draw_label(layer, &l, &r1v);
+        l.text = slot;
+        lv_area_t r1s = {slot_x, y + 12, right, y + 34};
+        lv_draw_label(layer, &l, &r1s);
+
+        int synth_linked = pick_m && pick_m->have_sys_info && pl_model_linked(pick_m, u.now);
+        l.text = "SYNTH";
+        lv_area_t r2l = {lab_x, y + 40, val_x - 6, y + 62};
+        lv_draw_label(layer, &l, &r2l);
+        if (synth_linked) {
+            int ss = pick_m->sys_info.slot;
+            const char *sslot = ss == 0 ? "OTA_0" : ss == 1 ? "OTA_1" : "FACT";
+            sys_ascii_fit(ver, sizeof ver, pick_m->sys_info.ver, 22);
+            snprintf(slot, sizeof slot, "%s%s", sslot, pick_m->sys_info.pending ? " TEST" : "");
+            l.color = lv_color_hex(C_TEXT);
+            l.text = ver;
+            lv_area_t r2v = {val_x, y + 40, slot_x - 6, y + 62};
+            lv_draw_label(layer, &l, &r2v);
+            l.text = slot;
+            lv_area_t r2s = {slot_x, y + 40, right, y + 62};
+            lv_draw_label(layer, &l, &r2s);
+        } else {
+            l.color = lv_color_hex(C_DIM);
+            l.text = "OFFLINE";
+            lv_area_t r2v = {val_x, y + 40, right, y + 62};
+            lv_draw_label(layer, &l, &r2v);
+        }
+
+        l.font = &bc_15;
+        l.align = LV_TEXT_ALIGN_LEFT;
+        l.color = lv_color_hex(C_DIM);
+        l.text = "CPU";
+        lv_area_t r3l = {lab_x, y + 68, val_x - 6, y + 88};
+        lv_draw_label(layer, &l, &r3l);
+        if (pick_m && pick_m->have_load && (int32_t)(u.now - pick_m->load_ms) <= LOAD_STALE_MS) {
+            const pl_load_t *ld = &pick_m->load;
+            snprintf(buf, sizeof buf, "C1 %d%%  C0 %d%%  G%d  UR %lu", ld->c1_worst, ld->c0_worst, ld->guard,
+                     (unsigned long)ld->underruns);
+            l.color = lv_color_hex((ld->underruns || ld->c1_worst >= 100 || ld->c0_worst >= 100) ? C_BAD : C_DIM);
+        } else {
+            snprintf(buf, sizeof buf, "NO LINK");
+            l.color = lv_color_hex(C_MUTED);
+        }
+        l.text = buf;
+        lv_area_t r3v = {val_x, y + 68, right, y + 88};
+        lv_draw_label(layer, &l, &r3v);
+
+        // Ползунок яркости подсветки.
+        pl_sys_ui_rect(PL_SYS_BL, &x, &y, &w, &h);
+        lv_area_t ba = {x, y, x + w - 1, y + h - 1};
+        lv_draw_fill(layer, &f, &ba);
+        int duty = u.sys_bl_drag ? u.sys_bl_val : sys_cfg_backlight();
+        int fw = (duty - 40) * (w - 12) / (255 - 40);
+        if (fw < 0) {
+            fw = 0;
+        } else if (fw > w - 12) {
+            fw = w - 12;
+        }
+        if (fw > 0) {
+            lv_draw_fill_dsc_t ff;
+            lv_draw_fill_dsc_init(&ff);
+            ff.radius = 8;
+            ff.color = lv_color_hex(ui_mix(C_ACCENT, C_BAR, 155));
+            lv_area_t fill = {x + 6, y + 6, x + 6 + fw, y + h - 7};
+            lv_draw_fill(layer, &ff, &fill);
+        }
+        b.width = u.sys_bl_drag ? 2 : 1;
+        b.color = lv_color_hex(u.sys_bl_drag ? C_ACCENT : C_TILE_BRD);
+        lv_draw_border(layer, &b, &ba);
+        snprintf(buf, sizeof buf, "BRIGHTNESS  %d%%", pl_sys_bl_pct(duty));
+        l.font = &bc_17;
+        l.align = LV_TEXT_ALIGN_CENTER;
+        l.color = lv_color_hex(C_TEXT);
+        l.text = buf;
+        lv_area_t bla = {x + 8, y + (h - 18) / 2, x + w - 9, y + h - 4};
+        lv_draw_label(layer, &l, &bla);
+
+        // Переключатели режима WiFi (AUTO / AP ONLY).
+        int wmode = sys_cfg_wifi_mode();
+        const int wids[2] = {PL_SYS_WIFI_AUTO, PL_SYS_WIFI_AP};
+        const char *wtitles[2] = {"WIFI: AUTO", "WIFI: AP ONLY"};
+        const char *wsubs[2] = {"HOME -> AP FALLBACK", "ALWAYS esposc-ota"};
+        for (int i = 0; i < 2; i++) {
+            int on = (i == 0 && wmode == SYS_WIFI_AUTO) || (i == 1 && wmode == SYS_WIFI_AP);
+            pl_sys_ui_rect(wids[i], &x, &y, &w, &h);
+            lv_area_t wa = {x, y, x + w - 1, y + h - 1};
+            lv_draw_fill(layer, &f, &wa);
+            b.width = on ? 2 : 1;
+            b.color = lv_color_hex(on ? C_ACCENT : C_TILE_BRD);
+            lv_draw_border(layer, &b, &wa);
+            l.font = &bc_22;
+            l.color = lv_color_hex(on ? C_ACCENT : C_TEXT);
+            l.text = wtitles[i];
+            lv_area_t wta = {x + 4, y + 7, x + w - 5, y + 31};
+            lv_draw_label(layer, &l, &wta);
+            l.font = &bc_15;
+            l.color = lv_color_hex(C_DIM);
+            l.text = wsubs[i];
+            lv_area_t wsa = {x + 4, y + 32, x + w - 5, y + h - 4};
+            lv_draw_label(layer, &l, &wsa);
+        }
+
+        // Сохранённая сеть и кнопка сброса FORGET.
+        const char *ssid = sys_cfg_wifi_ssid();
+        int has_ssid = ssid && ssid[0] != '\0';
+        char ssid_disp[26];
+        sys_ascii_fit(ssid_disp, sizeof ssid_disp, ssid, 22);
+        pl_sys_ui_rect(PL_SYS_WIFI_NET, &x, &y, &w, &h);
+        lv_area_t na = {x, y, x + w - 1, y + h - 1};
+        lv_draw_fill(layer, &f, &na);
+        b.width = 1;
+        b.color = lv_color_hex(C_TILE_BRD);
+        lv_draw_border(layer, &b, &na);
+        l.font = &bc_15;
+        l.align = LV_TEXT_ALIGN_LEFT;
+        l.color = lv_color_hex(C_DIM);
+        l.text = "SAVED WIFI";
+        lv_area_t nta = {x + 12, y + 7, x + w - 12, y + 24};
+        lv_draw_label(layer, &l, &nta);
+        l.font = &bc_22;
+        l.color = lv_color_hex(has_ssid ? C_TEXT : C_MUTED);
+        l.text = has_ssid ? ssid_disp : "(NOT SET)";
+        lv_area_t nva = {x + 12, y + 25, x + w - 12, y + h - 4};
+        lv_draw_label(layer, &l, &nva);
+
+        pl_sys_ui_rect(PL_SYS_WIFI_FORGET, &x, &y, &w, &h);
+        lv_area_t fa = {x, y, x + w - 1, y + h - 1};
+        lv_draw_fill(layer, &f, &fa);
+        b.width = 1;
+        b.color = lv_color_hex(C_TILE_BRD);
+        lv_draw_border(layer, &b, &fa);
+        l.font = &bc_17;
+        l.align = LV_TEXT_ALIGN_CENTER;
+        l.color = lv_color_hex(has_ssid ? C_TEXT : C_MUTED);
+        l.text = "FORGET";
+        lv_area_t fta = {x + 4, y + (h - 18) / 2, x + w - 5, y + h - 4};
+        lv_draw_label(layer, &l, &fta);
+
+        // Кнопка перехода в режим обновления (удержание 1 с).
+        pl_sys_ui_rect(PL_SYS_OTA_ENTER, &x, &y, &w, &h);
+        lv_area_t oa = {x, y, x + w - 1, y + h - 1};
+        lv_draw_fill(layer, &f, &oa);
+        if (u.sys_ota_hold) {
+            uint32_t held = u.now >= u.sys_ota_t0 ? u.now - u.sys_ota_t0 : 0;
+            if (held > 1000) {
+                held = 1000;
+            }
+            int hw = (int)(held * (uint32_t)(w - 12) / 1000u);
+            if (hw > 0) {
+                lv_draw_fill_dsc_t ff;
+                lv_draw_fill_dsc_init(&ff);
+                ff.radius = 8;
+                ff.color = lv_color_hex(ui_mix(C_ACCENT, C_BAR, 140));
+                lv_area_t fill = {x + 6, y + 6, x + 6 + hw, y + h - 7};
+                lv_draw_fill(layer, &ff, &fill);
+            }
+        }
+        b.width = u.sys_ota_hold ? 2 : 1;
+        b.color = lv_color_hex(C_ACCENT);
+        lv_draw_border(layer, &b, &oa);
+        l.font = &bc_22;
+        l.color = lv_color_hex(C_ACCENT);
+        l.text = "WIFI UPDATE MODE";
+        lv_area_t ota = {x + 8, y + 18, x + w - 9, y + 44};
+        lv_draw_label(layer, &l, &ota);
+        l.font = &bc_15;
+        l.color = lv_color_hex(C_DIM);
+        l.text = u.sys_ota_hold ? "HOLDING..." : "HOLD 1s TO REBOOT INTO OTA";
+        lv_area_t osa = {x + 8, y + 49, x + w - 9, y + h - 6};
+        lv_draw_label(layer, &l, &osa);
         return;
     }
 
@@ -884,11 +1600,27 @@ static void build(void)
     lv_obj_set_style_border_color(u.bsp_mark, lv_color_hex(C_BSP), 0);
     lv_obj_set_style_border_width(u.bsp_mark, 3, 0);
 
+    u.qmod_btn = ui_box(u.grid, 388, 6, 84, 40, C_TILE);
+    lv_obj_set_style_radius(u.qmod_btn, 10, 0);
+    lv_obj_set_style_border_width(u.qmod_btn, 2, 0);
+    lv_obj_set_style_border_color(u.qmod_btn, lv_color_hex(C_MOD), 0);
+    lv_obj_t *qml = ui_label(u.qmod_btn, &bc_17, C_MOD);
+    lv_label_set_text(qml, "+MOD");
+    lv_obj_center(qml);
+    ui_show(u.qmod_btn, 0);
+
     uc_build(scr);
     ug_build(scr);
     us_build(scr);
+    ud_build(scr);
     up_build(scr);
     upf_build(scr);
+
+    // Полоса из восьми барабанов под вкладками: поверх сетки карточек и экрана Grids,
+    // ниже оверлеев выбора и всплывашки. Рисует себя сама.
+    u.drum_bar = ui_box(scr, 0, WORK_Y, W, DRUM_H, C_BG);
+    lv_obj_add_event_cb(u.drum_bar, drum_draw, LV_EVENT_DRAW_MAIN, NULL);
+    ui_show(u.drum_bar, 0);
 
     u.pick = ui_box(scr, 0, TOP_H, W, W - TOP_H, C_BG);
     lv_obj_add_event_cb(u.pick, pick_draw, LV_EVENT_DRAW_MAIN, NULL);
@@ -915,10 +1647,37 @@ static void build(void)
     u.toast_tall = 1;
 
     u.group = PL_GRP_PERF;
+    u.cur_proj = -1;
+    snprintf(u.prj_btn, sizeof u.prj_btn, "PRJ");
     u.page = 1;
+    u.drum = PL_DRUM_KICK;
+    u.drawn_drum = -1;
+    u.drum_layout = -1;
     u.grab = u.pick_page = u.drawn_grab = u.flash_cell = -1;
     u.drawn_tabs = u.drawn_dock = u.drawn_pick = -1;
+    u.drawn_qmod_btn = 0;
     u.big_sym = -1;
+}
+
+// На SOUND сетка ужимается под полосу барабанов: 4 ряда по 3 карточки, лишние ручки прячутся.
+static void layout_cards(void)
+{
+    int sound = in_drums_sound_view();
+    int key = sound ? 1 + u.drum + 8 * u.drum_pg : 0;
+    if (u.drum_layout == key) {
+        return;
+    }
+    u.drum_layout = key;
+    int visible = sound ? pl_drum_page_count(u.drum, u.drum_pg) : KNOBS;
+    for (int i = 0; i < KNOBS; i++) {
+        knob_t *k = &u.knob[i];
+        int x, y;
+        pl_grid_rect(i, &x, &y);
+        lv_obj_set_pos(k->card, x, y - WORK_Y + (sound ? DRUM_H : 0));
+        ui_show(k->card, i < visible);
+    }
+    lv_obj_set_pos(u.big_box, PL_CENTER - BIG_BOX / 2, (WORK_H - BIG_BOX) / 2 + (sound ? DRUM_H / 2 : 0));
+    lv_obj_set_pos(u.qmod_btn, 388, 6 + (sound ? DRUM_H : 0));
 }
 
 static void style_knob_grab(knob_t *k, int grabbed)
@@ -988,17 +1747,19 @@ static void place_mark(int pos, int lo, int hi)
 
 static void draw_page(const pl_model_t *m)
 {
-    int page = view_page();
     pl_cell_t cell;
     for (int i = 0; i < KNOBS; i++) {
         knob_t *k = &u.knob[i];
-        int enc = i + 1;
+        int page, enc;
+        if (!view_slot(i, &page, &enc)) {
+            continue; // у барабана ручек меньше, чем ячеек
+        }
         pl_view_cell(m, page, enc, &cell);
         int tp, te, kind = pl_pick_view(m, page, enc, &tp, &te);
         if (k->kind != kind || strcmp(k->lab, cell.label ? cell.label : "") != 0 || k->color != cell.color ||
             k->lo != cell.lo || k->hi != cell.hi || k->bipolar != cell.bipolar ||
             strcmp(k->srcs, cell.src ? cell.src : "") != 0 || k->src_color != cell.src_color) {
-            card_setup(k, i, &cell, kind);
+            card_setup(k, enc - 1, &cell, kind);
         }
         if (!k->lab[0]) {
             continue;
@@ -1057,7 +1818,10 @@ static void draw_page(const pl_model_t *m)
     if (g < 0) {
         return;
     }
-    int enc = g + 1;
+    int page, enc;
+    if (!view_slot(g, &page, &enc)) {
+        return;
+    }
     pl_view_cell(m, page, enc, &cell);
     if (u.big_sym != cell.bipolar) {
         lv_arc_set_mode(u.big, cell.bipolar ? LV_ARC_MODE_SYMMETRICAL : LV_ARC_MODE_NORMAL);
@@ -1173,6 +1937,7 @@ static void release_all(pl_model_t *m)
     uc_xy_release(m);
     ug_release(m);
     us_release();
+    ud_release();
     upf_release(m);
     u.grab = -1;
 }
@@ -1182,13 +1947,31 @@ void ui_open_morph(void)
     u.overlay = OVL_MORPH;
 }
 
+static void open_qmod(const pl_model_t *m, int vp, int venc, int tp, int te)
+{
+    u.qm_vp = vp;
+    u.qm_venc = venc;
+    u.qm_tp = tp;
+    u.qm_te = te;
+    u.qm_mod = pl_qmod_default_mod(m, tp, te);
+    u.qm_drag = PL_QM_NONE;
+    u.qm_sent = -1;
+    u.mod_arm = 0;
+    u.grab = -1;
+    u.overlay = OVL_QMOD;
+}
+
 // Открыть группу и вкладку: на вкладке с ручками сообщить страницу синту, чтобы энкодеры BSP крутили её.
 static void select_tab(pl_model_t *m, int group, int tab, uint32_t ms, int from_bsp)
 {
     release_all(m);
+    us_close_pick();
+    ud_close_pick();
+    ud_set_drum(u.drum);
     u.overlay = OVL_NONE;
     u.ed.state = PL_EDIT_OFF;
     u.dish = 0;
+    u.mod_arm = 0;
     u.flash_cell = -1;
     u.group = group;
     if (tab >= 0 && tab < pl_ia_tabs(group)) {
@@ -1202,8 +1985,35 @@ static void select_tab(pl_model_t *m, int group, int tab, uint32_t ms, int from_
         us_set_synth(x->page);
         return;
     }
-    u.page = x->kind == PL_TAB_USER ? PL_USER_FIRST + u.user : x->page;
+    u.page = x->kind == PL_TAB_USER ? PL_USER_FIRST + u.user
+           : x->kind == PL_TAB_MOD  ? PL_PAGE_MOD1 + u.mod
+                                    : x->page;
+    if (drums_sound_tab() || (drum_tab() == DRTAB_SEQ && !u.drums_grids_view)) {
+        u.page = pl_drum_page(u.drum); // SOUND и STEPS - страница выбранного барабана
+    }
     if (!from_bsp) {
+        link_page(u.page);
+        pl_model_page_sent(m, ms);
+    }
+}
+
+// Тап по полосе барабанов: выбор не меняет вкладку, на SOUND переводит страницу синта.
+static void drum_select(pl_model_t *m, int drum, uint32_t ms)
+{
+    if (drum < 0 || drum >= PL_DRUMS) {
+        return;
+    }
+    if (drum == u.drum && pl_drum_count(drum) > DRUM_CARDS) {
+        u.drum_pg ^= 1; // повторный тап по барабану с лишними ручками листает карточки
+    } else {
+        u.drum_pg = 0;
+    }
+    u.drum = drum;
+    ud_set_drum(drum);
+    u.grab = -1;
+    if (drums_sound_tab() || (drum_tab() == DRTAB_SEQ && !u.drums_grids_view)) {
+        u.grab = -1;
+        u.page = pl_drum_page(drum);
         link_page(u.page);
         pl_model_page_sent(m, ms);
     }
@@ -1247,8 +2057,11 @@ void ui_open_pick(int page, int enc)
 
 static void card_tap(pl_model_t *m, int cell, uint32_t ms)
 {
-    int enc = cell + 1, tp, te;
-    int kind = pl_pick_view(m, u.page, enc, &tp, &te);
+    int page, enc, tp, te;
+    if (!view_slot(cell, &page, &enc)) {
+        return;
+    }
+    int kind = pl_pick_view(m, page, enc, &tp, &te);
     int sub = pl_pick_sub(tp, te, pl_model_raw(m, tp));
     if (sub >= 0) {
         u.grab = -1;
@@ -1258,18 +2071,18 @@ static void card_tap(pl_model_t *m, int cell, uint32_t ms)
     }
     switch (kind) {
     case PL_PICK_GRID:
-        u.pick_page = u.page, u.pick_enc = enc, u.pick_tp = tp, u.pick_te = te;
+        u.pick_page = page, u.pick_enc = enc, u.pick_tp = tp, u.pick_te = te;
         u.overlay = OVL_VAL;
         u.val_back = OVL_NONE;
         break;
     case PL_PICK_TOGGLE:
-        set_knob(m, u.page, enc, pl_pick_next(tp, te, pl_model_raw(m, tp), pl_model_raw(m, tp)[te]));
+        set_knob(m, page, enc, pl_pick_next(tp, te, pl_model_raw(m, tp), pl_model_raw(m, tp)[te]));
         break;
     case PL_PICK_TRIGGER: {
         int lo, hi;
         pl_knob_range(tp, te, pl_model_raw(m, tp), &lo, &hi);
-        set_knob(m, u.page, enc, hi);
-        set_knob(m, u.page, enc, lo);
+        set_knob(m, page, enc, hi);
+        set_knob(m, page, enc, lo);
         u.flash_cell = cell;
         u.flash_until = ms + FLASH_MS;
         break;
@@ -1281,16 +2094,19 @@ static void card_tap(pl_model_t *m, int cell, uint32_t ms)
 
 static void knob_input(pl_model_t *m, int ev, int down, int x, int y, int x0, int y0)
 {
-    int page = view_page();
     int moved = abs(x - x0) > PL_SLOP_PX || abs(y - y0) > PL_SLOP_PX;
     int drag = u.press.state == 2 || (u.press.state == 3 && moved);
     if (down && u.grab < 0 && (ev == PL_PRESS_HOLD || drag)) {
-        int i = pl_grid_cell(x0, y0), tp, te;
+        int i = cell_at(x0, y0), tp, te, page, enc;
         pl_cell_t cell;
-        pl_view_cell(m, page, i + 1, &cell);
-        int kind = pl_pick_view(m, page, i + 1, &tp, &te);
-        int can = kind == PL_PICK_NONE && pl_pick_sub(tp, te, pl_model_raw(m, tp)) < 0 ? 1 : pl_pick_grab(tp, te, pl_model_raw(m, tp), !drag);
-        if (i >= 0 && i < KNOBS && cell.label && m->have && can) {
+        int have = i >= 0 && i < KNOBS && view_slot(i, &page, &enc);
+        if (have) {
+            pl_view_cell(m, page, enc, &cell);
+        }
+        int kind = have ? pl_pick_view(m, page, enc, &tp, &te) : PL_PICK_NONE;
+        int can = have && (kind == PL_PICK_NONE && pl_pick_sub(tp, te, pl_model_raw(m, tp)) < 0 ? 1
+                                                                                               : pl_pick_grab(tp, te, pl_model_raw(m, tp), !drag));
+        if (have && cell.label && m->have && can) {
             pl_turn_begin(&u.turn, x, y - RING_DY, cell.v, cell.lo, cell.hi);
             pl_turn_skip(&u.turn, cell.skip);
             u.grab = i;
@@ -1301,9 +2117,10 @@ static void knob_input(pl_model_t *m, int ev, int down, int x, int y, int x0, in
         u.grab = -1;
     }
     if (u.grab >= 0 && down) {
+        int page, enc;
         int v = pl_turn_move(&u.turn, x, y - RING_DY);
-        if (v != u.sent) {
-            set_knob(m, page, u.grab + 1, v);
+        if (v != u.sent && view_slot(u.grab, &page, &enc)) {
+            set_knob(m, page, enc, v);
             u.sent = v;
         }
     }
@@ -1386,6 +2203,254 @@ static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap
         knob_input(m, ev, down, x, y, x0, y0);
         return;
     }
+    if (u.overlay == OVL_QMOD) {
+        if (y0 < TOP_H) {
+            if (tap && nav == PL_NAV_CLOSE) {
+                u.overlay = OVL_NONE;
+            } else if (tap && nav == PL_NAV_ACTION) {
+                int g = -1, t = -1;
+                if (pl_ia_find(PL_PAGE_MOD1, -1, &g, &t, NULL)) {
+                    u.mod = u.qm_mod;
+                    select_tab(m, g, t, ms, 0);
+                }
+            }
+            return;
+        }
+        int k = u.qm_mod;
+        const uint8_t *mr = m->mod_knob[k];
+        int shape = mr[1] < 8 ? mr[1] : 0, sync = mr[3], is_env = shape == PL_MOD_SHAPE_ENV;
+        if (!down || ev == PL_PRESS_END || ev == PL_PRESS_RELEASE) {
+            u.qm_drag = PL_QM_NONE;
+            u.qm_sent = -1;
+        }
+        if (pl_press_began(&u.press)) {
+            int idx = -1, id = pl_qmod_at(x0, y0, shape, sync, &idx);
+            if (id == PL_QM_DEPTH || id == PL_QM_PAR1 || id == PL_QM_PAR2) {
+                u.qm_drag = id;
+                u.qm_sent = -1;
+            }
+        }
+        if (down && u.qm_drag != PL_QM_NONE) {
+            int v = pl_qmod_bar_val(u.qm_drag, shape, sync, x);
+            if (v != u.qm_sent) {
+                if (u.qm_drag == PL_QM_DEPTH) {
+                    pl_mod_edit_t ed;
+                    int has_ed = 0, denc = -1;
+                    if (pl_qmod_set_depth(m, k, u.qm_tp, u.qm_te, v, &ed, &has_ed, &denc)) {
+                        if (has_ed) {
+                            link_mod_edit(&ed);
+                        }
+                        link_set(PL_PAGE_MOD1 + k, denc, v);
+                    }
+                } else {
+                    int enc = u.qm_drag == PL_QM_PAR1 ? (is_env ? 6 : 2) : (is_env ? 7 : 8);
+                    set_knob(m, PL_PAGE_MOD1 + k, enc, v);
+                }
+                u.qm_sent = v;
+            }
+            return;
+        }
+        if (tap) {
+            int i1 = -1, i2 = -1, id = pl_qmod_at(x0, y0, shape, sync, &i1);
+            if (id != PL_QM_NONE && id == pl_qmod_at(x1, y1, shape, sync, &i2) && i1 == i2) {
+                if (id == PL_QM_MOD) {
+                    u.qm_mod = i1;
+                } else if (id == PL_QM_UNLINK) {
+                    pl_mod_edit_t ed;
+                    if (pl_qmod_unlink(m, k, u.qm_tp, u.qm_te, &ed)) {
+                        link_mod_edit(&ed);
+                        link_set(PL_PAGE_MOD1 + k, 9 + ed.idx, 64);
+                    }
+                } else if (id == PL_QM_SHAPE) {
+                    set_knob(m, PL_PAGE_MOD1 + k, 1, i1);
+                } else if (id == PL_QM_QUICK) {
+                    int enc = is_env ? 4 : 3;
+                    int v = is_env ? pl_qmod_trig_val(u.qm_tp, i1) : pl_qmod_sync_val(i1);
+                    set_knob(m, PL_PAGE_MOD1 + k, enc, v);
+                } else if (id == PL_QM_DEPTH) {
+                    int v = pl_qmod_bar_val(PL_QM_DEPTH, shape, sync, x1);
+                    pl_mod_edit_t ed;
+                    int has_ed = 0, denc = -1;
+                    if (pl_qmod_set_depth(m, k, u.qm_tp, u.qm_te, v, &ed, &has_ed, &denc)) {
+                        if (has_ed) {
+                            link_mod_edit(&ed);
+                        }
+                        link_set(PL_PAGE_MOD1 + k, denc, v);
+                    }
+                }
+            }
+        }
+        return;
+    }
+    if (u.overlay == OVL_PROJ) {
+        if (tap && y0 < TOP_H) {
+            if (nav == PL_NAV_CLOSE) {
+                u.proj_init_arm = 0;
+                u.overlay = OVL_NONE;
+            } else if (nav == PL_NAV_ACTION) {
+                if (u.proj_init_arm && (int32_t)(u.proj_init_until - ms) > 0) {
+                    u.proj_init_arm = 0;
+                    u.cur_proj = -1;
+                    pl_proj_sync_start(&u.psync, NULL);
+                    pl_proj_init_model(m);
+                    if (pl_model_linked(m, ms)) {
+                        link_proj_ctl(PL_PROJ_INIT);
+                    }
+                    u.overlay = OVL_NONE;
+                } else {
+                    u.proj_init_arm = 1;
+                    u.proj_init_until = ms + 2500;
+                }
+            }
+            return;
+        }
+        if (ev == PL_PRESS_HOLD) {
+            int slot = pl_pick_at(PL_PROJ_SLOTS, x0, y0);
+            if (slot >= 0 && m->have && pstore_proj_save(slot, m)) {
+                u.cur_proj = slot;
+                u.proj_init_arm = 0;
+                u.nav_touch = 1;
+            }
+            return;
+        }
+        if (tap) {
+            int slot = pl_pick_at(PL_PROJ_SLOTS, x0, y0);
+            if (slot >= 0 && slot == pl_pick_at(PL_PROJ_SLOTS, x1, y1) && pstore_proj_used(slot)) {
+                const pl_proj_blob_t *b = pstore_proj_stage(slot);
+                if (b && pl_proj_apply_model(m, b)) {
+                    u.cur_proj = slot;
+                    u.proj_init_arm = 0;
+                    if (pl_model_linked(m, ms)) {
+                        pl_proj_sync_start(&u.psync, b);
+                    }
+                    u.overlay = OVL_NONE;
+                }
+            }
+        }
+        return;
+    }
+    if (u.overlay == OVL_PATCH) {
+        if (tap && y0 < TOP_H) {
+            if (nav == PL_NAV_CLOSE) {
+                u.overlay = OVL_NONE;
+            }
+            return;
+        }
+        if (ev == PL_PRESS_HOLD) {
+            int slot = pl_pick_at(PL_PATCH_SLOTS, x0, y0);
+            if (slot >= 0 && m->have && pstore_patch_save(slot, m, u.patch_voice)) {
+                u.nav_touch = 1;
+            }
+            return;
+        }
+        if (tap) {
+            int slot = pl_pick_at(PL_PATCH_SLOTS, x0, y0);
+            if (slot >= 0 && slot == pl_pick_at(PL_PATCH_SLOTS, x1, y1) && pstore_patch_used(slot)) {
+                pl_patch_t pt;
+                if (pstore_patch_load(slot, &pt) && pl_patch_apply_model(m, &pt, u.patch_voice)) {
+                    int sp = u.patch_voice < 2 ? PL_PAGE_SYNTH1 + u.patch_voice : PL_PAGE_LAYER1 + (u.patch_voice - 2);
+                    link_set(sp, 1, pt.type);
+                    for (int e = 2; e <= 15; e++) {
+                        if (pl_knob_label(sp, e, m->raw[sp]) && pl_pick_kind(sp, e, m->raw[sp]) != PL_PICK_TRIGGER) {
+                            link_set(sp, e, pt.sound[e]);
+                        }
+                    }
+                    if (u.patch_voice < 2) {
+                        link_set(PL_PAGE_PITCH, 1 + u.patch_voice, pt.glide);
+                    }
+                    u.overlay = OVL_NONE;
+                }
+            }
+        }
+        return;
+    }
+    if (u.overlay == OVL_KIT) {
+        if (tap && y0 < TOP_H) {
+            if (nav == PL_NAV_CLOSE) {
+                u.overlay = OVL_NONE;
+            }
+            return;
+        }
+        if (ev == PL_PRESS_HOLD) {
+            int slot = pl_pick_at(PL_KIT_SLOTS, x0, y0);
+            if (slot >= 0 && m->have && pstore_kit_save(slot, m)) {
+                u.nav_touch = 1;
+            }
+            return;
+        }
+        if (tap) {
+            int slot = pl_pick_at(PL_KIT_SLOTS, x0, y0);
+            if (slot >= 0 && slot == pl_pick_at(PL_KIT_SLOTS, x1, y1) && pstore_kit_used(slot)) {
+                pl_kit_t kt;
+                if (pstore_kit_load(slot, &kt) && pl_kit_apply_model(m, &kt)) {
+                    if (pl_model_linked(m, ms)) {
+                        pl_kit_sync_start(&u.ksync, &kt);
+                    }
+                    u.overlay = OVL_NONE;
+                }
+            }
+        }
+        return;
+    }
+    if (u.overlay == OVL_SYS) {
+        if (tap && y0 < TOP_H) {
+            if (nav == PL_NAV_CLOSE) {
+                u.sys_bl_drag = 0;
+                u.sys_ota_hold = 0;
+                u.overlay = OVL_NONE;
+            }
+            return;
+        }
+        if (pl_press_began(&u.press)) {
+            int h0 = pl_sys_ui_at(x0, y0);
+            if (h0 == PL_SYS_BL) {
+                u.sys_bl_drag = 1;
+                u.sys_bl_val = pl_sys_bl_from_x(x);
+                display_set_backlight(u.sys_bl_val);
+            } else if (h0 == PL_SYS_OTA_ENTER) {
+                u.sys_ota_hold = 1;
+                u.sys_ota_t0 = u.press.t0;
+            }
+        }
+        if (down) {
+            if (u.sys_bl_drag) {
+                int d = pl_sys_bl_from_x(x);
+                if (d != u.sys_bl_val) {
+                    u.sys_bl_val = d;
+                    display_set_backlight(d);
+                }
+                return;
+            }
+            if (u.sys_ota_hold) {
+                if (pl_sys_ui_at(x, y) != PL_SYS_OTA_ENTER) {
+                    u.sys_ota_hold = 0;
+                } else if (ms - u.sys_ota_t0 >= 1000u) {
+                    sys_ota_request_and_reboot();
+                }
+                return;
+            }
+        }
+        if (!down || ev == PL_PRESS_END || ev == PL_PRESS_RELEASE) {
+            if (u.sys_bl_drag) {
+                sys_cfg_set_backlight(u.sys_bl_val);
+                u.sys_bl_drag = 0;
+            }
+            u.sys_ota_hold = 0;
+        }
+        if (tap) {
+            int h0 = pl_sys_ui_at(x0, y0);
+            if (h0 != PL_SYS_NONE && h0 == pl_sys_ui_at(x1, y1)) {
+                if (h0 == PL_SYS_WIFI_AUTO) {
+                    sys_cfg_set_wifi_mode(SYS_WIFI_AUTO);
+                } else if (h0 == PL_SYS_WIFI_AP) {
+                    sys_cfg_set_wifi_mode(SYS_WIFI_AP);
+                } else if (h0 == PL_SYS_WIFI_FORGET) {
+                    sys_cfg_forget_wifi();
+                }
+            }
+        }
+        return;
+    }
     if (!tap) {
         return;
     }
@@ -1404,14 +2469,20 @@ static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap
             set_knob(m, u.pick_page, u.pick_enc, t);
         }
         u.overlay = u.val_back;
-    } else if (u.overlay == OVL_USER) {
-        int up = pl_pick_at(PL_USER_PAGES, x0, y0);
-        if (up >= 0 && up == pl_pick_at(PL_USER_PAGES, x1, y1)) {
-            u.user = up;
+    } else if (u.overlay == OVL_MOD) {
+        int k = pl_pick_at(PL_MOD_PAGES, x0, y0);
+        if (k >= 0 && k == pl_pick_at(PL_MOD_PAGES, x1, y1)) {
+            u.mod = k;
             select_tab(m, PL_GRP_FX, u.tab[PL_GRP_FX], ms, 0);
         } else {
             u.overlay = OVL_NONE;
         }
+    } else if (u.overlay == OVL_ROUTE) {
+        int r = pl_pick_at(PL_ROUTES, x0, y0);
+        if (r >= 0 && r == pl_pick_at(PL_ROUTES, x1, y1) && pl_model_layer_route(m, u.route_idx, r) >= 0) {
+            link_layer_route(u.route_idx, r);
+        }
+        u.overlay = OVL_NONE;
     } else if (u.overlay == OVL_MODE) {
         int modes[4], n = pl_nav_modes(m->mode, modes);
         int i = pl_nav_mode_at(n, x0, y0);
@@ -1437,6 +2508,9 @@ static void toggle_seq_play(pl_model_t *m)
         if ((m->seq_have >> s & 1) && pl_model_seq_ctrl(m, s, !run, m->seq[s].edit)) {
             link_seq_ctrl(s, m->seq[s].run, m->seq[s].edit);
         }
+    }
+    if (m && m->dseq_have && pl_model_dseq_ctrl(m, !run, m->dseq.edit)) {
+        link_dseq_ctrl(m->dseq.run, m->dseq.edit, 0, 0, 0, 0);
     }
 }
 
@@ -1468,6 +2542,14 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
         } else {
             us_input(m, down, x, y, x0, y0, ms);
         }
+    } else if (ud_picking()) {
+        if (y0 < TOP_H) {
+            if (nav == PL_NAV_CLOSE) {
+                ud_close_pick();
+            }
+        } else {
+            ud_input(m, down, x, y, x0, y0, ms);
+        }
     } else {
         int has_tabs = pl_ia_tabs(u.group) > 0;
         int zone = pl_nav_zone(y0, has_tabs);
@@ -1497,6 +2579,16 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
                 } else if (nav == PL_NAV_MODE) {
                     release_all(m);
                     u.overlay = OVL_MODE;
+                } else if (nav == PL_NAV_PROJ) {
+                    release_all(m);
+                    u.proj_init_arm = 0;
+                    u.overlay = OVL_PROJ;
+                } else if (nav == PL_NAV_SYS) {
+                    release_all(m);
+                    u.sys_bl_drag = 0;
+                    u.sys_ota_hold = 0;
+                    u.sys_bl_val = sys_cfg_backlight();
+                    u.overlay = OVL_SYS;
                 }
             }
         } else if (zone == PL_ZONE_DOCK) {
@@ -1512,15 +2604,15 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
             if (t >= 0) {
                 u.nav_touch = 1;
                 const pl_tab_t *tab = pl_ia_tab(u.group, t);
-                if (t == u.tab[u.group] && tab && tab->kind == PL_TAB_USER) {
+                if (t == u.tab[u.group] && tab && tab->kind == PL_TAB_MOD) {
                     release_all(m);
-                    u.overlay = OVL_USER;
+                    u.overlay = OVL_MOD;
                 } else {
                     select_tab(m, u.group, t, ms, 0);
                 }
             } else if (tap && pl_nav_tab_tap(u.group, x0, y0, x1, y1) < 0) {
-                const char *acts[2];
-                int act_on[2];
+                const char *acts[3];
+                int act_on[3];
                 int n_acts = tab_actions(m, acts, act_on);
                 int a = pl_nav_act_tap(u.group, n_acts, x0, y0, x1, y1);
                 if (a >= 0) {
@@ -1531,6 +2623,36 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
                     } else if (!strcmp(acts[a], "EDIT")) {
                         release_all(m);
                         pl_edit_start(&u.ed, u.user);
+                    } else if (!strcmp(acts[a], "M-") || !strcmp(acts[a], "M+")) {
+                        u.mod = (u.mod + (acts[a][1] == '-' ? 3 : 1)) & 3;
+                        select_tab(m, PL_GRP_FX, u.tab[PL_GRP_FX], ms, 0);
+                    } else if (!strcmp(acts[a], "ROUTE")) {
+                        release_all(m);
+                        u.route_idx = u.group - PL_GRP_V3;
+                        u.overlay = OVL_ROUTE;
+                    } else if (!strcmp(acts[a], "PATCH")) {
+                        release_all(m);
+                        u.patch_voice = u.group - PL_GRP_V1;
+                        u.overlay = OVL_PATCH;
+                    } else if (!strcmp(acts[a], "KIT")) {
+                        release_all(m);
+                        u.overlay = OVL_KIT;
+                    } else if (!strcmp(acts[a], "+MOD")) {
+                        u.mod_arm = !u.mod_arm;
+                    } else if (!strcmp(acts[a], "GRIDS") || !strcmp(acts[a], "STEPS")) {
+                        release_all(m);
+                        u.drums_grids_view = !u.drums_grids_view;
+                        u.page = u.drums_grids_view ? PL_PAGE_GRIDS : pl_drum_page(u.drum);
+                        link_page(u.page);
+                        pl_model_page_sent(m, ms);
+                    } else if (!strcmp(acts[a], "GRIDS GEN")) {
+                        release_all(m);
+                        if (ud_stamp_grids(m, seq_running(m)) >= 0) {
+                            u.drums_grids_view = 0;
+                            u.page = pl_drum_page(u.drum);
+                            link_page(u.page);
+                            pl_model_page_sent(m, ms);
+                        }
                     } else if (!strcmp(acts[a], "DISH")) {
                         release_all(m);
                         u.dish = 1;
@@ -1546,11 +2668,24 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
         } else if (u.group == PL_GRP_PERF) {
             upf_input(m, ev, down, x, y, x0, y0, x1, y1, ms - u.press.t0, ms);
         } else {
+            // Полоса барабанов под вкладками: выбор в момент касания, вкладку не трогает.
+            if (drums_strip_on() && began && y0 >= WORK_Y && y0 < WORK_Y + DRUM_H) {
+                int d = drum_at(x0);
+                if (d >= 0) {
+                    u.nav_touch = 1;
+                    drum_select(m, d, ms);
+                    return;
+                }
+            }
             const pl_tab_t *t = cur_tab();
             if (u.dish) {
                 up_input(down, x, y, x0, y0);
             } else if (t && t->kind == PL_TAB_GRIDS) {
-                ug_input(m, down, x, y, x0, y0, ms);
+                if (u.drums_grids_view) {
+                    ug_input(m, down, x, y, x0, y0, ms);
+                } else {
+                    ud_input(m, down, x, y, x0, y0, ms);
+                }
             } else if (t && t->kind == PL_TAB_SEQ) {
                 us_input(m, down, x, y, x0, y0, ms);
             } else if (xy_on()) {
@@ -1560,20 +2695,38 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
                     pl_edit_mod_start(&u.ed, u.page - PL_PAGE_MOD1);
                 }
             } else {
-                int cell = pl_grid_cell(x0, y0);
-                if (tap && m->have && cell >= 0 && cell == pl_grid_cell(x1, y1)) {
-                    card_tap(m, cell, ms);
+                int cell = cell_at(x0, y0);
+                if (u.mod_arm && m->have) {
+                    if (tap) {
+                        int cp, ce, tp, te;
+                        if (cell >= 0 && cell == cell_at(x1, y1) && view_slot(cell, &cp, &ce) &&
+                            pl_qmod_resolve(m, cp, ce, &tp, &te)) {
+                            open_qmod(m, cp, ce, tp, te);
+                        } else {
+                            u.mod_arm = 0;
+                        }
+                    }
+                } else {
+                    if (tap && m->have && cell >= 0 && cell == cell_at(x1, y1)) {
+                        card_tap(m, cell, ms);
+                    }
+                    knob_input(m, ev, down, x, y, x0, y0);
                 }
-                knob_input(m, ev, down, x, y, x0, y0);
             }
         }
     }
 
     if (m->goto_page >= 0 && !down && u.grab < 0 && !editing()) {
-        int g, t;
-        if (pl_ia_find(m->goto_page, &g, &t)) {
-            if (is_user(m->goto_page)) {
-                u.user = m->goto_page - PL_USER_FIRST;
+        int g, t, drum;
+        if (pl_ia_find(m->goto_page, -1, &g, &t, &drum)) {
+            if (is_mod(m->goto_page)) {
+                u.mod = m->goto_page - PL_PAGE_MOD1;
+            }
+            if (drum >= 0) {
+                if (drum != u.drum) {
+                    u.drum_pg = 0;
+                }
+                u.drum = drum;
             }
             select_tab(m, g, t, ms, 1);
         }
@@ -1598,9 +2751,9 @@ static void check_bar_redraw(const pl_model_t *m, uint32_t ms)
         int linked = pl_model_linked(m, ms);
         const char *st = pl_view_status(m, linked);
         int ld_ok = m->have_load && (int32_t)(ms - m->load_ms) <= LOAD_STALE_MS;
-        snprintf(key, sizeof key, "M:%d:%s:%s:%d:%d:%d:%d:%s:%d:%d:%d:%d:%d", u.group, title, sub, seq_running(m), bpm,
-                 ext, u.bpm_drag, st, linked, ld_ok, ld_ok ? m->load.guard : 0, ld_ok ? m->load.c1_worst : 0,
-                 ld_ok ? m->load.c0_worst : 0);
+        snprintf(key, sizeof key, "M:%d:%s:%s:%d:%d:%d:%d:%s:%d:%d:%d:%d:%d:%d:%d", u.group, title, sub, seq_running(m),
+                 bpm, ext, u.bpm_drag, st, linked, ld_ok, ld_ok ? m->load.guard : 0, ld_ok ? m->load.c1_worst : 0,
+                 ld_ok ? m->load.c0_worst : 0, u.cur_proj, pl_proj_sync_active(&u.psync));
     }
     if (strcmp(key, u.drawn_bar) != 0) {
         snprintf(u.drawn_bar, sizeof u.drawn_bar, "%s", key);
@@ -1611,20 +2764,27 @@ static void check_bar_redraw(const pl_model_t *m, uint32_t ms)
 static void check_bars_redraw(const pl_model_t *m, uint32_t ms)
 {
     check_bar_redraw(m, ms);
-    const char *acts[2];
-    int act_on[2];
+    const char *acts[3];
+    int act_on[3];
     int n_acts = tab_actions(m, acts, act_on);
-    int tkey = u.group | u.tab[u.group] << 4 | u.user << 8 | u.dish << 12 | n_acts << 14 |
-               (n_acts > 0 ? act_on[0] << 16 : 0);
+    int am = 0;
+    for (int i = 0; i < n_acts; i++) {
+        if (act_on[i]) {
+            am |= 1 << i;
+        }
+    }
+    int tkey = u.group | u.tab[u.group] << 4 | u.mod << 8 | u.dish << 12 | n_acts << 14 | am << 16 | u.drum << 20 |
+               (u.drums_grids_view << 24);
     if (tkey != u.drawn_tabs) {
         u.drawn_tabs = tkey;
         lv_obj_invalidate(u.tabs);
     }
     int bsp_grp = -1, bsp_tab = -1;
     if (m->have && m->mode == 1) {
-        pl_ia_find(m->bsp_page, &bsp_grp, &bsp_tab);
+        pl_ia_find(m->bsp_page, -1, &bsp_grp, &bsp_tab, NULL);
     }
-    int dkey = u.group | (bsp_grp + 1) << 4;
+    const pl_tab_t *ct = cur_tab();
+    int dkey = u.group | (bsp_grp + 1) << 4 | ((u.group == PL_GRP_FX && ct && ct->kind == PL_TAB_MOD) << 8);
     if (dkey != u.drawn_dock) {
         u.drawn_dock = dkey;
         lv_obj_invalidate(u.dock);
@@ -1636,14 +2796,43 @@ static int pick_state_key(const pl_model_t *m)
     if (editing() && u.ed.state == PL_EDIT_PICK_PAGE) {
         return 0x100000;
     }
-    if (u.overlay == OVL_USER) {
-        int k = 0x200000 | u.user | m->user_have << 4;
-        for (int up = 0; up < PL_USER_PAGES; up++) {
-            for (int e = 1; e < PL_KNOBS; e++) {
-                k ^= (m->user_t[up][e][0].pe != PL_NONE) << (8 + up);
+    if (u.overlay == OVL_MOD) {
+        int k = 0x200000 | u.mod | m->mod_have << 4;
+        for (int mk = 0; mk < PL_MOD_PAGES; mk++) {
+            k ^= m->mod_knob[mk][1] << (8 + 3 * mk);
+            for (int i = 0; i < PL_MOD_TARGETS; i++) {
+                k ^= (m->mod_t[mk][i].page != PL_NONE) << (16 + 4 * mk + i);
             }
         }
         return k;
+    }
+    if (u.overlay == OVL_ROUTE) {
+        return 0x600000 | (u.route_idx << 4) | m->layer_route[u.route_idx];
+    }
+    if (u.overlay == OVL_QMOD) {
+        int k = u.qm_mod;
+        int slot = pl_qmod_find(m, k, u.qm_tp, u.qm_te, NULL);
+        const uint8_t *mr = m->mod_knob[k];
+        uint32_t h = (uint32_t)(k + 1) * 2654435761u ^ (uint32_t)(slot + 2) * 2246822519u;
+        for (int i = 0; i < PL_MOD_PAGES; i++) {
+            h ^= (uint32_t)(pl_qmod_find(m, i, u.qm_tp, u.qm_te, NULL) + 2) << (4 * i);
+        }
+        static const uint8_t IDX[] = {1, 2, 3, 4, 6, 7, 8};
+        for (unsigned j = 0; j < sizeof IDX; j++) {
+            h = h * 131u + mr[IDX[j]];
+        }
+        h = h * 131u + (slot >= 0 ? mr[9 + slot] : 64);
+        return (int)(0x700000 | (h & 0x0FFFFF));
+    }
+    if (u.overlay == OVL_PROJ) {
+        return 0x800000 | (int)((pstore_rev() & 0xFF) << 12) | ((u.cur_proj + 1) << 4) |
+               (pl_proj_sync_active(&u.psync) << 1) | (u.proj_init_arm && (int32_t)(u.proj_init_until - u.now) > 0);
+    }
+    if (u.overlay == OVL_PATCH) {
+        return 0x900000 | (int)((pstore_rev() & 0xFF) << 12) | (u.patch_voice & 3);
+    }
+    if (u.overlay == OVL_KIT) {
+        return 0xA00000 | (int)((pstore_rev() & 0xFFFF) << 2);
     }
     if (u.overlay == OVL_MODE) {
         return 0x300000 | m->mode << 4 | m->demo;
@@ -1654,6 +2843,48 @@ static int pick_state_key(const pl_model_t *m)
     if (u.overlay == OVL_VAL) {
         return 0x400000 | ((u.pick_tp * 16 + u.pick_te) * 128 + pl_model_raw(m, u.pick_tp)[u.pick_te]);
     }
+    if (u.overlay == OVL_SYS) {
+        uint32_t h = 2166136261u;
+        h = (h ^ (uint32_t)sys_cfg_rev()) * 16777619u;
+        h = (h ^ (uint32_t)u.sys_bl_val) * 16777619u;
+        h = (h ^ ((uint32_t)u.sys_bl_drag << 1)) * 16777619u;
+        h = (h ^ (uint32_t)pl_sys_bl_pct(u.sys_bl_drag ? u.sys_bl_val : sys_cfg_backlight())) * 16777619u;
+        if (u.sys_ota_hold) {
+            uint32_t held = u.now >= u.sys_ota_t0 ? u.now - u.sys_ota_t0 : 0;
+            h = (h ^ (1u + held / 60u)) * 16777619u;
+        }
+        h = (h ^ (uint32_t)sys_ota_pending()) * 16777619u;
+        h = (h ^ (uint32_t)sys_cfg_wifi_mode()) * 16777619u;
+        const char *ssid = sys_cfg_wifi_ssid();
+        for (const char *s = ssid; s && *s; s++) {
+            h = (h ^ (unsigned char)*s) * 16777619u;
+        }
+        if (m) {
+            int linked = pl_model_linked(m, u.now);
+            int ld_ok = m->have_load && (int32_t)(u.now - m->load_ms) <= LOAD_STALE_MS;
+            h = (h ^ (uint32_t)linked) * 16777619u;
+            h = (h ^ (uint32_t)ld_ok) * 16777619u;
+            h = (h ^ ((uint32_t)m->load.guard << 8)) * 16777619u;
+            h = (h ^ (uint32_t)m->load.underruns) * 16777619u;
+            if (ld_ok) {
+                h = (h ^ ((uint32_t)m->load.c1_worst << 4)) * 16777619u;
+                h = (h ^ (uint32_t)m->load.c0_worst) * 16777619u;
+            }
+            h = (h ^ (uint32_t)m->have_sys_info) * 16777619u;
+            if (m->have_sys_info) {
+                h = (h ^ (uint32_t)m->sys_info.slot) * 16777619u;
+                h = (h ^ (uint32_t)m->sys_info.pending) * 16777619u;
+                for (int i = 0; i < PL_VER_LEN; i++) {
+                    unsigned char c = (unsigned char)m->sys_info.ver[i];
+                    h = (h ^ c) * 16777619u;
+                    if (!c) {
+                        break;
+                    }
+                }
+            }
+        }
+        return (int)(0xB00000 | (h & 0x0FFFFF));
+    }
     return -1;
 }
 
@@ -1663,15 +2894,41 @@ void ui_start(void)
     build();
     lv_mem_monitor_t mon;
     lv_mem_monitor(&mon);
-    ESP_LOGI("panel", "lvgl heap: used %d%%, free %u of %u, biggest %u; internal RAM free %u", mon.used_pct,
+    ESP_LOGI("panel", "lvgl heap: used %d%%, free %u of %u, biggest %u; internal RAM free %u, largest %u", mon.used_pct,
              (unsigned)mon.free_size, (unsigned)mon.total_size, (unsigned)mon.free_biggest_size,
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
     lvgl_port_unlock();
 }
 
-void ui_step(pl_model_t *m, int down, int x, int y, uint32_t ms)
+static void emit_proj_frame(uint8_t type, const void *payload, size_t len, void *ctx)
 {
-    input(m, down, x, y, ms);
+    (void)ctx;
+    link_raw(type, payload, len);
+}
+
+void ui_step2(pl_model_t *m, int n_touch, int x1, int y1, int x2, int y2, uint32_t ms)
+{
+    static int was2;
+    int down2 = n_touch >= 2;
+    int tap2 = down2 && !was2;
+    was2 = down2;
+    int qy = WORK_Y + (in_drums_sound_view() ? DRUM_H : 0);
+    if (tap2 && !overlay_on() && u.grab >= 0 && x2 >= 388 && x2 < 472 && y2 >= qy + 6 && y2 < qy + 46) {
+        int gp, ge, tp, te;
+        if (view_slot(u.grab, &gp, &ge) && pl_qmod_resolve(m, gp, ge, &tp, &te)) {
+            open_qmod(m, gp, ge, tp, te);
+            u.nav_touch = 1;
+        }
+    }
+    u.now = ms;
+    input(m, n_touch > 0, x1, y1, ms);
+    if (pl_proj_sync_active(&u.psync)) {
+        pl_proj_sync_step(&u.psync, emit_proj_frame, NULL);
+    }
+    if (pl_kit_sync_active(&u.ksync)) {
+        pl_kit_sync_step(&u.ksync, emit_proj_frame, NULL);
+    }
     int bp = active_bsp_page();
     if (bp >= 0 && pl_model_page_resend(m, bp, ms)) {
         link_page(bp);
@@ -1690,13 +2947,33 @@ void ui_step(pl_model_t *m, int down, int x, int y, uint32_t ms)
     int show_tabs = !ovl && pl_ia_tabs(u.group) > 0;
     int show_perf = !ovl && u.group == PL_GRP_PERF;
     int show_dish = !ovl && u.group != PL_GRP_PERF && u.dish;
-    int show_grids = !ovl && !u.dish && t && t->kind == PL_TAB_GRIDS;
+    int show_grids = !ovl && !u.dish && t && t->kind == PL_TAB_GRIDS && u.drums_grids_view;
+    int show_dseq = !ovl && !u.dish && t && t->kind == PL_TAB_GRIDS && !u.drums_grids_view;
     int show_seq = !ovl && !u.dish && t && t->kind == PL_TAB_SEQ;
     int show_xy = !ovl && !u.dish && xy_on();
     int show_grid = edit_grid || reverb_grid ||
-                    (!ovl && !u.dish && t && (t->kind == PL_TAB_PAGE || (t->kind == PL_TAB_USER && !show_xy)));
+                    (!ovl && !u.dish && t &&
+                     (t->kind == PL_TAB_PAGE || t->kind == PL_TAB_MOD || (t->kind == PL_TAB_USER && !show_xy)));
     int show_mod = show_grid && !ovl && is_mod(u.page);
+    int gp = -1, ge = -1;
+    int qmod_vis = show_grid && !ovl && u.grab >= 0 && view_slot(u.grab, &gp, &ge) &&
+                   pl_qmod_resolve(m, gp, ge, &(int){0}, &(int){0});
+    if (qmod_vis != u.drawn_qmod_btn) {
+        u.drawn_qmod_btn = qmod_vis;
+        ui_show(u.qmod_btn, qmod_vis);
+    }
+    int show_drums = !ovl && !u.dish && drums_strip_on();
+    if (show_grid) {
+        layout_cards();
+    }
+    int drum_active = dseq_active_mask(m);
+    int dkey = u.drum | (u.drum_pg << 3) | (drum_active << 4);
+    if (u.drawn_drum != dkey) {
+        u.drawn_drum = dkey;
+        lv_obj_invalidate(u.drum_bar);
+    }
 
+    ui_show(u.drum_bar, show_drums);
     ui_show(u.tabs, show_tabs);
     ui_show(u.dock, !ovl);
     ui_show(u.grid, show_grid);
@@ -1704,6 +2981,7 @@ void ui_step(pl_model_t *m, int down, int x, int y, uint32_t ms)
     upf_show(show_perf);
     uc_xy_show(show_xy);
     ug_show(show_grids);
+    ud_show(show_dseq || ud_picking());
     us_show(show_seq || us_picking());
     up_show(show_dish);
     um_show(show_mod);
@@ -1726,6 +3004,8 @@ void ui_step(pl_model_t *m, int down, int x, int y, uint32_t ms)
         }
     } else if (show_grids) {
         ug_draw(m);
+    } else if (show_dseq || ud_picking()) {
+        ud_draw(m);
     } else if (show_seq || us_picking()) {
         us_draw(m);
     } else if (show_dish) {
@@ -1735,4 +3015,9 @@ void ui_step(pl_model_t *m, int down, int x, int y, uint32_t ms)
     check_bars_redraw(m, ms);
     draw_toast(m, ms);
     lvgl_port_unlock();
+}
+
+void ui_step(pl_model_t *m, int down, int x, int y, uint32_t ms)
+{
+    ui_step2(m, down ? 1 : 0, x, y, 0, 0, ms);
 }

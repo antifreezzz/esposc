@@ -21,6 +21,11 @@ void pl_model_init(pl_model_t *m)
             m->seq[s].len[p] = 16;
         }
     }
+    for (int p = 0; p < PL_DSEQ_PATS; p++) {
+        m->dseq.len[p] = 16;
+    }
+    memset(m->dseq.cell, PL_SEQ_EMPTY, sizeof m->dseq.cell);
+    memset(m->dseq.rep, 1, sizeof m->dseq.rep);
     m->layer_route[0] = 0;
     m->layer_route[1] = 1;
 }
@@ -90,11 +95,16 @@ static int pos_enc(const pl_model_t *m, const pl_knob_t *k)
     if (k->src != SRC_BSP || !pl_mix_is(m->bsp_page)) {
         return k->enc;
     }
-    int t = m->bsp_page == PL_PAGE_MIX_SYN1 + 1; // у ударки типы не важны
     for (int e = 1; e < PL_KNOBS; e++) {
-        int tp, te;
-        if (pl_mix_target(m->bsp_page, e, m->raw[PL_PAGE_SYNTH1 + t][1], m->raw[PL_PAGE_LAYER1 + t][1], &tp, &te) &&
-            tp == k->page && te == k->enc) {
+        int tp, te, type = 0, route = 0;
+        if (m->bsp_page == PL_PAGE_MIX_V1 || m->bsp_page == PL_PAGE_MIX_V2) {
+            type = m->raw[PL_PAGE_SYNTH1 + (m->bsp_page - PL_PAGE_MIX_V1)][1];
+        } else if (m->bsp_page == PL_PAGE_MIX_V3 || m->bsp_page == PL_PAGE_MIX_V4) {
+            int idx = m->bsp_page - PL_PAGE_MIX_V3;
+            type = m->raw[PL_PAGE_LAYER1 + idx][1];
+            route = m->layer_route[idx];
+        }
+        if (pl_mix_target_route(m->bsp_page, e, type, route, &tp, &te) && tp == k->page && te == k->enc) {
             return e;
         }
     }
@@ -189,6 +199,19 @@ void pl_model_apply(pl_model_t *m, uint8_t type, const uint8_t *payload, size_t 
         m->mod_pos_ms = ms;
     } else if (type == PL_SCENE_STATE && len == sizeof(pl_scene_state_t)) {
         memcpy(&m->scene, payload, sizeof m->scene);
+        m->scene_data_have &= m->scene.used;
+    } else if (type == PL_SCENE_DATA && len == sizeof(pl_scene_data_t) && payload[0] < PL_SCENES) {
+        pl_scene_data_t sd;
+        memcpy(&sd, payload, sizeof sd);
+        memcpy(m->scene_knob[sd.idx], sd.knob, sizeof sd.knob);
+        memcpy(m->scene_user0[sd.idx], sd.user0, sizeof sd.user0);
+        if (sd.used) {
+            m->scene.used |= (uint8_t)(1u << sd.idx);
+            m->scene_data_have |= (uint8_t)(1u << sd.idx);
+        } else {
+            m->scene.used &= (uint8_t)~(1u << sd.idx);
+            m->scene_data_have &= (uint8_t)~(1u << sd.idx);
+        }
     } else if (type == PL_LOAD && len == sizeof(pl_load_t)) {
         memcpy(&m->load, payload, sizeof m->load);
         m->load_ms = ms;
@@ -203,6 +226,32 @@ void pl_model_apply(pl_model_t *m, uint8_t type, const uint8_t *payload, size_t 
         if (pl_grids_user_set(m->gpat, fr.slot, &fr.pat)) {
             m->gpat_have |= 1 << fr.slot;
         }
+    } else if (type == PL_DSEQ_META && len == sizeof(pl_dseq_meta_t)) {
+        pl_dseq_meta_t meta;
+        memcpy(&meta, payload, sizeof meta);
+        for (int p = 0; p < PL_DSEQ_PATS; p++) {
+            m->dseq.len[p] = meta.len[p] ? (meta.len[p] > PL_DSEQ_STEPS ? PL_DSEQ_STEPS : meta.len[p]) : 16;
+            m->dseq.div[p] = meta.div[p] < PL_DSEQ_DIVS ? meta.div[p] : 0;
+            m->dseq.swing[p] = meta.swing[p] <= PL_DSEQ_SWING_MAX ? meta.swing[p] : 0;
+        }
+        memcpy(m->dseq.cell, meta.cell, sizeof m->dseq.cell);
+        for (int r = 0; r < PL_DSEQ_ROWS; r++) {
+            m->dseq.rep[r] = meta.rep[r] >= 1 && meta.rep[r] <= 16 ? meta.rep[r] : 1;
+        }
+        m->dseq.run = meta.run ? 1 : 0;
+        m->dseq.edit = meta.edit < PL_DSEQ_PATS ? meta.edit : 0;
+        memset(m->dseq.pat, 0, sizeof m->dseq.pat);
+        m->dseq_have = 1;
+    } else if (type == PL_DSEQ_PAT_DRUM && len == sizeof(pl_dseq_pat_drum_t)) {
+        pl_dseq_pat_drum_t f;
+        memcpy(&f, payload, sizeof f);
+        if (f.pat >= PL_DSEQ_PATS || f.drum >= PL_DSEQ_DRUMS) {
+            return;
+        }
+        memcpy(m->dseq.pat[f.pat][f.drum], f.steps, PL_DSEQ_STEPS);
+    } else if (type == PL_DSEQ_POS && len == sizeof(pl_dseq_pos_t)) {
+        memcpy(&m->dseq_pos, payload, sizeof m->dseq_pos);
+        m->dseq.run = m->dseq_pos.run ? 1 : 0;
     } else if (type == PL_SEQ_META && len == sizeof(pl_seq_meta_t) && payload[0] < PL_SEQ_SYNTHS) {
         pl_seq_meta_t meta;
         memcpy(&meta, payload, sizeof meta);
@@ -257,6 +306,10 @@ void pl_model_apply(pl_model_t *m, uint8_t type, const uint8_t *payload, size_t 
         m->seq[payload[0]].run = p->run; // Stop BSP останавливает и секвенсер: кнопка ▶ видит
     } else if (type == PL_SEQ_LOCK && len == 5) {
         pl_model_seq_lock(m, payload[0], payload[1], payload[2], payload[3], payload[4]);
+    } else if (type == PL_SYS_INFO && len == sizeof(pl_sys_info_t)) {
+        memcpy(&m->sys_info, payload, sizeof m->sys_info);
+        m->sys_info.ver[PL_VER_LEN - 1] = '\0';
+        m->have_sys_info = 1;
     } else {
         return;
     }
@@ -521,5 +574,64 @@ int pl_model_layer_route(pl_model_t *m, int layer_idx, int route)
     }
     m->layer_route[layer_idx] = (uint8_t)route;
     return route;
+}
+
+static int dseq_ok(const pl_model_t *m, int pat)
+{
+    return m->dseq_have && pat >= 0 && pat < PL_DSEQ_PATS;
+}
+
+int pl_model_dseq_step(pl_model_t *m, int pat, int drum, int step, uint8_t v)
+{
+    if (!dseq_ok(m, pat) || drum < 0 || drum >= PL_DSEQ_DRUMS || step < 0 || step >= PL_DSEQ_STEPS) {
+        return 0;
+    }
+    m->dseq.pat[pat][drum][step] = v & 0x7F;
+    return 1;
+}
+
+int pl_model_dseq_pat_drum(pl_model_t *m, int pat, int drum, const uint8_t steps[PL_DSEQ_STEPS])
+{
+    if (!dseq_ok(m, pat) || drum < 0 || drum >= PL_DSEQ_DRUMS) {
+        return 0;
+    }
+    for (int s = 0; s < PL_DSEQ_STEPS; s++) {
+        m->dseq.pat[pat][drum][s] = steps[s] & 0x7F;
+    }
+    return 1;
+}
+
+int pl_model_dseq_cfg(pl_model_t *m, int pat, int len, int div, int swing)
+{
+    if (!dseq_ok(m, pat) || len < 1 || len > PL_DSEQ_STEPS || div < 0 || div >= PL_DSEQ_DIVS || swing < 0 ||
+        swing > PL_DSEQ_SWING_MAX) {
+        return 0;
+    }
+    m->dseq.len[pat] = (uint8_t)len;
+    m->dseq.div[pat] = (uint8_t)div;
+    m->dseq.swing[pat] = (uint8_t)swing;
+    return 1;
+}
+
+int pl_model_dseq_ctrl(pl_model_t *m, int run, int edit)
+{
+    if (!m->dseq_have || edit < 0 || edit >= PL_DSEQ_PATS) {
+        return 0;
+    }
+    if (run != PL_SEQ_KEEP) {
+        m->dseq.run = run ? 1 : 0;
+    }
+    m->dseq.edit = (uint8_t)edit;
+    return 1;
+}
+
+int pl_model_dseq_row(pl_model_t *m, int row, const uint8_t cell[PL_DSEQ_CELLS], int rep)
+{
+    if (!m->dseq_have || row < 0 || row >= PL_DSEQ_ROWS || rep < 1 || rep > 16) {
+        return 0;
+    }
+    memcpy(m->dseq.cell[row], cell, PL_DSEQ_CELLS);
+    m->dseq.rep[row] = (uint8_t)rep;
+    return 1;
 }
 

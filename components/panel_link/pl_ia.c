@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 
+#include "pl_drum.h"
 #include "pl_proto.h"
 
 #define MAX_TABS 7
@@ -14,22 +15,20 @@ typedef struct {
 
 static const group_t GROUP[PL_GROUPS] = {
     [PL_GRP_PERF] = {"PERF", 0, 0, {{0}}},
-    [PL_GRP_DRUMS] = {"DRUMS", 7, 480,
-                      {{"KIT", PL_TAB_PAGE, 1}, {"CYM", PL_TAB_PAGE, 2}, {"TOMS", PL_TAB_PAGE, 3},
-                       {"RIM", PL_TAB_PAGE, 4}, {"BELL", PL_TAB_PAGE, 5}, {"GRIDS", PL_TAB_GRIDS, PL_PAGE_GRIDS},
+    [PL_GRP_DRUMS] = {"DRUMS", 3, 240,
+                      {{"SOUND", PL_TAB_PAGE, 1}, {"SEQ", PL_TAB_GRIDS, PL_PAGE_GRIDS},
                        {"MIX", PL_TAB_PAGE, PL_PAGE_MIX_DRUMS}}},
-    [PL_GRP_SYN1] = {"SYN 1", 4, 400,
-                     {{"SOUND", PL_TAB_PAGE, PL_PAGE_SYNTH1}, {"LAYER", PL_TAB_PAGE, PL_PAGE_LAYER1},
-                      {"SEQ", PL_TAB_SEQ, 0}, {"MIX", PL_TAB_PAGE, PL_PAGE_MIX_SYN1}}},
-    [PL_GRP_SYN2] = {"SYN 2", 4, 400,
-                     {{"SOUND", PL_TAB_PAGE, PL_PAGE_SYNTH1 + 1}, {"LAYER", PL_TAB_PAGE, PL_PAGE_LAYER1 + 1},
-                      {"SEQ", PL_TAB_SEQ, 1}, {"MIX", PL_TAB_PAGE, PL_PAGE_MIX_SYN1 + 1}}},
-    [PL_GRP_FX] = {"FX", 5, 345,
-                   {{"FX", PL_TAB_PAGE, 8}, {"TONAL", PL_TAB_PAGE, 9}, {"MIX", PL_TAB_PAGE, 0},
-                    {"USER", PL_TAB_USER, PL_USER_FIRST}, {"PETRI", PL_TAB_PAGE, PL_PAGE_PETRI}}},
-    [PL_GRP_MOD] = {"MOD", 4, 480,
-                    {{"M1", PL_TAB_PAGE, PL_PAGE_MOD1}, {"M2", PL_TAB_PAGE, PL_PAGE_MOD1 + 1},
-                     {"M3", PL_TAB_PAGE, PL_PAGE_MOD1 + 2}, {"M4", PL_TAB_PAGE, PL_PAGE_MOD1 + 3}}},
+    [PL_GRP_V1] = {"V1", 3, 240,
+                   {{"SOUND", PL_TAB_PAGE, PL_PAGE_SYNTH1}, {"SEQ", PL_TAB_SEQ, 0}, {"MIX", PL_TAB_PAGE, PL_PAGE_MIX_V1}}},
+    [PL_GRP_V2] = {"V2", 3, 240,
+                   {{"SOUND", PL_TAB_PAGE, PL_PAGE_SYNTH1 + 1}, {"SEQ", PL_TAB_SEQ, 1}, {"MIX", PL_TAB_PAGE, PL_PAGE_MIX_V2}}},
+    [PL_GRP_V3] = {"V3", 3, 240,
+                   {{"SOUND", PL_TAB_PAGE, PL_PAGE_LAYER1}, {"SEQ", PL_TAB_SEQ, 2}, {"MIX", PL_TAB_PAGE, PL_PAGE_MIX_V3}}},
+    [PL_GRP_V4] = {"V4", 3, 240,
+                   {{"SOUND", PL_TAB_PAGE, PL_PAGE_LAYER1 + 1}, {"SEQ", PL_TAB_SEQ, 3}, {"MIX", PL_TAB_PAGE, PL_PAGE_MIX_V4}}},
+    [PL_GRP_FX] = {"FX", 5, 335,
+                   {{"FX", PL_TAB_PAGE, 8}, {"TONAL", PL_TAB_PAGE, 9}, {"MACRO", PL_TAB_USER, PL_USER_FIRST},
+                    {"PETRI", PL_TAB_PAGE, PL_PAGE_PETRI}, {"MOD", PL_TAB_MOD, PL_PAGE_MOD1}}},
 };
 
 static const group_t *grp(int group)
@@ -60,13 +59,31 @@ const pl_tab_t *pl_ia_tab(int group, int tab)
     return g && tab >= 0 && tab < g->ntabs ? &g->tab[tab] : NULL;
 }
 
-int pl_ia_find(int page, int *group, int *tab)
+int pl_ia_find(int page, int enc, int *group, int *tab, int *drum)
 {
+    if (drum) {
+        *drum = -1;
+    }
+    if (page == 0) { // глобальный микс живёт на главном экране PERF (дубль из FX удалён)
+        *group = PL_GRP_PERF;
+        *tab = 0;
+        return 1;
+    }
+    int d = pl_drum_find(page, enc);
+    if (d >= 0) { // барабаны: полоса SOUND, страницу ручек выбирает барабан
+        *group = PL_GRP_DRUMS;
+        *tab = 0;
+        if (drum) {
+            *drum = d;
+        }
+        return 1;
+    }
     for (int g = 0; g < PL_GROUPS; g++) {
         for (int t = 0; t < GROUP[g].ntabs; t++) {
             const pl_tab_t *x = &GROUP[g].tab[t];
             int hit = x->kind == PL_TAB_USER ? page >= PL_USER_FIRST && page < PL_USER_FIRST + PL_USER_PAGES
-                                             : x->kind != PL_TAB_SEQ && x->page == page;
+                      : x->kind == PL_TAB_MOD ? page >= PL_PAGE_MOD1 && page < PL_PAGE_MOD1 + PL_MOD_PAGES
+                                              : x->kind != PL_TAB_SEQ && x->page == page;
             if (hit) {
                 *group = g, *tab = t;
                 return 1;
@@ -76,13 +93,13 @@ int pl_ia_find(int page, int *group, int *tab)
     return 0;
 }
 
-int pl_ia_tab_bsp(int group, int tab, int user)
+int pl_ia_tab_bsp(int group, int tab, int sub)
 {
     const pl_tab_t *x = pl_ia_tab(group, tab);
     if (!x || x->kind == PL_TAB_SEQ) {
         return -1;
     }
-    return pl_page_bsp(x->kind == PL_TAB_USER ? x->page + user : x->page);
+    return pl_page_bsp((x->kind == PL_TAB_USER || x->kind == PL_TAB_MOD) ? x->page + sub : x->page);
 }
 
 int pl_ia_tabs_width(int group)
@@ -119,12 +136,20 @@ void pl_ia_dock_rect(int group, int *x0, int *x1)
 {
     *x0 = *x1 = 0;
     if (grp(group)) {
-        *x0 = group * PL_IA_DOCK_W;
-        *x1 = *x0 + PL_IA_DOCK_W;
+        *x0 = group * 480 / PL_GROUPS;
+        *x1 = (group + 1) * 480 / PL_GROUPS;
     }
 }
 
 int pl_ia_dock_at(int x)
 {
-    return x >= 0 && x < PL_GROUPS * PL_IA_DOCK_W ? x / PL_IA_DOCK_W : -1;
+    if (x < 0 || x >= 480) {
+        return -1;
+    }
+    for (int g = 0; g < PL_GROUPS; g++) {
+        if (x < (g + 1) * 480 / PL_GROUPS) {
+            return g;
+        }
+    }
+    return -1;
 }

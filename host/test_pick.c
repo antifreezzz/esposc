@@ -46,10 +46,7 @@ TEST(test_kind_other_pages)
     CHECK(kind(8, 6) == PL_PICK_GRID);  // DLY TIME
     CHECK(kind(8, 9) == PL_PICK_GRID);  // STUTTER
     CHECK(kind(8, 10) == PL_PICK_GRID); // MOTION
-    CHECK(kind(8, 14) == PL_PICK_TOGGLE); // LYR HALF
-    CHECK(pl_pick_next(8, 14, raw, 0) == 127); // порог 64
-    CHECK(pl_pick_next(8, 14, raw, 63) == 127);
-    CHECK(pl_pick_next(8, 14, raw, 64) == 0);
+    CHECK(kind(8, 14) == PL_PICK_NONE); // LYR HALF убран с экрана
     // REVERB: крутилка, но тап открывает подэкран. Захват только сдвигом пальца, как у списков:
     // удержание без сдвига остаётся тапом, иначе дрожание пальца крутит ручку вместо входа.
     CHECK(kind(8, 15) == PL_PICK_NONE);
@@ -222,9 +219,9 @@ TEST(test_view_mix)
     pl_model_init(&m);
     m.have = 1;
     int tp, te;
-    CHECK(pl_pick_view(&m, PL_PAGE_MIX_SYN1, 1, &tp, &te) == PL_PICK_NONE && tp == 0 && te == 3);
-    CHECK(pl_pick_view(&m, PL_PAGE_MIX_SYN1, 5, &tp, &te) == PL_PICK_GRID && tp == PL_PAGE_SYNTH1 && te == 9);
-    CHECK(pl_pick_view(&m, PL_PAGE_MIX_SYN1, 12, &tp, &te) == PL_PICK_NONE); // пустой слот
+    CHECK(pl_pick_view(&m, PL_PAGE_MIX_V1, 1, &tp, &te) == PL_PICK_NONE && tp == 0 && te == 3);
+    CHECK(pl_pick_view(&m, PL_PAGE_MIX_V1, 4, &tp, &te) == PL_PICK_GRID && tp == PL_PAGE_SYNTH1 && te == 9);
+    CHECK(pl_pick_view(&m, PL_PAGE_MIX_V1, 12, &tp, &te) == PL_PICK_NONE); // пустой слот
 }
 
 // GLIDE синта и слоя: тап открывает подэкран PITCH, крутит только сдвиг пальца. У 303 - E9, у Plaits - E8.

@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include "acid_drive.h"
+#include "acid_dseq.h"
 #include "acid_drummer.h"
 #include "acid_drums.h"
 #include "acid_env.h"
@@ -146,7 +147,8 @@ typedef struct acid_synth {
     acid_petri_t petri[ACID_SLOTS]; // голоса чашки Петри синтов 1 и 2
     float petri_depth[3];           // маршруты: пожиратели -> срез, мутаген -> резонанс, вихрь и прыжок -> огибающая
     float layer_gain[ACID_SLOTS]; // FX энкодеры 13-14
-    int layer_half;    // FX энкодер 15 (64 и выше): слои на половинной частоте
+    int layer_half;    // FX энкодер 15 (64 и выше): внутренний режим половинной частоты (для демо)
+    uint8_t auto_half[ACID_SLOTS]; // приоритетный Auto-Eco по цене моделей ядра 0
     acid_kick_t kick;
     acid_hat_t hat;
     acid_clap_t clap;
@@ -188,7 +190,8 @@ typedef struct acid_synth {
     const acid_bank_t *bank;
     uint8_t cym_tail[2], cym_tune[2], cym_pan[2];
     acid_perc_t perc; // страницы 3-5: томы, рим, ковбелл
-    // Ступень защиты: 0 нет, 1 перкуссия и тарелки на одном голосе, 2 и слои на половинной частоте, 3 и слои молчат.
+    // Ступень защиты: 0 нет, 1 перкуссия и тарелки на одном голосе, 2 слои на половинной частоте,
+    // 3 приглушён младший по приоритету слой (или единственный слой и реверб), 4 оба слоя и реверб.
     int tight, calm;  // ступень; спокойных блоков
     int hot;          // блоков подряд выше порога на ступени 1 или 2
     int calm_need, was2; // спокойных блоков для ухода со ступеней слоёв 2-3 (растёт при повторах); заходили на них с последнего 0
@@ -203,6 +206,7 @@ typedef struct acid_synth {
     uint32_t grids_hits; // нот от Grids с init
     int grids_swing;     // свинг текущего шага: ручку SWING берём на границе шага, иначе шаг сыграл бы дважды или пропал
     acid_seq_t *seq;     // встроенный секвенсер (живёт вне синта), NULL - нет (демо, дрон)
+    acid_dseq_t *dseq;   // 8-дорожечный секвенсер ударки (живёт вне синта), NULL - нет
     uint32_t bsp_held[ACID_SEQ_SYNTHS][4]; // ноты, зажатые BSP на синтах 0..3 (бит ноты): общую ноту отпускает последний
     uint8_t layer_route[ACID_SLOTS];      // режим маршрутизации голосов layer[0] и layer[1]
     uint8_t duo_rr[ACID_SLOTS];           // счётчик round-robin для DUO S1 / S2
@@ -302,6 +306,10 @@ void acid_synth_use_grids(acid_synth_t *s, const pl_grids_pat_t *user);
 void acid_synth_use_seq(acid_synth_t *s, acid_seq_t *q);
 // ▶/■ секвенсера синта (0 или 1) с панели; стоп сразу отпускает его ноту.
 void acid_synth_seq_run(acid_synth_t *s, int synth, int on);
+// Секвенсер ударки: играет с тика клока в фазе событий. NULL - отключить. Позиция с начала песни.
+void acid_synth_use_dseq(acid_synth_t *s, acid_dseq_t *dq);
+// ▶/■ секвенсера ударки (0 или 1) с панели.
+void acid_synth_dseq_run(acid_synth_t *s, int on);
 // Событие MIDI (от BSP или демо): синт 1 канал 5, синт 2 канал 6, барабаны канал 2, CC с любого.
 void acid_synth_midi(acid_synth_t *s, const acid_midi_event_t *ev);
 // Ручка любой страницы как CC энкодера на ней, страницу BSP не меняет. enc с 0 (0 - энкодер 1, страница; игнор).
@@ -311,6 +319,8 @@ void acid_synth_set_knob(acid_synth_t *s, int page, int enc, int v);
 void acid_synth_petri(acid_synth_t *s, const acid_petri_frame_t *f);
 // Действующее значение ручки 0..127 (как на экране BSP); нетронутая - умолчание. Вне диапазона - 0.
 int acid_synth_knob(const acid_synth_t *s, int page, int enc);
+// Пользовательская база ручки без временного наложения лока шага секвенсера.
+int acid_synth_user_knob(const acid_synth_t *s, int page, int enc);
 // События запусков с прошлого вызова (ACID_TRIG_*) и сброс маски; позиция клока в тиках (24 на четверть).
 unsigned acid_synth_take_trig(acid_synth_t *s);
 uint32_t acid_synth_clock_pos(const acid_synth_t *s);

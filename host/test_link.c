@@ -292,7 +292,7 @@ TEST(test_user_panel_page)
     CHECK(acid_link_panel_page(&l, &s, ACID_USER_FIRST + 6, &ev) == 1); // следом за своими - вкладки MIX
     CHECK(l.user == -1 && l.mix == ACID_USER_FIRST + 6);
     CHECK(acid_link_panel_page(&l, &s, ACID_USER_FIRST + 3, &ev) == 1 && l.mix == -1 && l.user == 3);
-    CHECK(acid_link_panel_page(&l, &s, PL_PAGE_MIX_DRUMS + PL_MIX_PAGES, &ev) == 0);
+    CHECK(acid_link_panel_page(&l, &s, PL_VIEW_PAGES, &ev) == 0);
 }
 
 TEST(test_link_init_keeps_custom)
@@ -429,18 +429,23 @@ TEST(test_mix_page_from_bsp)
     CHECK(bsp(2, 90) == 1);
     CHECK(knob(0, 4) == 90); // громкость синта 1: MIX E4
     CHECK(ev.page == 0 && ev.enc == 3 && ev.value == 90 && ev.bsp_pos == 90 && ev.src == ACID_SRC_BSP);
-    CHECK(bsp(6, 70) == 1);
+    CHECK(bsp(5, 70) == 1);
     CHECK(knob(6, 10) == 70); // TRANS у 303 - E10
     int was = knob(0, 12);
     CHECK(bsp(12, 50) == 0); // пустой слот
     CHECK(knob(0, 12) == was && knob(6, 12) != 50);
+    // V3/V4 MIX: панорама/дилэй идут по активному layer_route (V4 на V1 -> MIX E14).
+    acid_synth_set_knob(&s, 11, 1, 0);
+    acid_synth_set_route(&s, 1, ACID_ROUTE_LAYER_S1);
+    CHECK(acid_link_panel_page(&l, &s, PL_PAGE_MIX_V4, &ev) == 1);
+    CHECK(bsp(3, 44) == 1 && knob(0, 14) == 44);
     CHECK(acid_link_panel_page(&l, &s, PL_PAGE_MIX_DRUMS, &ev) == 1);
     CHECK(bsp(2, 55) == 1 && knob(0, 6) == 55); // бочка: MIX E6
     bsp(1, 2); // энкодер 1 - снова страница с BSP
     CHECK(acid_link_page(&l, &s) == 2);
     bsp(2, 33);
     CHECK(knob(2, 2) == 33);
-    CHECK(acid_link_panel_page(&l, &s, PL_PAGE_MIX_DRUMS + PL_MIX_PAGES, &ev) == 0);
+    CHECK(acid_link_panel_page(&l, &s, PL_VIEW_PAGES, &ev) == 0);
 }
 
 // Подхват на вкладке MIX - по цели: ручку, поправленную с панели, энкодер не двигает, пока не дойдёт.
@@ -606,8 +611,54 @@ TEST(test_link_seq_hold_and_lock_capture)
     CHECK(acid_link_lock_take(&l, &synth, &pat, &step, &enc, &val) == 0);
 }
 
+TEST(test_bsp_knob_and_pickup_during_param_lock)
+{
+    reset();
+    bsp(1, 6);
+    bsp(3, 40);
+    CHECK(knob(6, 3) == 40 && l.bsp_pos[2] == 40);
+    CHECK(panel(6, 3, 60) == 1 && l.held[6][2] == 1);
+    acid_seq_lock_t lk = {0, 2, 110};
+    acid_synth_seq_locks(&s, 0, &lk, 1, 0);
+    CHECK(bsp(3, 50) == 1);
+    CHECK(ev.value == 60 && ev.held == 1);
+    CHECK(bsp(3, 65) == 1);
+    CHECK(ev.value == 65 && ev.held == 0 && s.lock_base[0][2] == 65);
+}
+
+TEST(test_seq_hold_multi_locks_save_pickup_and_page_exit)
+{
+    reset();
+    acid_seq_t q;
+    acid_seq_init(&q);
+    acid_link_use_seq(&l, &q);
+    bsp(1, 6);
+    bsp(3, 40);
+    acid_link_seq_hold(&l, 0, 0, 5);
+    bsp(3, 110);
+    bsp(4, 25);
+    CHECK(acid_link_take_seq_save(&l) == 1);
+    CHECK(acid_link_take_seq_save(&l) == 0);
+    uint8_t synth, pat, step, enc, val;
+    CHECK(acid_link_lock_take(&l, &synth, &pat, &step, &enc, &val) == 1);
+    CHECK(synth == 0 && pat == 0 && step == 5 && enc == 2 && val == 110);
+    CHECK(acid_link_lock_take(&l, &synth, &pat, &step, &enc, &val) == 1);
+    CHECK(synth == 0 && pat == 0 && step == 5 && enc == 3 && val == 25);
+    CHECK(acid_link_lock_take(&l, &synth, &pat, &step, &enc, &val) == 0);
+
+    bsp(1, 8);
+    CHECK(l.hold_step == -1);
+    bsp(1, 6);
+    CHECK(bsp(3, 105) == 1);
+    CHECK(l.held[6][2] == 1 && l.bsp_pos[2] == 105 && knob(6, 3) == 40 && ev.value == 40 && ev.held == 1);
+    CHECK(bsp(3, 38) == 1);
+    CHECK(l.held[6][2] == 0 && knob(6, 3) == 38 && ev.value == 38 && ev.held == 0);
+}
+
 int main(void)
 {
+    RUN(test_bsp_knob_and_pickup_during_param_lock);
+    RUN(test_seq_hold_multi_locks_save_pickup_and_page_exit);
     RUN(test_link_layer_type_report);
     RUN(test_bsp_user_page_still_10);
     RUN(test_bsp_layer_page);

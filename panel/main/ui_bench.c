@@ -98,8 +98,10 @@ void ui_bench_touch(uint32_t ms, int *down, int *x, int *y)
         tap_us = esp_timer_get_time();
     }
     dump();
+    int x0 = 0, x1 = 0;
+    pl_ia_dock_rect(grp, &x0, &x1);
     *down = ms - tap_ms < 60;
-    *x = grp * PL_IA_DOCK_W + PL_IA_DOCK_W / 2;
+    *x = (x0 + x1) / 2;
     *y = 480 - PL_IA_DOCK_H / 2;
 }
 #endif

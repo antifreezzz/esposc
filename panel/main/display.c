@@ -43,6 +43,7 @@
 
 static const char *TAG = "display";
 static esp_lcd_touch_handle_t s_touch;
+static esp_lcd_panel_handle_t s_panel;
 static int64_t s_refr_t0, s_refr_us, s_refr_max;
 static int s_frames;
 // Первые перерисовки окна по отдельности (стенд отклика): начало по esp_timer и длительность, мкс.
@@ -183,6 +184,24 @@ static void backlight(int duty)
     ledc_channel_config(&c);
 }
 
+void display_set_backlight(int duty)
+{
+    if (duty < 20) {
+        duty = 20;
+    } else if (duty > 255) {
+        duty = 255;
+    }
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, (uint32_t)duty);
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+}
+
+void display_rgb_restart(void)
+{
+    if (s_panel) {
+        esp_lcd_rgb_panel_restart(s_panel);
+    }
+}
+
 static esp_err_t touch_start(void)
 {
     i2c_master_bus_config_t bus_cfg = {.i2c_port = I2C_NUM_0, .sda_io_num = PIN_TP_SDA, .scl_io_num = PIN_TP_SCL,
@@ -199,19 +218,46 @@ static esp_err_t touch_start(void)
     return esp_lcd_touch_new_i2c_gt911(io, &cfg, &s_touch);
 }
 
-int display_touch(int *x, int *y)
+int display_touch2(int *x1, int *y1, int *x2, int *y2)
 {
+    static int s_prim_id = -1;
     if (!s_touch || esp_lcd_touch_read_data(s_touch) != ESP_OK) {
         return 0;
     }
-    esp_lcd_touch_point_data_t p[1];
+    esp_lcd_touch_point_data_t p[2];
     uint8_t n = 0;
-    if (esp_lcd_touch_get_data(s_touch, p, &n, 1) != ESP_OK || n == 0) {
+    if (esp_lcd_touch_get_data(s_touch, p, &n, 2) != ESP_OK || n == 0) {
+        s_prim_id = -1;
         return 0;
     }
-    *x = p[0].x;
-    *y = p[0].y;
+    int i1 = -1;
+    if (s_prim_id >= 0) {
+        for (uint8_t i = 0; i < n; i++) {
+            if (p[i].track_id == s_prim_id) {
+                i1 = i;
+                break;
+            }
+        }
+    }
+    if (i1 < 0) {
+        i1 = 0;
+        s_prim_id = p[0].track_id;
+    }
+    *x1 = p[i1].x;
+    *y1 = p[i1].y;
+    if (n >= 2) {
+        int i2 = i1 == 0 ? 1 : 0;
+        *x2 = p[i2].x;
+        *y2 = p[i2].y;
+        return 2;
+    }
     return 1;
+}
+
+int display_touch(int *x, int *y)
+{
+    int x2 = 0, y2 = 0;
+    return display_touch2(x, y, &x2, &y2) > 0;
 }
 
 static esp_err_t screen_start(void)
@@ -251,6 +297,7 @@ static esp_err_t screen_start(void)
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_st7701(io, &dev, &panel), TAG, "st7701");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_reset(panel), TAG, "reset");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_init(panel), TAG, "init");
+    s_panel = panel;
 
     lvgl_port_cfg_t port = ESP_LVGL_PORT_INIT_CONFIG();
     port.task_affinity = 1; // ядро 0 - связь и тач

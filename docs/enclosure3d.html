@@ -82,6 +82,7 @@
   <div id="dims"></div>
   <div class="row"><button id="tplBtn" class="btn">Шаблон 1:1 для печати (A4)</button></div>
   <div class="row"><button id="printBtn" class="btn">3MF для 3D-принтера</button></div>
+  <div class="row"><button id="stlBtn" class="btn">STL по деталям (zip)</button></div>
   <details id="dimBox"><summary>Все размеры, мм</summary><table id="dimTable"></table></details>
 </div>
 
@@ -308,7 +309,7 @@ const FORMS = {
   plate: { title: 'Плита', sloped: 1, slope: 0, zf: 15, X: 160, Y: 114, by: 40, uaX: 124, pwrX: 143, dacX: 83, low: 1, panelU: T, rot180: 1,
     panelRear: 1, enc: 1, bosses: [[89.6, 4], [156, 4], [89.6, 110], [156, 110]], bossR: 3.4 },
   plateFrame: { title: 'Плита↑ + каркас', sloped: 1, slope: 0, zf: 35, X: 160, Y: 114, by: 40, uaX: 114, pwrX: 143, dacX: 33.5, low: 1, panelU: T, rot180: 1,
-    panelRear: 1, enc: 1, bosses: [[89.6, 4], [156, 4], [89.6, 110], [156, 110]], bossR: 3.4, frame: 1, comX: 96, pwrRound: 11.5, pwrZ: 12, usbPocket: 1.6 },
+    panelRear: 1, enc: 1, bosses: [[89.6, 4], [156, 4], [89.6, 110], [156, 110]], bossR: 3.4, frame: 1, comX: 96, pwrRound: 11.5, pwrZ: 9.5, usbPocket: 1.6 },
   plateTall: { title: 'Плита +20 мм', sloped: 1, slope: 0, zf: 35, X: 160, Y: 114, by: 40, uaX: 114, pwrX: 143, dacX: 33.5, low: 1, panelU: T, rot180: 1,
     panelRear: 1, enc: 1, bosses: [[89.6, 4], [156, 4], [89.6, 110], [156, 110]], bossR: 3.4, pwrRound: 11.5, pwrZ: 12, usbPocket: 1.6 },
   wedge: { title: 'Клин 6°', sloped: 1, slope: 6, zf: 15, X: 160, Y: 114, by: 40, uaX: 124, pwrX: 143, dacX: 93, low: 1, panelU: T, rot180: 1,
@@ -326,7 +327,7 @@ const BOXV = {
 // панель Guition: 86 x 86 с почти прямыми углами R2, глубина с компонентами на обороте (оценка)
 const GP = { S: 86, R: 2, ACT: 71.8, PD: 12, H1: 15 }, CUBE_FR = 3;
 // Каркас плиты: листовые стенки зажаты между направляющими крышки и основания.
-const FRAME = { M: 3, SKIN: 3, CLEAR: .3, GUIDE: 1.6, DEPTH: 4, RAIL: 12, POST: 9, DOWEL: 3 };
+const FRAME = { M: 3, SKIN: 3, CLEAR: .3, GUIDE: 1.6, DEPTH: 4, RAIL: 12, POST: 9 };
 // съёмная вставка справа (плита и клин): проём в крышке, x и y внутри корпуса
 const INS = { X0: 94, X1: 152, Y0: 8, Y1: 106, P: 14, CX: [102, 116, 130, 144],
   TY: 97 };
@@ -394,9 +395,10 @@ function buildScene(form, vk, ins = 'blank') {
     литьё штекера 12.8x7.2, у внутренней грани остаётся 0.7 мм с окном 9.4x3.8. Иначе штекер не дойдёт до упора через 2.5 мм стенки.`;
 
   // ===== дно, ножки, стойки =====
-  const floorInfo = fc.frame ? `<b>PETG</b>, рамка ${T} мм с монтажной полкой и двумя рёбрами под электронику.
+  const floorInfo = fc.frame ? `<b>PETG</b>, рамка ${T} мм с монтажной полкой, двумя рёбрами под электронику
+    и дном 1.5 мм по вырезу, снаружи заподлицо: мелочь не проваливается, а рамка остаётся лёгкой.
     Восемь направляющих ${FRAME.GUIDE} x ${FRAME.DEPTH} мм образуют пазы: ${f1(FRAME.SKIN + 2 * FRAME.CLEAR)} мм под боковые и переднюю стенки,
-    ${f1(T + 2 * FRAME.CLEAR)} мм под заднюю панель. Сплошного дна нет.` : shellInfo;
+    ${f1(T + 2 * FRAME.CLEAR)} мм под заднюю панель.` : shellInfo;
   const floor = P(fc.frame ? 'Нижний каркас' : 'Дно', floorInfo, [0, 0, -40]);
   const floorPoly = fc.frame ? rrect(-T - fm, -T - fm, X + T + fm, Y + T + fm, 0)
     : SL ? rrect(-T, -T, X + T, Y + T, 1.2, 3) : form === 'cube' ? rrectRear(-T, -T, X + T, Y, RC) : rrect(-T, -T, X + T, Y + T, RC, 8);
@@ -616,7 +618,7 @@ function buildScene(form, vk, ins = 'blank') {
     extrude(pwr.g(MAT.dark), FY(-T - 1.5), stad(pwrX, pwrZ, 8.1, 2.5), [], 8.5);
     box(pwr.g(MAT.chip), pwrX - 3.3, -T - 1.8, pwrZ - .35, pwrX + 3.3, 4.5, pwrZ + .35);
     holes.rear.push({ a: pwrX, b: pwrZ, inner: circ(0, 0, fc.pwrRound / 2, 32), name: 'PWR 5V (USB-C M11)', cut: `⌀${f1(fc.pwrRound)}` });
-    labels.push({ t: '5V USB-C M11', p: [pwrX, -T, pwrZ + fc.pwrRound / 2 + 4.5], part: pwr });
+    labels.push({ t: '5V USB-C M11', p: [pwrX, -T, fc.frame ? pwrZ - fc.pwrRound / 2 - 4.5 : pwrZ + fc.pwrRound / 2 + 4.5], part: pwr });
   } else {
     for (const x of [pwrX - 5, pwrX + 5]) cylZ(pwr.g(MAT.brass), x, 12, 0, ZC0, 1.8, 6);
     box(pwr.g(MAT.greenPcb), pwrX - 7, .5, ZC0, pwrX + 7, 14.5, ZC1);
@@ -637,11 +639,24 @@ function buildScene(form, vk, ins = 'blank') {
     tube(comExt.g(MAT.dark), catmull([[bx + L + .4, comY, usbZ], [X - 2, comY, usbZ], [X - 2, 30, 4], [comX + 8, 22, 4], [comX, 8, usbZ]], 10), 1.8, 10);
     usbcHole('rear', comX, usbZ); holes.rear[holes.rear.length - 1].name = 'COM (USB-C)'; holes.rear[holes.rear.length - 1].cut = '9.4 x 3.8, карман 12.8 x 7.2 x 1.8';
     labels.push({ t: 'COM USB-C', p: [comX, -T, usbZ + 4.9], part: comExt, c2: 1 });
-    const switchX = 73, switchZ = 24;
-    const powerSwitch = P('Кнопка включения KCD11', `Круглая KCD11 с кольцом подсветки, отверстие ⌀12.2 мм. Размыкает плюсовой провод от USB-C 5V к шине носителя; подсветка запитана после контактов кнопки.`, [0, -30, 18], 'in');
+    const switchX = pwrX, switchZ = 24.5;
+    const powerSwitch = P('Кнопка включения KCD11', `Круглая KCD11 с кольцом подсветки, отверстие ⌀12.2 мм, стоит прямо над входом 5V. Внутри кольца клавиша-коромысло с метками I/O, верхняя половина выступает. Размыкает плюсовой провод от USB-C 5V к шине носителя; подсветка запитана после контактов кнопки.`, [0, -30, 18], 'in');
     cylY(powerSwitch.g(MAT.panelShell), switchX, switchZ, -T, 12, 5.8, 28);
     extrude(powerSwitch.g(MAT.panelShell), FY(-T - 2.2), circ(switchX, switchZ, 7.2, 32), [circ(switchX, switchZ, 6.1, 32)], 2.2);
     extrude(powerSwitch.g(MAT.pipe), FY(-T - 2.25), circ(switchX, switchZ, 6, 32), [circ(switchX, switchZ, 5.2, 32)], .3);
+    const halfDisc = (cx, cz, r, n, up) => {
+      const p = [];
+      for (let i = 0; i <= n; i++) {
+        const a = (up ? 0 : Math.PI) + Math.PI * i / n;
+        p.push([cx + r * Math.cos(a), cz + r * Math.sin(a)]);
+      }
+      return p;
+    };
+    cylY(powerSwitch.g(MAT.dark), switchX, switchZ, -T - 2.2, -T + .1, 5.2, 32);
+    extrude(powerSwitch.g(MAT.dark), FY(-T - 2.6), halfDisc(switchX, switchZ + .07, 5.05, 24, true), [], .4);
+    extrude(powerSwitch.g(MAT.dark), FY(-T - 2.38), halfDisc(switchX, switchZ - .07, 5.05, 24, false), [], .4);
+    box(powerSwitch.g(MAT.white), switchX - .5, -T - 2.66, switchZ + 1.5, switchX + .5, -T - 2.6, switchZ + 3.1);
+    extrude(powerSwitch.g(MAT.white), FY(-T - 2.44), circ(switchX, switchZ - 2.4, 1.15, 20), [circ(switchX, switchZ - 2.4, .55, 20)], .06);
     holes.rear.push({ a: switchX, b: switchZ, inner: circ(0, 0, 6.1, 32), name: 'Включение KCD11', cut: '⌀12.2' });
     labels.push({ t: 'POWER KCD11', p: [switchX, -T, switchZ + 10], part: powerSwitch, c2: 1 });
   } else {
@@ -678,11 +693,19 @@ function buildScene(form, vk, ins = 'blank') {
   const wallGuides = (part, material, z0, onLid = false) => {
     const off = FRAME.SKIN / 2 + FRAME.CLEAR + FRAME.GUIDE / 2;
     const rearOff = T / 2 + FRAME.CLEAR + FRAME.GUIDE / 2;
+    const span = X + 2 * T - 2 * FRAME.SKIN - 2 * (FRAME.POST + 1);
     const strips = [];
     for (const cx of [-T + FRAME.SKIN / 2, X + T - FRAME.SKIN / 2]) for (const sg of [-1, 1])
       strips.push([cx + sg * off, Y / 2, FRAME.GUIDE, Y - 2 * (FRAME.POST + 1)]);
-    for (const [cy, d] of [[-T / 2, rearOff], [Y + FRAME.SKIN / 2, off]]) for (const sg of [-1, 1])
-      strips.push([X / 2, cy + sg * d, X + 2 * T - 2 * FRAME.SKIN - 2 * (FRAME.POST + 1), FRAME.GUIDE]);
+    // вырез под фланцы 5V и KCD11: задние направляющие не заходят на колонку входа питания
+    for (const cy of [-T / 2 + rearOff, -T / 2 - rearOff]) {
+      let segs = [[X / 2 - span / 2, X / 2 + span / 2]];
+      for (const [c0, c1] of [[pwrX - 8.5, pwrX + 8.5]])
+        segs = segs.flatMap(([a, b]) => c1 <= a || c0 >= b ? [[a, b]] : [[a, c0], [c1, b]].filter(([p, q]) => q > p));
+      for (const [a, b] of segs) strips.push([(a + b) / 2, cy, b - a, FRAME.GUIDE]);
+    }
+    for (const sg of [-1, 1])
+      strips.push([X / 2, Y + FRAME.SKIN / 2 + sg * off, span, FRAME.GUIDE]);
     const GF = onLid ? { o: [-T - fm, Y + T + fm, z0], u: AX, v: [0, -1, 0], w: AZ } : null;
     for (const [cx, cy, w, h] of strips) {
       if (!GF) box(part.g(material), cx - w / 2, cy - h / 2, z0, cx + w / 2, cy + h / 2, z0 + FRAME.DEPTH);
@@ -711,17 +734,17 @@ function buildScene(form, vk, ins = 'blank') {
     foamWall('Стенка из листа — передняя', FF(0), rect2(X / 2, wallH / 2, X + 2 * T - 2 * FRAME.SKIN, wallH), [0, 40, 0]);
     wallGuides(floor, MAT.shell, 0);
     const mounts = [
-      [-5.5, -5.5, 3.5, 3.5, [-3.75, -3.75], [-1.4, -1.4]],
-      [156.5, -5.5, 165.5, 3.5, [163.75, -3.75], [161.4, -1.4]],
-      [-5.5, 110.5, 3.5, 119.5, [-3.75, 117.75], [-1.4, 115.4]],
-      [156.5, 110.5, 165.5, 119.5, [163.75, 117.75], [161.4, 115.4]],
+      [-5.5, -5.5, 3.5, 3.5, [-1.4, -1.4]],
+      [156.5, -5.5, 165.5, 3.5, [161.4, -1.4]],
+      [-5.5, 110.5, 3.5, 119.5, [-1.4, 115.4]],
+      [156.5, 110.5, 165.5, 119.5, [161.4, 115.4]],
     ];
-    const postProfile = [[0, 0], [9, 0], [9, 2.7], [6, 2.7], [6, 5.8], [2.7, 5.8], [2.7, 9], [0, 9]];
-    mounts.forEach(([x0, y0, x1, y1, dowel, screw], i) => {
-      const post = P(`Стойка ${i + 1}`, `PETG, высота ${f1(wallH)} мм от каркаса до крышки. Открытые пазы под лист ${FRAME.SKIN} мм и панель ${T} мм. Винт M3 снизу и винт M3 сверху, направляющий штифт ⌀${FRAME.DOWEL}.`, [i % 2 ? 40 : -40, i > 1 ? 40 : -40, 0]);
+    const postProfile = [[0, 0], [9, 0], [9, 2.7], [7.1, 2.7], [7.1, 7.1], [2.7, 7.1], [2.7, 9], [0, 9]];
+    mounts.forEach(([x0, y0, x1, y1, screw], i) => {
+      const post = P(`Стойка ${i + 1}`, `PETG, высота ${f1(wallH)} мм от каркаса до крышки. Открытые пазы под лист ${FRAME.SKIN} мм и панель ${T} мм. Сквозное отверстие Ø2.5 под M3: винт M3 снизу в каркас и винт M3 сверху в крышку; внутренний угол расширен, чтобы у винта были стенки не тоньше 1.5 мм.`, [i % 2 ? 40 : -40, i > 1 ? 40 : -40, 0]);
       const outline = ccw(postProfile.map(([x, y]) => [i % 2 ? x1 - x : x0 + x, i > 1 ? y1 - y : y0 + y]));
-      extrude(post.g(MAT.shell), FZ(0), outline, [circ(...dowel, FRAME.DOWEL / 2, 20), circ(...screw, 1.5, 20)], wallH);
-      frameMounts.push([...dowel, FRAME.DOWEL / 2], [...screw, 1.7]);
+      extrude(post.g(MAT.shell), FZ(0), outline, [circ(...screw, 1.25, 20)], wallH);
+      frameMounts.push([...screw, 1.7]);
     });
   } else if (SL) {
     // острые рёбра: боковины на всю глубину с наклонным верхом, задняя и передняя между ними
@@ -1104,6 +1127,10 @@ function buildScene(form, vk, ins = 'blank') {
     const inner = rrect(-T - fm + FRAME.RAIL, -T - fm + FRAME.RAIL, X + T + fm - FRAME.RAIL, Y + T + fm - FRAME.RAIL, 1.2, 3);
     const mountHoles = frameMounts.filter(([x, y]) => x >= -T - fm && x <= X + T + fm && y >= -T - fm && y <= Y + T + fm).map(([x, y, r]) => circ(x, y, r, 20));
     extrude(floor.g(MAT.shell), FZ(-T), floorPoly, [inner, ...mountHoles], T);
+    // тонкое дно 1.5 мм по всему вырезу, заподлицо снаружи: ничего не проваливается, но рамка остаётся лёгкой
+    const skin = rrect(-T - fm + FRAME.RAIL - .6, -T - fm + FRAME.RAIL - .6,
+      X + T + fm - FRAME.RAIL + .6, Y + T + fm - FRAME.RAIL + .6, 1.2, 3);
+    extrude(floor.g(MAT.shell), FZ(-T), skin, [], 1.5);
     const deck = rect2(X / 2, (-T + 35) / 2, X + 2 * T - 2 * FRAME.RAIL, 35 + T);
     const deckHoles = [];
     const pocket = floorPocket && floorPocket[4] ? rect2((floorPocket[0] + floorPocket[2]) / 2, (floorPocket[1] + floorPocket[3]) / 2,
@@ -1140,7 +1167,7 @@ function buildScene(form, vk, ins = 'blank') {
   table.push(['Внутри', `${X} x ${Y} x ${f1(SL ? zIn(Y) : fc.H)}${SL && fc.slope ? '…' + f1(zIn(-T)) : ''}`, 'Ш x Г x В']);
   if (fc.frame) {
     table.push(['Детали в 3MF', 'Цельные каркас, крышка, зад + 4 стойки', 'листовые стенки не печатаются']);
-    table.push(['Крепёж стоек', '8 винтов M3 + 4 штифта ⌀3', 'стойки во всю высоту, крышка притягивается к ним четырьмя винтами']);
+    table.push(['Крепёж стоек', '8 винтов M3', '4 снизу в каркас, 4 сверху в крышку; стойки во всю высоту']);
   }
   if (['plate', 'pult', 'pultLid'].includes(form)) {
     table.push(['Разделение в 3MF', '2 половины корпуса + 2 крышки', `каждая ${f1(outW / 2)} мм вширину, плоский шов посередине`]);
@@ -1517,6 +1544,58 @@ function make3mf(sc) {
     ['3D/3dmodel.model', enc.encode(model)],
   ]);
 }
+// ---------- STL по деталям ----------
+// Те же печатные объекты, что в 3MF, но бинарным STL по файлу на элемент (внутри zip: отдельные файлы удобнее пачки автозагрузок).
+const STL_SLUG = {
+  'Корпус': 'body', 'Каркас': 'frame', 'Крышка': 'lid', 'Наклонная крышка': 'lid-sloped',
+  'Задняя панель': 'rear-panel', 'Рамка-переходник': 'adapter-frame',
+  'Вставка: глухая': 'insert-blank', 'Вставка: тач-кнопки TTP223': 'insert-touch',
+  'Вставка: кнопки 2x4': 'insert-buttons', 'Вставка: матрица 4x4': 'insert-matrix',
+  'Вставка: матрица 4x4 + тач': 'insert-matrix-touch',
+};
+const STL_TRANSLIT = {
+  а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l',
+  м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh',
+  щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya',
+};
+// имя печатного объекта -> ASCII-слаг файла; половины плиты и пульта получают суффикс -left / -right
+function stlSlug(name) {
+  const half = / \u2014 (левая|правая) половина$/.exec(name);
+  const base = half ? name.slice(0, half.index) : name;
+  const side = !half ? '' : half[1] === 'левая' ? '-left' : '-right';
+  let slug = STL_SLUG[base];
+  if (!slug) { const m = /^Стойка (\d+)$/.exec(base); if (m) slug = 'post-' + m[1]; }
+  if (!slug) slug = base.toLowerCase().split('').map(ch => STL_TRANSLIT[ch] !== undefined ? STL_TRANSLIT[ch] : ch).join('');
+  return slug.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') + side;
+}
+function stlName(name, i) { return String(i + 1).padStart(2, '0') + '-' + stlSlug(name) + '.stl'; }
+const stlZipName = sc => `esposc-${sc.form}${sc.form === 'box' ? '-' + sc.vk : ''}${sc.ins ? '-' + sc.ins : ''}-stl.zip`;
+// бинарный STL: заголовок 80 Б, число треугольников, на грань нормаль, три вершины и атрибут; деталь к началу координат
+function stlBinary(obj) {
+  const n = obj.tris.length, buf = new ArrayBuffer(84 + 50 * n), dv = new DataView(buf), u8 = new Uint8Array(buf);
+  u8.set(new TextEncoder().encode('esposc ' + obj.name).subarray(0, 80), 0);
+  dv.setUint32(80, n, true);
+  const mn = [0, 1, 2].map(k => { let m = Infinity; for (const v of obj.verts) if (v[k] < m) m = v[k]; return m; });
+  let o = 84;
+  for (const t of obj.tris) {
+    const p = t.map(i => [obj.verts[i][0] - mn[0], obj.verts[i][1] - mn[1], obj.verts[i][2] - mn[2]]);
+    const nr = crs(sub(p[1], p[0]), sub(p[2], p[0])), l = Math.hypot(nr[0], nr[1], nr[2]) || 1;
+    dv.setFloat32(o, nr[0] / l, true); dv.setFloat32(o + 4, nr[1] / l, true); dv.setFloat32(o + 8, nr[2] / l, true); o += 12;
+    for (const q of p) { dv.setFloat32(o, q[0], true); dv.setFloat32(o + 4, q[1], true); dv.setFloat32(o + 8, q[2], true); o += 12; }
+    dv.setUint16(o, 0, true); o += 2;
+  }
+  return u8;
+}
+function makeStlZip(sc) {
+  const used = new Set();
+  const files = printModel(sc).objects.map((o, i) => {
+    let name = stlName(o.name, i);
+    while (used.has(name)) name = name.replace(/\.stl$/, `-${i + 1}.stl`);
+    used.add(name);
+    return [name, stlBinary(o)];
+  });
+  return zipStore(files);
+}
 function logoTex() {
   return canvasTex(40, 9, 20, (c, w, h) => {
     c.fillStyle = 'rgba(255,181,71,.9)'; c.font = '700 6px system-ui, sans-serif'; c.textBaseline = 'middle'; c.fillText('esposc', 0, h / 2);
@@ -1820,6 +1899,12 @@ document.getElementById('printBtn').onclick = () => {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([make3mf(S)], { type: 'model/3mf' }));
   a.download = `esposc-${S.form}${S.form === 'box' ? '-' + S.vk : ''}${S.ins ? '-' + S.ins : ''}.3mf`;
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+document.getElementById('stlBtn').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([makeStlZip(S)], { type: 'application/zip' }));
+  a.download = stlZipName(S);
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
 seg('segLid', v => { lidState = +v; });

@@ -1,0 +1,217 @@
+BeginElementMap v1
+3 PostfixCount 46
+Edge
+Face
+Vertex
+;:G2;CMN;:M;MIR
+;:G;CMN;:M;MIR
+;:M;CMN;:M;MIR
+;:M;MIR
+;D18ad;:M;MIR
+;Da89;:M;MIR
+;D1209;:M;MIR
+;D11b2;:M;MIR
+;:M(Edge75);RFI;:M;MIR
+;:M(Edge76);RFI;:M;MIR
+;:M(Edge77);RFI;:M;MIR
+;:M(Edge78);RFI;:M;MIR
+;:M;RFI;:M;MIR
+;:M;RFI;:U2;RFI;:M;MIR
+;:M(Face28);RFI;:M;MIR
+;:M(Face29);RFI;:M;MIR
+;:M(Face30);RFI;:M;MIR
+;:M(Face31);RFI;:M;MIR
+;:M(Face4);RFI;:G2;CMN;:L(Face4;:G;RFI;:G2;CMN|Face5;:G;RFI;:G2;CMN|Face21;:M(Face6);RFI;:G2;CMN);CMN;:M;MIR
+;:M(Face4);RFI;:G2;CMN;:M;MIR
+;:M(Face4);RFI;:G;CMN;:L(Face4;:G;RFI;:G;CMN|Face5;:G;RFI;:G;CMN|Face21;:M(Face6);RFI;:G;CMN);CMN;:M;MIR
+;:M(Face4);RFI;:G;CMN;:M;MIR
+;:M(Face4);RFI;:M;CMN;:M;MIR
+;:M(Face6);RFI;:G2;CMN;:M;MIR
+;:M(Face6);RFI;:G;CMN;:M;MIR
+;:M(Face6);RFI;:M;CMN;:M;MIR
+;:G;RFI;:G2;CMN;:M;MIR
+;:G;RFI;:G;CMN;:M;MIR
+;:G;RFI;:M;CMN;:M;MIR
+;:G;RFI;:U2;RFI;:L(Face4;:G;RFI;:U2;RFI;:U;RFI;:L(Face5;:G;RFI;:U2;RFI;:U;RFI);RFI|Face5;:G;RFI;:U2;RFI);RFI;:M;MIR
+;:G;RFI;:U2;RFI;:M;MIR
+;:G;RFI;:U2;RFI;:U;RFI;:L(Face5;:G;RFI;:U2;RFI;:U;RFI);RFI;:M;MIR
+;:G;RFI;:U2;RFI;:U;RFI;:M;MIR
+;:G;RFI;:U3;RFI;:L(Face4;:G;RFI;:U3;RFI;:U;RFI;:L(Face5;:G;RFI;:U3;RFI;:U;RFI);RFI|Face5;:G;RFI;:U3;RFI);RFI;:M;MIR
+;:G;RFI;:U3;RFI;:M;MIR
+;:G;RFI;:U3;RFI;:U;RFI;:L(Face5;:G;RFI;:U3;RFI;:U;RFI);RFI;:M;MIR
+;:G;RFI;:U3;RFI;:U;RFI;:M;MIR
+;:G;RFI;:U;RFI;:M;MIR
+;:G;RFI;:U;RFI;:U;RFI;:M;MIR
+;D187a;:M;MIR
+;D1fba;:M;MIR
+;D347;:M;MIR
+;D1218;:M;MIR
+
+MapCount 2
+
+ElementMap 1 4 3
+
+Edge
+
+ChildCount 0
+
+NameCount 58
+0
+:2.4.1f 0
+:1.b.6 0
+:2.4.1e 0
+:1.3.6 0
+:2.4.29 0
+:2.4.22 0
+:1.e.8 0
+:1.11.b 0
+:1.f.9 0
+:1.10.a 0
+:1.12.7 0
+:1.15.7 0
+:1.13.7 0
+:1.14.7 0
+:2.4.26 0
+:2.15.1c 0
+:2.5.1f 0
+:2.1.19 0
+:1.17.6 0
+:2.15.1b 0
+:2.5.1e 0
+:2.1.17 0
+:1.4.6 0
+:2.a.11 0
+:2.5.29 0
+:2.4.23 0
+:2.5.22 0
+:1.43.7 0
+:1.44.7 0
+:1.45.7 0
+:1.48.7 0
+:1.4a.7 0
+:1.46.7 0
+:1.47.7 0
+:1.49.7 0
+:1.37.c 0
+:1.38.d 0
+:1.1e.7 0
+:1.3c.f 0
+:1.21.7 0
+:1.3a.e 0
+:1.1f.7 0
+:1.20.7 0
+:2.4.27 0
+:2.5.26 0
+:1.1a.7 0
+:1.1d.7 0
+:1.1b.7 0
+:1.1c.7 0
+:1.e.7 0
+:1.11.7 0
+:1.f.7 0
+:1.10.7 0
+:1.25.7 0
+:1.26.7 0
+:1.28.7 0
+:1.27.7 0
+
+Face
+
+ChildCount 0
+
+NameCount 23
+0
+:2.4.20 0
+:2.1.18 0
+:2.15.1d 0
+:2.1.16 0
+:2.1.1a 0
+:2.a.10 0
+:2.4.21 0
+:2.18.7 0
+:2.1b.7 0
+:2.19.7 0
+:2.1a.7 0
+:2.10.12 0
+:2.13.15 0
+:2.11.13 0
+:2.12.14 0
+:2.4.25 0
+:2.5.20 0
+:2.21.7 0
+:2.9.7 0
+:2.c.7 0
+:2.a.7 0
+:2.b.7 0
+
+Vertex
+
+ChildCount 0
+
+NameCount 39
+0
+:1.3.5 0
+:1.b.5 0
+:1.b.4 0
+:1.3.4 0
+:2.4.2a 0
+:2.4.24 0
+:3.b.2b 0
+:3.c.2c 0
+:3.e.2e 0
+:3.d.2d 0
+:3.f.7 0
+:3.10.7 0
+:3.12.7 0
+:3.11.7 0
+:2.4.28 0
+:1.17.5 0
+:1.4.5 0
+:1.17.4 0
+:1.4.4 0
+:2.5.2a 0
+:2.5.24 0
+:3.2e.7 0
+:3.2f.7 0
+:3.31.7 0
+:3.30.7 0
+:3.1a.7 0
+:3.1b.7 0
+:3.1d.7 0
+:3.1c.7 0
+:2.5.28 0
+:3.16.7 0
+:3.17.7 0
+:3.19.7 0
+:3.18.7 0
+:3.b.7 0
+:3.c.7 0
+:3.e.7 0
+:3.d.7 0
+
+EndMap
+
+ElementMap 2 3 3
+
+Edge
+
+ChildCount 1
+1 0 57 4604 1 ;:H,E;:H11fc:5,E 0
+
+NameCount 0
+
+Face
+
+ChildCount 1
+1 0 22 4604 1 ;:H,F;:H11fc:5,F 0
+
+NameCount 0
+
+Vertex
+
+ChildCount 1
+1 0 38 4604 1 ;:H,V;:H11fc:5,V 0
+
+NameCount 0
+
+EndMap

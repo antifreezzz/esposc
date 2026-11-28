@@ -1,0 +1,8 @@
+# Флэш 16 МБ на Guition ESP32-S3-4848S040. pstore остаётся на 0x310000: патчи и проекты сохраняются.
+# Name,    Type, SubType, Offset,   Size
+nvs,       data, nvs,     0x9000,   0x6000
+phy_init,  data, phy,     0xf000,   0x1000
+ota_0,     app,  ota_0,   0x10000,  0x300000
+pstore,    data, 0x41,    0x310000, 0x400000
+otadata,   data, ota,     0x710000, 0x2000
+ota_1,     app,  ota_1,   0x720000, 0x300000

@@ -5,6 +5,8 @@
 #include "pl_mix.h"
 #include "pl_proto.h"
 
+_Static_assert(ACID_LINK_PAGES == PL_VIEW_PAGES, "view pages match between synth and panel");
+
 #define POS_NONE 0xFF
 #define TYPE_ENC 1 // энкодер 2 на страницах синтов - тип синтеза
 #define PAGE_SYNTH1 6
@@ -27,7 +29,7 @@ void acid_link_init(acid_link_t *l)
     l->seq = NULL;
     l->hold_synth = l->hold_pat = 0;
     l->hold_step = -1;
-    l->lock_pend = 0;
+    l->lock_head = l->lock_n = l->seq_save = 0;
 }
 
 void acid_link_use_custom(acid_link_t *l, acid_custom_t *c)
@@ -60,16 +62,25 @@ void acid_link_seq_hold(acid_link_t *l, int synth, int pat, int step)
 
 int acid_link_lock_take(acid_link_t *l, uint8_t *synth, uint8_t *pat, uint8_t *step, uint8_t *enc, uint8_t *val)
 {
-    if (!l->lock_pend) {
+    if (!l->lock_n) {
         return 0;
     }
-    l->lock_pend = 0;
-    if (synth) *synth = l->lock_synth;
-    if (pat) *pat = l->lock_pat;
-    if (step) *step = l->lock_step;
-    if (enc) *enc = l->lock_enc;
-    if (val) *val = l->lock_val;
+    acid_link_lock_ev_t ev = l->lock_q[l->lock_head];
+    l->lock_head = (uint8_t)((l->lock_head + 1) % ACID_LINK_LOCKS);
+    l->lock_n--;
+    if (synth) *synth = ev.synth;
+    if (pat) *pat = ev.pat;
+    if (step) *step = ev.step;
+    if (enc) *enc = ev.enc;
+    if (val) *val = ev.val;
     return 1;
+}
+
+int acid_link_take_seq_save(acid_link_t *l)
+{
+    int r = l->seq_save;
+    l->seq_save = 0;
+    return r;
 }
 
 int acid_link_take(acid_link_t *l, acid_link_ev_t *out)
@@ -156,7 +167,7 @@ static int knob_of(const acid_link_t *l, const acid_synth_t *s, int page, int en
     if (page >= ACID_USER_FIRST) {
         return acid_custom_value(l->custom, s, page - ACID_USER_FIRST, enc);
     }
-    return acid_synth_knob(s, page, enc);
+    return acid_synth_user_knob(s, page, enc);
 }
 
 static int report(const acid_link_t *l, const acid_synth_t *s, int page, int enc, int src, acid_link_ev_t *out)
@@ -240,18 +251,23 @@ int acid_link_step(acid_link_t *l, acid_synth_t *s, acid_link_ev_t *out)
 // (позиция BSP - энкодера слота).
 static int mix_midi(acid_link_t *l, acid_synth_t *s, int enc, int v, int src, acid_link_ev_t *out)
 {
-    int k = l->mix == PL_PAGE_MIX_SYN1 + 1; // у ударки типы не важны
-    int page, tenc, prev = l->bsp_pos[enc];
+    int page, tenc, prev = l->bsp_pos[enc], type = 0, route = 0;
     if (src == ACID_SRC_BSP) {
         l->bsp_pos[enc] = (uint8_t)v;
     }
-    if (!pl_mix_target(l->mix, enc, acid_synth_knob(s, PAGE_SYNTH1 + k, TYPE_ENC),
-                       acid_synth_knob(s, ACID_PAGE_LAYER1 + k, TYPE_ENC), &page, &tenc)) {
+    if (l->mix == PL_PAGE_MIX_V1 || l->mix == PL_PAGE_MIX_V2) {
+        type = acid_synth_knob(s, PAGE_SYNTH1 + (l->mix - PL_PAGE_MIX_V1), TYPE_ENC);
+    } else if (l->mix == PL_PAGE_MIX_V3 || l->mix == PL_PAGE_MIX_V4) {
+        int idx = l->mix - PL_PAGE_MIX_V3;
+        type = acid_synth_knob(s, ACID_PAGE_LAYER1 + idx, TYPE_ENC);
+        route = acid_synth_route(s, idx);
+    }
+    if (!pl_mix_target_route(l->mix, enc, type, route, &page, &tenc)) {
         return 0;
     }
     int go = 1;
     if (src == ACID_SRC_BSP && l->held[page][tenc]) {
-        int target = acid_synth_knob(s, page, tenc);
+        int target = acid_synth_user_knob(s, page, tenc);
         go = prev != POS_NONE && (prev - target) * (v - target) <= 0; // дошёл до значения ручки
         l->held[page][tenc] = (uint8_t)!go;
     }
@@ -276,15 +292,35 @@ int acid_link_midi(acid_link_t *l, acid_synth_t *s, const acid_midi_event_t *ev,
         return report(l, s, ev->ch, ev->d1, src, out); // панели - как поворот ручки на её странице
     }
     if (src == ACID_SRC_BSP && ev->type == ACID_MIDI_CC && enc >= 2 && l->hold_step >= 0 && l->seq) {
-        if (acid_seq_set_lock(l->seq, l->hold_synth, l->hold_pat, l->hold_step, enc, ev->d2)) {
-            l->lock_pend = 1;
-            l->lock_synth = l->hold_synth;
-            l->lock_pat = l->hold_pat;
-            l->lock_step = l->hold_step;
-            l->lock_enc = (uint8_t)enc;
-            l->lock_val = ev->d2;
+        int tpage = l->hold_synth < 2 ? PAGE_SYNTH1 + l->hold_synth : ACID_PAGE_LAYER1 + l->hold_synth - 2;
+        l->bsp_pos[enc] = ev->d2;
+        if (ev->d2 != acid_synth_user_knob(s, tpage, enc)) {
+            l->held[tpage][enc] = 1; // ручка на BSP ушла от базы: ждём подхвата после выхода из шага
         }
-        return 0;
+        if (acid_seq_set_lock(l->seq, l->hold_synth, l->hold_pat, l->hold_step, enc, ev->d2)) {
+            l->seq_save = 1;
+            acid_link_lock_ev_t item = {l->hold_synth, l->hold_pat, (uint8_t)l->hold_step, (uint8_t)enc, ev->d2};
+            int found = -1;
+            for (int i = 0; i < l->lock_n; i++) {
+                int idx = (l->lock_head + i) % ACID_LINK_LOCKS;
+                const acid_link_lock_ev_t *q = &l->lock_q[idx];
+                if (q->synth == item.synth && q->pat == item.pat && q->step == item.step && q->enc == item.enc) {
+                    found = idx;
+                    break;
+                }
+            }
+            if (found >= 0) {
+                l->lock_q[found].val = item.val;
+            } else {
+                if (l->lock_n == ACID_LINK_LOCKS) {
+                    l->lock_head = (uint8_t)((l->lock_head + 1) % ACID_LINK_LOCKS);
+                    l->lock_n--;
+                }
+                l->lock_q[(l->lock_head + l->lock_n) % ACID_LINK_LOCKS] = item;
+                l->lock_n++;
+            }
+        }
+        return report(l, s, tpage, enc, ACID_SRC_PANEL, out);
     }
     if (enc < 0) {
         acid_synth_midi(s, ev);
@@ -296,12 +332,14 @@ int acid_link_midi(acid_link_t *l, acid_synth_t *s, const acid_midi_event_t *ev,
         if (is_mod(l, p)) {
             l->user = l->mix = -1;
             l->mod_page = p - ACID_PAGE_MOD1;
+            if (src == ACID_SRC_BSP) l->hold_step = -1;
             *out = (acid_link_ev_t){.page = (uint8_t)p, .enc = 0, .value = (uint8_t)p, .src = (uint8_t)src};
             return 1;
         }
         if (is_user(l, p)) {
             l->mix = l->mod_page = -1;
             l->user = p - ACID_USER_FIRST; // синт её проигнорировал, штатная s->page прежняя
+            if (src == ACID_SRC_BSP) l->hold_step = -1;
             *out = (acid_link_ev_t){.page = (uint8_t)p, .enc = 0, .value = (uint8_t)p, .src = (uint8_t)src};
             return 1;
         }
@@ -309,6 +347,7 @@ int acid_link_midi(acid_link_t *l, acid_synth_t *s, const acid_midi_event_t *ev,
             return 0; // не страница: синт её проигнорировал, экран не дёргаем
         }
         l->user = l->mix = l->mod_page = -1;
+        if (src == ACID_SRC_BSP) l->hold_step = -1;
         *out = (acid_link_ev_t){.page = (uint8_t)s->page, .enc = 0, .value = (uint8_t)s->page, .src = (uint8_t)src};
         return 1;
     }

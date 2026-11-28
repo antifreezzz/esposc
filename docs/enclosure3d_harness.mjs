@@ -58,7 +58,7 @@ const runCheck = file => {
 };
 
 let fail = 0;
-for (const f of ['enclosure3d_check.js', 'enclosure3d_print_check.js']) {
+for (const f of ['enclosure3d_check.js', 'enclosure3d_print_check.js', 'enclosure3d_stl_check.js']) {
   const bad = runCheck(f);
   console.log(`\n=== ${f}: ${bad.length ? bad.length + ' провалов' : 'всё хорошо'}`);
   for (const b of bad) { console.log('  ✗ ' + b); fail++; }

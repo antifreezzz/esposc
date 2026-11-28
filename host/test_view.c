@@ -39,7 +39,7 @@ TEST(test_reverb_cell)
     m.reverb[1] = 33;
     m.reverb_held[1] = 1;
     pl_view_cell(&m, PL_PAGE_REVERB, 1, &c);
-    CHECK(strcmp(c.label, "RVB S1") == 0);
+    CHECK(strcmp(c.label, "RVB V1") == 0);
     CHECK(c.v == 33 && c.lo == 0 && c.hi == 127 && strcmp(c.text, "33") == 0);
     CHECK(c.held == 1 && c.eff == -1 && c.color == pl_knob_color(PL_PAGE_REVERB, 1, m.reverb));
     pl_view_cell(&m, PL_PAGE_REVERB, 7, &c);
@@ -65,17 +65,21 @@ TEST(test_mix_cell_shows_target)
     CHECK(!pl_view_mix(&m, 0, 3, &tp, &te) && !pl_view_mix(&m, PL_USER_FIRST, 1, &tp, &te));
     // TRANS по типу синта: 303 - E10, Plaits - E9, у чашки слота нет
     m.raw[PL_PAGE_SYNTH1][1] = 0;
-    CHECK(pl_view_mix(&m, PL_PAGE_MIX_SYN1, 5, &tp, &te) && tp == PL_PAGE_SYNTH1 && te == 9);
+    CHECK(pl_view_mix(&m, PL_PAGE_MIX_V1, 4, &tp, &te) && tp == PL_PAGE_SYNTH1 && te == 9);
     m.raw[PL_PAGE_SYNTH1][1] = 4;
-    CHECK(pl_view_mix(&m, PL_PAGE_MIX_SYN1, 5, &tp, &te) && te == 8);
+    CHECK(pl_view_mix(&m, PL_PAGE_MIX_V1, 4, &tp, &te) && te == 8);
     m.raw[PL_PAGE_SYNTH1][1] = PL_TYPE_PETRI;
-    pl_view_cell(&m, PL_PAGE_MIX_SYN1, 5, &c);
-    CHECK(c.label == NULL && !pl_view_mix(&m, PL_PAGE_MIX_SYN1, 5, &tp, &te));
-    // слой синта 2 выключен: его TRANS пуст
+    pl_view_cell(&m, PL_PAGE_MIX_V1, 4, &c);
+    CHECK(c.label == NULL && !pl_view_mix(&m, PL_PAGE_MIX_V1, 4, &tp, &te));
+    // V4 MIX: у выключенного слоя нет TRANS и перегруза; при активном типе и маршруте в V1 - шина V1.
     m.raw[PL_PAGE_LAYER1 + 1][1] = PL_LAYER_OFF;
-    pl_view_cell(&m, PL_PAGE_MIX_SYN1 + 1, 6, &c);
+    pl_view_cell(&m, PL_PAGE_MIX_V4, 4, &c);
     CHECK(c.label == NULL);
-    pl_view_cell(&m, PL_PAGE_MIX_SYN1, 12, &c);
+    m.raw[PL_PAGE_LAYER1 + 1][1] = 0;
+    m.layer_route[1] = 0; // LAYER V1
+    CHECK(pl_view_mix(&m, PL_PAGE_MIX_V4, 2, &tp, &te) && tp == 0 && te == 13);
+    CHECK(pl_view_mix(&m, PL_PAGE_MIX_V4, 4, &tp, &te) && tp == PL_PAGE_LAYER1 + 1 && te == 9);
+    pl_view_cell(&m, PL_PAGE_MIX_V1, 12, &c);
     CHECK(c.label == NULL); // пустой слот
     pl_view_cell(&m, PL_PAGE_MIX_DRUMS, 5, &c); // крэш: громкость
     pl_view_cell(&m, 2, 1, &t);
@@ -85,11 +89,15 @@ TEST(test_mix_cell_shows_target)
 TEST(test_mix_page_name_and_color)
 {
     CHECK(strcmp(pl_view_page_name(PL_PAGE_MIX_DRUMS), "DRUMS MIX") == 0);
-    CHECK(strcmp(pl_view_page_name(PL_PAGE_MIX_SYN1), "SYNTH 1 MIX") == 0);
-    CHECK(strcmp(pl_view_page_name(PL_PAGE_MIX_SYN1 + 1), "SYNTH 2 MIX") == 0);
+    CHECK(strcmp(pl_view_page_name(PL_PAGE_MIX_V1), "V1 MIX") == 0);
+    CHECK(strcmp(pl_view_page_name(PL_PAGE_MIX_V2), "V2 MIX") == 0);
+    CHECK(strcmp(pl_view_page_name(PL_PAGE_MIX_V3), "V3 MIX") == 0);
+    CHECK(strcmp(pl_view_page_name(PL_PAGE_MIX_V4), "V4 MIX") == 0);
     CHECK(pl_view_page_color(PL_PAGE_MIX_DRUMS) == pl_page_color(1));
-    CHECK(pl_view_page_color(PL_PAGE_MIX_SYN1) == pl_page_color(PL_PAGE_SYNTH1));
-    CHECK(pl_view_page_color(PL_PAGE_MIX_SYN1 + 1) == pl_page_color(PL_PAGE_SYNTH1 + 1));
+    CHECK(pl_view_page_color(PL_PAGE_MIX_V1) == pl_page_color(PL_PAGE_SYNTH1));
+    CHECK(pl_view_page_color(PL_PAGE_MIX_V2) == pl_page_color(PL_PAGE_SYNTH1 + 1));
+    CHECK(pl_view_page_color(PL_PAGE_MIX_V3) == pl_page_color(PL_PAGE_LAYER1));
+    CHECK(pl_view_page_color(PL_PAGE_MIX_V4) == pl_page_color(PL_PAGE_LAYER1 + 1));
 }
 
 TEST(test_alias_cell_shows_target)
@@ -136,10 +144,10 @@ TEST(test_user_cell_source)
     setup();
     m.user_t[0][4][0] = (pl_target_t){6 << 4 | 2, 0, 127};
     pl_view_cell(&m, PL_USER_FIRST, 4, &c);
-    CHECK(c.src && strcmp(c.src, "SYNTH 1") == 0 && c.src_color == pl_page_color(6));
+    CHECK(c.src && strcmp(c.src, "V1") == 0 && c.src_color == pl_page_color(6));
     m.user_t[0][4][1] = (pl_target_t){6 << 4 | 3, 0, 60}; // макро на одной странице
     pl_view_cell(&m, PL_USER_FIRST, 4, &c);
-    CHECK(c.src && strcmp(c.src, "SYNTH 1") == 0 && c.src_color == pl_page_color(6));
+    CHECK(c.src && strcmp(c.src, "V1") == 0 && c.src_color == pl_page_color(6));
     m.user_t[0][4][2] = (pl_target_t){8 << 4 | 3, 0, 60};
     pl_view_cell(&m, PL_USER_FIRST, 4, &c);
     CHECK(c.src && strcmp(c.src, "2 PAGES") == 0);
@@ -163,14 +171,14 @@ TEST(test_target_lookup)
 TEST(test_page_names_and_colors)
 {
     CHECK(strcmp(pl_view_page_name(9), "TONAL") == 0);
-    CHECK(strcmp(pl_view_page_name(10), "LAYER 1") == 0);
-    CHECK(strcmp(pl_view_page_name(11), "LAYER 2") == 0);
+    CHECK(strcmp(pl_view_page_name(10), "V3") == 0);
+    CHECK(strcmp(pl_view_page_name(11), "V4") == 0);
     CHECK(pl_view_page_color(10) == pl_page_color(6) && pl_view_page_color(11) == pl_page_color(7));
-    CHECK(strcmp(pl_view_page_name(PL_USER_FIRST), "USER 1") == 0);
+    CHECK(strcmp(pl_view_page_name(PL_USER_FIRST), "MACRO") == 0);
     CHECK(strcmp(pl_view_page_name(PL_USER_FIRST + 5), "USER 6") == 0);
     CHECK(strcmp(pl_view_page_name(PL_PAGE_MOD1), "MOD 1") == 0); // за вкладками MIX - модуляторы
     CHECK(strcmp(pl_view_page_name(PL_PAGE_PITCH), "PITCH") == 0);
-    CHECK(pl_view_page_name(PL_PAGE_PITCH + 1) == NULL); // за подэкраном PITCH страниц нет
+    CHECK(pl_view_page_name(PL_VIEW_PAGES) == NULL); // за последней страницей ничего нет
     CHECK(pl_view_page_color(3) == pl_page_color(3));
     CHECK(pl_view_page_color(12) != 0);
 }
@@ -220,7 +228,7 @@ TEST(test_pitch_cell)
     CHECK(strcmp(c.label, "TUNING") == 0 && strcmp(c.text, "RAST") == 0);
     CHECK(c.v == 4 && c.lo == 0 && c.hi == 5 && c.held == 1);
     pl_view_cell(&m, PL_PAGE_PITCH, 4, &c);
-    CHECK(strcmp(c.label, "S1 GATE") == 0);
+    CHECK(strcmp(c.label, "V1/3 GAT") == 0);
     pl_view_cell(&m, PL_PAGE_PITCH, 6, &c);
     CHECK(c.label == NULL);
     CHECK(pl_view_page_color(PL_PAGE_PITCH) == pl_page_color(6));

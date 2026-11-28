@@ -26,10 +26,16 @@
 // Встроенные страницы псевдонимов (вкладки MIX инструментов): следом за своими, номера BSP нет.
 #define PL_MIX_PAGES 3
 #define PL_PAGE_MIX_DRUMS (PL_USER_FIRST + PL_USER_PAGES) // 20
-#define PL_PAGE_MIX_SYN1 (PL_PAGE_MIX_DRUMS + 1)          // 21, синт 2 - следом
+#define PL_PAGE_MIX_V1 (PL_PAGE_MIX_DRUMS + 1)            // 21
+#define PL_PAGE_MIX_V2 (PL_PAGE_MIX_V1 + 1)               // 22
+#define PL_PAGE_MIX_SYN1 PL_PAGE_MIX_V1
 // Модуляторы: страницы 23..26 внутри, на BSP 19..22.
 #define PL_MOD_PAGES 4
 #define PL_PAGE_MOD1 (PL_PAGE_MIX_DRUMS + PL_MIX_PAGES) // 23
+// Вкладки MIX для V3 и V4: за подэкраном PITCH (28), номера BSP нет.
+#define PL_PAGE_MIX_V3 (PL_PAGE_PITCH + 1)                // 29
+#define PL_PAGE_MIX_V4 (PL_PAGE_MIX_V3 + 1)               // 30
+#define PL_VIEW_PAGES (PL_PAGE_MIX_V4 + 1)                // 31
 #define PL_BSP_MOD_FIRST 19
 #define PL_MOD_TARGETS 4
 // Кадр PL_MOD_POS: выходы модуляторов и следом место каждого в периоде - у LFO фаза 0..255, у огибающей
@@ -81,7 +87,30 @@ enum {
     PL_SEQ_LOCK = 37,    // 5 байт: synth, pat, step, enc, val (val == 0xFF - удалить лок)
     PL_SEQ_COPY = 39, // synth, pat, source page, destination page
     PL_SEQ_HOLD = 38,    // 3 байта: synth, pat, step (panel -> synth, synth == 0xFF - отпустить)
+    PL_SCENE_DATA = 40,  // обе стороны: полные данные одной сцены (pl_scene_data_t)
+    PL_PROJ_CTL = 41,    // панель -> синт: инициализация или границы пакета проекта (PL_PROJ_*)
+    PL_DSEQ_META = 42,     // синт -> панель: метаданные 8-дорожечного секвенсера ударки (pl_dseq_meta_t)
+    PL_DSEQ_PAT_DRUM = 43, // обе стороны: шаги одного барабана в паттерне (pl_dseq_pat_drum_t)
+    PL_DSEQ_STEP = 44,     // панель -> синт: {pat, drum, step, val}
+    PL_DSEQ_CTRL = 45,     // панель -> синт: {run, edit, pat, len, div_swing}
+    PL_DSEQ_ROW = 46,      // панель -> синт: {row, cell[8], rep}
+    PL_DSEQ_POS = 47,      // синт -> панель: позиция игры (pl_dseq_pos_t)
+    PL_SYS_INFO = 48,      // синт -> панель: слот OTA, статус проверки и версия прошивки (pl_sys_info_t)
+    PL_OTA_ENTER = 49,     // панель -> синт: перезагрузиться в чистый режим приёма прошивки по UART (PL_OTA_MAGIC_BYTES)
 };
+
+#define PL_VER_LEN 24
+#define PL_OTA_MAGIC_LEN 4
+#define PL_OTA_MAGIC_BYTES "OTA!"
+
+typedef struct {
+    uint8_t slot;         // 0 = ota_0, 1 = ota_1, 0xFF = factory/неизвестно
+    uint8_t pending;      // 1 = ждёт подтверждения rollback, 0 = подтверждена
+    char ver[PL_VER_LEN]; // строка версии из esp_app_desc_t
+} pl_sys_info_t;
+
+#define PL_SCENES 8
+enum { PL_PROJ_INIT = 0, PL_PROJ_BEGIN = 1, PL_PROJ_END = 2 };
 
 #define PL_ROUTES 5
 
@@ -135,6 +164,65 @@ typedef struct {
 typedef struct {
     uint8_t synth, pat, step, row, cell, n, run, bpm; // n - проход строки; bpm - темп, по которому идём
 } pl_seq_pos_t;
+
+// 8-дорожечный секвенсер ударки: порядок как у pl_drum.h (KICK, SNARE, CLAP, HATS, CYM, TOMS, RIM, BELL).
+#define PL_DSEQ_DRUMS 8
+#define PL_DSEQ_PATS 8
+#define PL_DSEQ_STEPS 32
+#define PL_DSEQ_ROWS 8
+#define PL_DSEQ_CELLS 8
+#define PL_DSEQ_SWING_MAX 3
+#define PL_DSEQ_DIVS 6
+#define PL_DSEQ_DIV_16 0
+#define PL_DSEQ_DIV_8T 5
+// Байт шага: 0-1 уровень (OFF, GHOST, HIT, ACCENT), 2-4 вариант барабана, 5-6 дробь (1, 2 или 3 удара).
+#define PL_DSEQ_OFF 0
+#define PL_DSEQ_GHOST 1
+#define PL_DSEQ_HIT 2
+#define PL_DSEQ_ACCENT 3
+enum { PL_DSEQ_HAT_CLOSED = 0, PL_DSEQ_HAT_OPEN = 1, PL_DSEQ_HAT_MIX = 2 };
+enum { PL_DSEQ_TIME_HAT = 0, PL_DSEQ_TIME_RIDE = 1 };
+#define PL_DSEQ_HAT_SUB_CLOSED 0
+#define PL_DSEQ_HAT_SUB_OPEN 1
+#define PL_DSEQ_HAT_SUB_PEDAL 2
+#define PL_DSEQ_CYM_SUB_RIDE 0
+#define PL_DSEQ_CYM_SUB_BELL 1
+#define PL_DSEQ_CYM_SUB_CRASH 2
+#define pl_dseq_step_lv(v) ((int)((v) & 0x03))
+#define pl_dseq_step_sub(v) ((int)(((v) >> 2) & 0x07))
+#define pl_dseq_step_roll(v) ((int)(((v) >> 5) & 0x03))
+static inline uint8_t pl_dseq_make_step(int lv, int sub, int roll)
+{
+    return (uint8_t)((lv & 0x03) | ((sub & 0x07) << 2) | ((roll & 0x03) << 5));
+}
+
+typedef struct {
+    uint8_t len[PL_DSEQ_PATS];
+    uint8_t div[PL_DSEQ_PATS];
+    uint8_t swing[PL_DSEQ_PATS];
+    uint8_t cell[PL_DSEQ_ROWS][PL_DSEQ_CELLS];
+    uint8_t rep[PL_DSEQ_ROWS];
+    uint8_t run, edit;
+} pl_dseq_meta_t; // 98 байт
+
+typedef struct {
+    uint8_t pat, drum;
+    uint8_t steps[PL_DSEQ_STEPS];
+} pl_dseq_pat_drum_t; // 34 байта
+
+typedef struct {
+    uint8_t pat, step, row, cell, n, run;
+} pl_dseq_pos_t; // 6 байт
+
+typedef struct {
+    uint8_t pat[PL_DSEQ_PATS][PL_DSEQ_DRUMS][PL_DSEQ_STEPS];
+    uint8_t len[PL_DSEQ_PATS];
+    uint8_t div[PL_DSEQ_PATS];
+    uint8_t swing[PL_DSEQ_PATS];
+    uint8_t cell[PL_DSEQ_ROWS][PL_DSEQ_CELLS];
+    uint8_t rep[PL_DSEQ_ROWS];
+    uint8_t run, edit;
+} pl_dseq_dump_t; // 2146 байт
 
 // Таблица чашки (256 x int16, little-endian) в 4 кадрах по 64 точки: номер таблицы + точки; в последнем ещё
 // 6 модуляций, счётчик прыжков и флаги. Нагрузка кадра не больше 255 байт, вся таблица - 512.
@@ -224,6 +312,13 @@ typedef struct {
 typedef struct {
     uint8_t used, cur, state; // cur PL_NONE - не вызывали; state 0 нет, 1 ждём такт, 2 идёт
 } pl_scene_state_t;
+
+typedef struct {
+    uint8_t idx;                          // слот сцены 0..PL_SCENES-1
+    uint8_t used;                         // 1 - занята, 0 - пуста
+    uint8_t knob[PL_PAGES][PL_KNOBS - 1]; // страницы 0..13, энкодеры 1..15 (0xFF - UNSET)
+    uint8_t user0[PL_KNOBS - 1];          // USER 1 (MACRO), энкодеры 1..15
+} pl_scene_data_t;
 
 // Кадр в out (не меньше 4 + len), возвращает его длину; len больше PL_PAYLOAD_MAX - 0.
 // Номер страницы, как на экране BSP: свои 10-15, слои 16-17, чашка 18, у Grids нет (-1); номера страниц в кадрах -

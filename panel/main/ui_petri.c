@@ -107,7 +107,7 @@ void up_draw(const pl_model_t *m, uint32_t ms)
     int on = m->have && pl_petri_synth(m->raw) >= 0;
     char buf[64], pre[12];
     if (!on) {
-        ui_text(p.info, "SET SYNTH 1 OR 2 TYPE TO PETRI");
+        ui_text(p.info, "SET V1 OR V2 TYPE TO PETRI");
         return;
     }
     if (!d) {

@@ -227,7 +227,8 @@ TEST(test_page_bsp)
     CHECK(pl_page_bsp(PL_PAGE_LAYER1) == 16 && pl_page_bsp(PL_PAGE_LAYER1 + 1) == 17);
     CHECK(pl_page_bsp(PL_PAGE_GRIDS) == -1);
     CHECK(pl_page_bsp(PL_USER_FIRST) == 10 && pl_page_bsp(PL_USER_FIRST + 5) == 15);
-    CHECK(pl_page_bsp(PL_PAGE_MIX_DRUMS) == -1 && pl_page_bsp(PL_PAGE_MIX_SYN1 + 1) == -1);
+    CHECK(pl_page_bsp(PL_PAGE_MIX_DRUMS) == -1 && pl_page_bsp(PL_PAGE_MIX_V2) == -1);
+    CHECK(pl_page_bsp(PL_PAGE_MIX_V3) == -1 && pl_page_bsp(PL_PAGE_MIX_V4) == -1);
     CHECK(pl_page_bsp(PL_PAGE_MOD1) == 19 && pl_page_bsp(PL_PAGE_MOD1 + 3) == 22);
     CHECK(pl_page_bsp(PL_PAGE_MOD1 + 4) == -1);
 }
@@ -336,9 +337,99 @@ TEST(test_seq_lock_hold_pack)
     CHECK(buf[0] == 1 && buf[1] == 3 && buf[2] == 15);
 }
 
+TEST(test_scene_data_and_proj_ctl)
+{
+    CHECK(sizeof(pl_scene_data_t) == 227);
+    CHECK(sizeof(pl_scene_data_t) <= PL_PAYLOAD_MAX);
+    static pl_scene_data_t sd;
+    memset(&sd, 0xFF, sizeof sd);
+    sd.idx = 3;
+    sd.used = 1;
+    sd.knob[6][1] = 42;
+    sd.user0[5] = 99;
+    static uint8_t f[PL_FRAME_MAX];
+    size_t n = pl_encode(PL_SCENE_DATA, &sd, sizeof sd, f);
+    CHECK(n == sizeof sd + 4);
+    start();
+    feed(f, n);
+    CHECK(frames == 1 && got_type == PL_SCENE_DATA && got_len == sizeof sd);
+    if (frames == 1) CHECK(memcmp(got_pl, &sd, sizeof sd) == 0);
+    start();
+    feed(f, pl_encode(PL_SCENE_DATA, &sd, sizeof sd - 1, f));
+    CHECK(frames == 0);
+
+    uint8_t ops[3] = {PL_PROJ_INIT, PL_PROJ_BEGIN, PL_PROJ_END};
+    for (int i = 0; i < 3; i++) {
+        start();
+        feed(f, pl_encode(PL_PROJ_CTL, &ops[i], 1, f));
+        CHECK(frames == 1 && got_type == PL_PROJ_CTL && got_len == 1 && got_pl[0] == ops[i]);
+    }
+    uint8_t two[2] = {0, 0};
+    start();
+    feed(f, pl_encode(PL_PROJ_CTL, two, 2, f));
+    CHECK(frames == 0);
+}
+
+TEST(test_dseq_frames)
+{
+    CHECK(sizeof(pl_dseq_meta_t) == 98);
+    CHECK(sizeof(pl_dseq_pat_drum_t) == 34);
+    CHECK(sizeof(pl_dseq_pos_t) == 6);
+    CHECK(sizeof(pl_dseq_dump_t) == 2146);
+    static uint8_t pl[PL_PAYLOAD_MAX], f[PL_FRAME_MAX];
+    static const struct {
+        uint8_t type;
+        size_t len;
+    } T[] = {{PL_DSEQ_META, sizeof(pl_dseq_meta_t)}, {PL_DSEQ_PAT_DRUM, sizeof(pl_dseq_pat_drum_t)},
+             {PL_DSEQ_STEP, 4}, {PL_DSEQ_CTRL, 5}, {PL_DSEQ_ROW, 10}, {PL_DSEQ_POS, sizeof(pl_dseq_pos_t)}};
+    for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
+        start();
+        feed(f, pl_encode(T[i].type, pl, T[i].len, f));
+        CHECK(frames == 1 && got_type == T[i].type && got_len == T[i].len);
+        start();
+        feed(f, pl_encode(T[i].type, pl, T[i].len + 1, f));
+        CHECK(frames == 0);
+    }
+    CHECK(pl_dseq_step_lv(0xE5) == 1 && pl_dseq_step_sub(0xE5) == 1 && pl_dseq_step_roll(0xE5) == 3);
+    uint8_t v = pl_dseq_make_step(3, 5, 2);
+    CHECK(pl_dseq_step_lv(v) == 3 && pl_dseq_step_sub(v) == 5 && pl_dseq_step_roll(v) == 2);
+}
+
+TEST(test_sys_info_and_ota_enter)
+{
+    CHECK(sizeof(pl_sys_info_t) <= PL_PAYLOAD_MAX);
+    pl_sys_info_t info;
+    memset(&info, 0, sizeof info);
+    info.slot = 1;
+    info.pending = 1;
+    memcpy(info.ver, "v1.2.3-ota", 11);
+    uint8_t f[PL_FRAME_MAX];
+    size_t n = pl_encode(PL_SYS_INFO, &info, sizeof info, f);
+    CHECK(n == sizeof info + 4);
+    start();
+    feed(f, n);
+    CHECK(frames == 1 && got_type == PL_SYS_INFO && got_len == sizeof info);
+    if (frames == 1) CHECK(memcmp(got_pl, &info, sizeof info) == 0);
+    start();
+    feed(f, pl_encode(PL_SYS_INFO, &info, sizeof info - 1, f));
+    CHECK(frames == 0);
+
+    n = pl_encode(PL_OTA_ENTER, PL_OTA_MAGIC_BYTES, PL_OTA_MAGIC_LEN, f);
+    CHECK(n == PL_OTA_MAGIC_LEN + 4);
+    start();
+    feed(f, n);
+    CHECK(frames == 1 && got_type == PL_OTA_ENTER && got_len == PL_OTA_MAGIC_LEN);
+    if (frames == 1) CHECK(memcmp(got_pl, PL_OTA_MAGIC_BYTES, PL_OTA_MAGIC_LEN) == 0);
+    start();
+    feed(f, pl_encode(PL_OTA_ENTER, PL_OTA_MAGIC_BYTES, 2, f));
+    CHECK(frames == 0);
+}
 
 int main(void)
 {
+    RUN(test_sys_info_and_ota_enter);
+    RUN(test_dseq_frames);
+    RUN(test_scene_data_and_proj_ctl);
     RUN(test_grids_pat_frames);
     RUN(test_roundtrip);
     RUN(test_bad_crc_dropped);

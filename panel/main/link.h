@@ -33,10 +33,17 @@ void link_seq_bpm(int bpm);
 void link_seq_dup(int synth, int pat);
 void link_seq_hold(int synth, int pat, int step, int hold);
 void link_seq_lock(int synth, int pat, int step, int enc, int val);
+// Секвенсер ударки: шаг, дорожка барабана, ▶/■ с тактом и настройками, строка песни (pl_proto.h, PL_DSEQ_*).
+void link_dseq_step(int pat, int drum, int step, uint8_t v);
+void link_dseq_pat_drum(int pat, int drum, const uint8_t steps[PL_DSEQ_STEPS]);
+void link_dseq_ctrl(int run, int edit, int cfg_pat, int len, int div, int swing);
+void link_dseq_row(int row, const uint8_t cell[PL_DSEQ_CELLS], int rep);
 // Свои рисунки Grids: клетка и рисунок целиком.
 void link_grids_cell(int slot, int part, int step, int lv);
 void link_grids_pat(int slot, const pl_grids_pat_t *pat);
 void link_layer_route(int layer_idx, int route);
+void link_raw(uint8_t type, const void *payload, size_t len);
+void link_proj_ctl(int op);
 
 
 void link_seq_copy(int synth, int pat, int src_page, int dst_page);

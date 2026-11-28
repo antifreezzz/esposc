@@ -10,12 +10,15 @@
 #define PL_IA_ROW_H 70  // шаг ряда карточек: 5 рядов между вкладками и доком
 #define PL_IA_DOCK_W 80 // кнопка дока
 
-enum { PL_GRP_PERF, PL_GRP_DRUMS, PL_GRP_SYN1, PL_GRP_SYN2, PL_GRP_FX, PL_GRP_MOD, PL_GROUPS };
+enum { PL_GRP_PERF, PL_GRP_DRUMS, PL_GRP_V1, PL_GRP_V2, PL_GRP_V3, PL_GRP_V4, PL_GRP_FX, PL_GROUPS };
+#define PL_GRP_SYN1 PL_GRP_V1
+#define PL_GRP_SYN2 PL_GRP_V2
 enum {
     PL_TAB_PAGE,  // сетка карточек страницы page
     PL_TAB_GRIDS, // экран Grids (page - его страница ручек)
-    PL_TAB_SEQ,   // экран секвенсера, page - номер синта 0..1
-    PL_TAB_USER,  // свои страницы: page - первая, какая открыта - помнит экран
+    PL_TAB_SEQ,   // экран секвенсера, page - номер голоса 0..3
+    PL_TAB_USER,  // макро-страница: page - первая (PL_USER_FIRST)
+    PL_TAB_MOD,   // модуляторы внутри FX: page - PL_PAGE_MOD1, активный 0..3 хранит экран
 };
 
 typedef struct {
@@ -28,7 +31,9 @@ int pl_ia_group_on(int group); // 0 - нет такой группы (кнопк
 int pl_ia_tabs(int group);     // число вкладок, 0 - группа из одного экрана
 const pl_tab_t *pl_ia_tab(int group, int tab); // NULL - нет такой
 // Где живёт страница page (внутренний номер): 1 - нашлась. Своя страница - вкладка USER.
-int pl_ia_find(int page, int *group, int *tab);
+// enc - энкодер BSP (с 1) или -1, если его нет: для страниц барабанов 1..5 он выбирает барабан.
+// drum - PL_DRUM_* для этих страниц, иначе -1 (можно передать NULL).
+int pl_ia_find(int page, int enc, int *group, int *tab, int *drum);
 // Номер вкладки на экране BSP, -1 - нет; user - какая своя страница открыта (0..5), для остальных не важен.
 int pl_ia_tab_bsp(int group, int tab, int user);
 

@@ -610,8 +610,120 @@ TEST(test_panel_locks_copy_and_capacity)
     CHECK(!pl_model_seq_lock(&m, 0, 0, 255, 6, 80));
 }
 
+TEST(test_scene_data_applied)
+{
+    pl_model_init(&m);
+    linked();
+    static pl_scene_data_t sd;
+    memset(&sd, 0xFF, sizeof sd);
+    sd.idx = 2;
+    sd.used = 1;
+    sd.knob[6][0] = 5;  // page 6, enc 1 (stored at enc - 1)
+    sd.knob[8][4] = 88; // page 8, enc 5
+    sd.user0[3] = 77;   // USER 1 enc 4
+    pl_model_apply(&m, PL_SCENE_DATA, (const uint8_t *)&sd, sizeof sd, 120);
+    CHECK((m.scene.used & (1u << 2)) != 0);
+    CHECK((m.scene_data_have & (1u << 2)) != 0);
+    CHECK(m.scene_knob[2][6][0] == 5 && m.scene_knob[2][8][4] == 88);
+    CHECK(m.scene_user0[2][3] == 77);
+    CHECK(m.last_rx_ms == 120);
+
+    pl_model_apply(&m, PL_SCENE_DATA, (const uint8_t *)&sd, sizeof sd - 1, 130);
+    CHECK(m.last_rx_ms == 120);
+
+    pl_scene_state_t st = {0x00, PL_NONE, 0};
+    pl_model_apply(&m, PL_SCENE_STATE, (const uint8_t *)&st, sizeof st, 140);
+    CHECK(m.scene.used == 0 && m.scene_data_have == 0);
+}
+
+TEST(test_dseq_frame_applied_and_local)
+{
+    pl_model_t m;
+    pl_model_init(&m);
+    CHECK(m.dseq.len[0] == 16 && m.dseq.rep[0] == 1 && m.dseq.cell[0][0] == PL_SEQ_EMPTY);
+    CHECK(!m.dseq_have);
+    CHECK(pl_model_dseq_step(&m, 0, 0, 0, 2) == 0); // метаданных ещё нет
+
+    static pl_dseq_meta_t meta;
+    memset(&meta, 0, sizeof meta);
+    meta.len[0] = 24;
+    meta.div[0] = PL_DSEQ_DIV_8T;
+    meta.swing[0] = 2;
+    for (int p = 1; p < PL_DSEQ_PATS; p++) meta.len[p] = 16;
+    meta.cell[1][0] = 3;
+    meta.rep[1] = 4;
+    meta.run = 1;
+    meta.edit = 5;
+    pl_model_apply(&m, PL_DSEQ_META, (const uint8_t *)&meta, sizeof meta, 10);
+    CHECK(m.dseq_have && m.last_rx_ms == 10);
+    CHECK(m.dseq.len[0] == 24 && m.dseq.div[0] == PL_DSEQ_DIV_8T && m.dseq.swing[0] == 2);
+    CHECK(m.dseq.cell[1][0] == 3 && m.dseq.rep[1] == 4);
+    CHECK(m.dseq.run == 1 && m.dseq.edit == 5);
+
+    static pl_dseq_pat_drum_t f;
+    memset(&f, 0, sizeof f);
+    f.pat = 0;
+    f.drum = 1;
+    f.steps[5] = pl_dseq_make_step(PL_DSEQ_ACCENT, 2, 1);
+    pl_model_apply(&m, PL_DSEQ_PAT_DRUM, (const uint8_t *)&f, sizeof f, 11);
+    CHECK(m.dseq.pat[0][1][5] == pl_dseq_make_step(PL_DSEQ_ACCENT, 2, 1));
+    f.pat = PL_DSEQ_PATS;
+    pl_model_apply(&m, PL_DSEQ_PAT_DRUM, (const uint8_t *)&f, sizeof f, 12);
+    CHECK(m.last_rx_ms == 11);
+
+    static pl_dseq_pos_t pos = {2, 7, 1, 3, 0, 1};
+    pl_model_apply(&m, PL_DSEQ_POS, (const uint8_t *)&pos, sizeof pos, 13);
+    CHECK(m.dseq_pos.pat == 2 && m.dseq_pos.step == 7 && m.dseq_pos.cell == 3 && m.dseq.run == 1);
+
+    CHECK(pl_model_dseq_step(&m, 0, 2, 3, pl_dseq_make_step(PL_DSEQ_HIT, 0, 0)) == 1);
+    CHECK(m.dseq.pat[0][2][3] == pl_dseq_make_step(PL_DSEQ_HIT, 0, 0));
+    CHECK(pl_model_dseq_step(&m, PL_DSEQ_PATS, 0, 0, 2) == 0);
+    CHECK(pl_model_dseq_step(&m, 0, PL_DSEQ_DRUMS, 0, 2) == 0);
+    uint8_t steps[PL_DSEQ_STEPS];
+    memset(steps, 0, sizeof steps);
+    steps[0] = 3;
+    CHECK(pl_model_dseq_pat_drum(&m, 2, 4, steps) == 1 && m.dseq.pat[2][4][0] == 3);
+    CHECK(pl_model_dseq_pat_drum(&m, 2, PL_DSEQ_DRUMS, steps) == 0);
+    CHECK(pl_model_dseq_cfg(&m, 2, 12, PL_DSEQ_DIV_16, 1) == 1);
+    CHECK(m.dseq.len[2] == 12 && m.dseq.swing[2] == 1);
+    CHECK(pl_model_dseq_cfg(&m, 2, 0, 0, 0) == 0 && pl_model_dseq_cfg(&m, 2, 33, 0, 0) == 0);
+    CHECK(pl_model_dseq_ctrl(&m, 0, 4) == 1 && m.dseq.run == 0 && m.dseq.edit == 4);
+    CHECK(pl_model_dseq_ctrl(&m, PL_SEQ_KEEP, 6) == 1 && m.dseq.run == 0 && m.dseq.edit == 6);
+    uint8_t cells[PL_DSEQ_CELLS] = {1, PL_SEQ_EMPTY, PL_SEQ_EMPTY, PL_SEQ_EMPTY,
+                                    PL_SEQ_EMPTY, PL_SEQ_EMPTY, PL_SEQ_EMPTY, PL_SEQ_EMPTY};
+    CHECK(pl_model_dseq_row(&m, 0, cells, 2) == 1 && m.dseq.cell[0][0] == 1 && m.dseq.rep[0] == 2);
+    CHECK(pl_model_dseq_row(&m, PL_DSEQ_ROWS, cells, 1) == 0 && pl_model_dseq_row(&m, 0, cells, 0) == 0);
+}
+
+TEST(test_sys_info_applied)
+{
+    pl_model_init(&m);
+    CHECK(!m.have_sys_info);
+    pl_sys_info_t info;
+    memset(&info, 'A', sizeof info);
+    info.slot = 0;
+    info.pending = 1;
+    // Проверка принудительного NUL в конце строки версии без нуль-терминатора.
+    pl_model_apply(&m, PL_SYS_INFO, (const uint8_t *)&info, sizeof info, 500);
+    CHECK(m.have_sys_info == 1);
+    CHECK(m.sys_info.slot == 0 && m.sys_info.pending == 1);
+    CHECK(m.sys_info.ver[PL_VER_LEN - 1] == '\0');
+    CHECK(m.last_rx_ms == 500);
+
+    memset(&info, 0, sizeof info);
+    info.slot = 1;
+    info.pending = 0;
+    memcpy(info.ver, "9abeec7", 8);
+    pl_model_apply(&m, PL_SYS_INFO, (const uint8_t *)&info, sizeof info, 600);
+    CHECK(strcmp(m.sys_info.ver, "9abeec7") == 0);
+    CHECK(m.sys_info.slot == 1 && m.sys_info.pending == 0);
+}
+
 int main(void)
 {
+    RUN(test_sys_info_applied);
+    RUN(test_dseq_frame_applied_and_local);
+    RUN(test_scene_data_applied);
     RUN(test_panel_locks_copy_and_capacity);
     RUN(test_mod_frame_applied);
     RUN(test_mod_frame_wrong_skipped);

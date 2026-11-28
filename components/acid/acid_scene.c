@@ -30,7 +30,7 @@ void acid_scene_store(acid_scene_t *sc, int n, const acid_synth_t *s, const acid
     for (int p = 0; p < ACID_PAGES; p++) {
         sc->knob[n][p][0] = 0;
         for (int e = 1; e < ACID_KNOBS; e++) {
-            sc->knob[n][p][e] = (uint8_t)acid_synth_knob(s, p, e);
+            sc->knob[n][p][e] = (uint8_t)acid_synth_user_knob(s, p, e);
         }
     }
     // Вкл и «сбивка сейчас» у Grids - действия, не звук: вызов сцены их не трогает.
@@ -97,8 +97,8 @@ static int prepare(acid_scene_t *sc, acid_link_t *l, const acid_synth_t *s)
         int p = sc->prep / (ACID_KNOBS - 1), e = 1 + sc->prep % (ACID_KNOBS - 1);
         const uint8_t *to = sc->knob[sc->cur][p];
         int retype = typed(p) && to[TYPE_ENC] != UNSET &&
-                     acid_synth_knob(s, p, TYPE_ENC) != to[TYPE_ENC];
-        sc->from[p][e] = (uint8_t)acid_synth_knob(s, p, e);
+                     acid_synth_user_knob(s, p, TYPE_ENC) != to[TYPE_ENC];
+        sc->from[p][e] = (uint8_t)acid_synth_user_knob(s, p, e);
         sc->jump[p][e] = (uint8_t)(retype || is_list(to, p, e));
     }
     if (sc->prep < n) {
@@ -177,7 +177,7 @@ int acid_scene_step(acid_scene_t *sc, acid_link_t *l, acid_synth_t *s)
     static const int TYPED[4] = {PAGE_SYNTH1, PAGE_SYNTH1 + 1, ACID_PAGE_LAYER1, ACID_PAGE_LAYER1 + 1};
     for (int k = 0; k < 4 && budget > 0; k++) {
         int p = TYPED[k], to = sc->knob[sc->cur][p][TYPE_ENC];
-        if (to != UNSET && acid_synth_knob(s, p, TYPE_ENC) != to) {
+        if (to != UNSET && acid_synth_user_knob(s, p, TYPE_ENC) != to) {
             put(l, s, p, TYPE_ENC, to); // тип первым: ручки дальше пишутся в память нового типа
             budget--;
         }
@@ -188,7 +188,7 @@ int acid_scene_step(acid_scene_t *sc, acid_link_t *l, acid_synth_t *s)
         int p = sc->cursor / (ACID_KNOBS - 1), e = 1 + sc->cursor % (ACID_KNOBS - 1);
         if (!is_type(p, e) && sc->knob[sc->cur][p][e] != UNSET) {
             int v = want(sc, p, e);
-            if (acid_synth_knob(s, p, e) != v) {
+            if (acid_synth_user_knob(s, p, e) != v) {
                 put(l, s, p, e, v);
                 budget--;
                 sc->dirty = 1;

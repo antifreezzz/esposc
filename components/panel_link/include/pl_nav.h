@@ -11,8 +11,10 @@ enum {
     PL_NAV_NONE,
     PL_NAV_CLOSE,  // закрыть оверлей
     PL_NAV_ACTION, // DONE, BACK
+    PL_NAV_PROJ,   // проекты P01..P16 и INIT
     PL_NAV_PLAY,   // тап - пуск и стоп секвенсеров, сдвиг вбок - темп
     PL_NAV_MODE,   // тап - выбор режима
+    PL_NAV_SYS,    // тап по загрузке ядер - экран настроек и WiFi OTA
 };
 
 #define PL_NAV_DRAG_PX 12 // сдвиг пальца по PLAY дальше - темп, не тап

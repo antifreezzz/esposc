@@ -120,6 +120,51 @@ static const uint8_t RAW_PLAITS[ACID_KNOBS] = {0, 0, 64, 64, 64, 38, 64, 67, 64,
 // радиус 18 клеток, дрейф 2 клетки/с.
 static const uint8_t RAW_PETRI[ACID_KNOBS] = {0, 0, 57, 79, 64, 74, 38, 86, 0, 0, 0, 44, 17, 0, 64, 0};
 
+#define ACID_CORE0_ECO_US 1650 // 3 * 550 мкс на блок 96 сэмплов: порог качества голосов ядра 0
+#define DRIVE_COST_US 195      // перегруз слота за блок 96 сэмплов
+#define PETRI_COST_US 350      // чашка Петри за блок 96 сэмплов
+
+// Измеренная стоимость типов синтеза на ESP32-S3 (мкс на блок 96 сэмплов): 303 и 24 модели Plaits.
+static const uint16_t PLAITS_COST_US[24] = {334, 245, 326, 316, 319, 392, 292, 149, 178, 179, 214, 266,
+                                            314, 311, 297, 111, 239, 174, 325, 344, 537, 213, 211, 132};
+
+static int slot_cost_us(const acid_slot_t *v)
+{
+    int t = v->sel_type;
+    if (t < 0 || t >= ACID_TYPES) {
+        return 0;
+    }
+    int c = t == 0 ? 146 : t == ACID_TYPE_PETRI ? PETRI_COST_US : PLAITS_COST_US[t - 1];
+    int drv = (t == v->type) ? acid_drive_on(&v->drv) : (v->knob[t][DRIVE_ENC] != KNOB_NONE && v->knob[t][DRIVE_ENC] > 0);
+    return c + (drv ? DRIVE_COST_US : 0);
+}
+
+// Приоритет защиты качества V3/V4: своя дорожка > DUO > слой, при равной роли V3 выше V4.
+static int layer_prio(const acid_synth_t *s, int k)
+{
+    int r = s->layer_route[k];
+    int role = r == ACID_ROUTE_OWN_TRACK ? 4 : (r == ACID_ROUTE_DUO_S1 || r == ACID_ROUTE_DUO_S2) ? 2 : 0;
+    return role + (k == 0 ? 1 : 0);
+}
+
+static void update_auto_eco(acid_synth_t *s)
+{
+    int c2 = slot_cost_us(&s->slot[1]);
+    int c[ACID_SLOTS] = {slot_cost_us(&s->layer[0]), slot_cost_us(&s->layer[1])};
+    int lo = layer_prio(s, 0) <= layer_prio(s, 1) ? 0 : 1, hi = 1 - lo;
+    uint8_t h[ACID_SLOTS] = {0, 0};
+    int sum = c2 + c[0] + c[1];
+    if (sum > ACID_CORE0_ECO_US && c[lo] > 0) {
+        h[lo] = 1;
+        sum -= c[lo] / 2;
+    }
+    if (sum > ACID_CORE0_ECO_US && c[hi] > 0) {
+        h[hi] = 1;
+    }
+    s->auto_half[0] = h[0];
+    s->auto_half[1] = h[1];
+}
+
 static void type_defaults(acid_synth_t *s, acid_slot_t *v);
 
 static void slot_init(acid_slot_t *v, float sr, int type)
@@ -131,6 +176,8 @@ static void slot_init(acid_slot_t *v, float sr, int type)
     memset(v->knob, KNOB_NONE, sizeof v->knob);
     if (!v->plaits) {
         v->plaits = acid_plaits_create(); // один раз: s обнулён до первого init
+    } else {
+        acid_plaits_init(v->plaits);
     }
     v->pp = (acid_plaits_params_t){0};
     v->ppos = ACID_PLAITS_BLOCK;
@@ -194,6 +241,7 @@ void acid_synth_set_route(acid_synth_t *s, int layer_idx, int route)
             }
         }
         s->save = 1;
+        update_auto_eco(s);
     }
 }
 
@@ -209,6 +257,7 @@ void acid_synth_init(acid_synth_t *s, float sr)
 {
     s->sr = sr;
     s->seq = NULL;
+    s->dseq = NULL;
     memset(s->bsp_held, 0, sizeof s->bsp_held);
     memset(s->lock_base, KNOB_NONE, sizeof s->lock_base);
     memset(s->lock_mask, 0, sizeof s->lock_mask);
@@ -231,6 +280,7 @@ void acid_synth_init(acid_synth_t *s, float sr)
     }
 
     s->layer_half = 0;
+    s->auto_half[0] = s->auto_half[1] = 0;
     s->petri_depth[0] = -0.6f;
     s->petri_depth[1] = 0.7f;
     s->petri_depth[2] = 0.6f;
@@ -325,6 +375,7 @@ void acid_synth_init(acid_synth_t *s, float sr)
     memset(s->mod_mask, 0, sizeof s->mod_mask);
     memset(s->mod_unset, 0, sizeof s->mod_unset);
     s->trig = 0;
+    update_auto_eco(s);
 }
 
 int acid_page_from_bsp(int v)
@@ -374,6 +425,18 @@ void acid_synth_set_bank(acid_synth_t *s, const acid_bank_t *b)
 
 static int layer_on(const acid_slot_t *lv);
 
+static int duck_first_idx(const acid_synth_t *s)
+{
+    int l0 = layer_on(&s->layer[0]), l1 = layer_on(&s->layer[1]);
+    if (!l0) {
+        return 1;
+    }
+    if (!l1) {
+        return 0;
+    }
+    return layer_prio(s, 0) <= layer_prio(s, 1) ? 0 : 1;
+}
+
 void acid_synth_set_load(acid_synth_t *s, float load)
 {
     // Одиночный тяжёлый блок буфер выхода переживёт, лавину даёт устойчивый перегруз: смотрим на среднее.
@@ -387,17 +450,25 @@ void acid_synth_set_load(acid_synth_t *s, float load)
             acid_perc_set_limit(&s->perc, 1);
             acid_cym_set_limit(&s->cym, 1);
         }
-        int layers = layer_on(&s->layer[0]) || layer_on(&s->layer[1]); // без слоёв ступеням 2-3 нечего делать
+        int l0 = layer_on(&s->layer[0]), l1 = layer_on(&s->layer[1]);
+        int layers = l0 || l1, both_layers = l0 && l1; // без слоёв ступеням 2-4 нечего делать
+        int all_half = (!l0 || s->layer_half || s->auto_half[0]) && (!l1 || s->layer_half || s->auto_half[1]);
         if (s->tight == 1 && layers && (load >= ACID_LOAD_OVER || ++s->hot >= ACID_LOAD_STEP)) {
-            // Одного голоса перкуссии не хватило (или и ждать нечего): слои на половинную частоту, а если они
-            // уже там ручкой - сразу приглушаются (layer_add).
+            // Одного голоса перкуссии не хватило: слои на половинную частоту, а если активные уже на half -
+            // сразу приглушаем младший слой.
             // Повтор без полного успокоения - слои возвращались зря: ждать вдвое дольше, без качелей.
-            s->tight = s->layer_half ? 3 : 2;
+            s->tight = all_half ? 3 : 2;
             s->hot = 0;
             s->calm_need = s->was2 && s->calm_need < 16 * ACID_LOAD_CALM ? 2 * s->calm_need : s->calm_need;
             s->was2 = 1;
-        } else if (s->tight == 2 && (++s->hot >= ACID_LOAD_STEP || (load >= ACID_LOAD_OVER && s->hot >= ACID_LOAD_SETTLE))) {
-            s->tight = 3; // половинной частоты мало
+        } else if (s->tight == 2 &&
+                   (++s->hot >= ACID_LOAD_STEP || (load >= ACID_LOAD_OVER && s->hot >= ACID_LOAD_SETTLE))) {
+            s->tight = 3; // половинной частоты мало: глушим младший по приоритету слой
+            s->hot = 0;
+        } else if (s->tight == 3 && both_layers &&
+                   (++s->hot >= ACID_LOAD_STEP || (load >= ACID_LOAD_OVER && s->hot >= ACID_LOAD_SETTLE))) {
+            s->tight = 4; // глушим оба слоя и реверберацию
+            s->hot = 0;
         }
     } else if (s->tight) {
         s->hot = 0;
@@ -828,7 +899,11 @@ static void knob_petri(acid_synth_t *s, acid_slot_t *sl, int slot, int v)
 
 static void knob_apply(acid_synth_t *s, acid_slot_t *v, int slot, int val)
 {
-    if (v->type == ACID_LAYER_OFF || drive_knob(v, slot, val)) {
+    if (v->type == ACID_LAYER_OFF) {
+        return;
+    }
+    if (drive_knob(v, slot, val)) {
+        update_auto_eco(s);
         return;
     }
     if (v->type == 0) {
@@ -879,6 +954,7 @@ static void type_defaults(acid_synth_t *s, acid_slot_t *v)
             knob_apply(s, v, i, v->knob[v->type][i]);
         }
     }
+    update_auto_eco(s);
 }
 
 // Звук уже ушёл: переключаем тип, звучащая нота продолжается новым голосом.
@@ -994,12 +1070,15 @@ static void page_synth(acid_synth_t *s, acid_slot_t *sl, int slot, int v, int la
                 }
             }
             type_request(sl, v); // значение на экране = номер типа, остальное игнор; слой не бывает PETRI
+            update_auto_eco(s);
         }
     } else if (slot > TYPE_ENC && sl->sel_type != ACID_LAYER_OFF && synth_knob_ok(sl->sel_type, slot, v)) {
         // Ручка - типу на экране. Если он ещё не зазвучал (уходит прежний), применится при переключении.
         sl->knob[sl->sel_type][slot] = (uint8_t)v;
         if (sl->sel_type == sl->type) {
             knob_apply(s, sl, slot, v);
+        } else if (slot == DRIVE_ENC) {
+            update_auto_eco(s);
         }
     }
 }
@@ -1194,6 +1273,7 @@ static void user_knob(acid_synth_t *s, int page, int slot, int v)
     apply_page(s, page, slot, v);
     if (acid_synth_knob(s, page, slot) != was) {
         s->save = 1;
+        update_auto_eco(s);
     }
 }
 
@@ -1278,6 +1358,16 @@ int acid_synth_knob(const acid_synth_t *s, int page, int enc)
         return s->mod_base[page][enc];
     }
     return raw_knob(s, page, enc);
+}
+
+int acid_synth_user_knob(const acid_synth_t *s, int page, int enc)
+{
+    int synth = synth_page_idx(page);
+    if (synth >= 0 && synth < ACID_SEQ_SYNTHS && enc >= 2 && enc < ACID_KNOBS &&
+        s->lock_base[synth][enc] != KNOB_NONE) {
+        return s->lock_base[synth][enc];
+    }
+    return acid_synth_knob(s, page, enc);
 }
 
 unsigned acid_synth_take_trig(acid_synth_t *s)
@@ -1449,6 +1539,7 @@ void acid_synth_seq_locks(acid_synth_t *s, int synth, const acid_seq_lock_t *loc
 
     if (drive_dirty) {
         acid_drive_set(&sl->drv, sl->drv.drive, sl->drv.tone, sl->drv.howl);
+        update_auto_eco(s);
     }
     if (knob_changed) {
         sl->ctrl_left = 0;
@@ -1758,8 +1849,27 @@ void acid_synth_use_grids(acid_synth_t *s, const pl_grids_pat_t *user)
 
 void acid_synth_use_seq(acid_synth_t *s, acid_seq_t *q)
 {
+    if (s->seq) {
+        for (int k = 0; k < ACID_SEQ_SYNTHS; k++) {
+            uint16_t r = acid_seq_stop_locks(s->seq, k);
+            if (r) {
+                acid_synth_seq_locks(s, k, NULL, 0, r);
+            }
+            if (s->seq->t[k].sounding >= 0) {
+                acid_seq_ev_t off = {.synth = (uint8_t)k, .on = 0, .note = (uint8_t)s->seq->t[k].sounding};
+                seq_notes(s, &off, 1);
+                s->seq->t[k].sounding = -1;
+            }
+            s->seq->t[k].rtg = 0;
+        }
+    }
     s->seq = q;
     if (q) {
+        for (int k = 0; k < ACID_SEQ_SYNTHS; k++) {
+            acid_seq_stop_locks(q, k);
+            q->t[k].sounding = -1;
+            q->t[k].rtg = 0;
+        }
         acid_seq_rewind(q);
     }
 }
@@ -1777,6 +1887,21 @@ void acid_synth_seq_run(acid_synth_t *s, int synth, int on)
     }
     acid_seq_ev_t ev[2];
     seq_notes(s, ev, acid_seq_run(s->seq, synth, on, !s->beat.stopped, ev));
+}
+
+void acid_synth_use_dseq(acid_synth_t *s, acid_dseq_t *dq)
+{
+    s->dseq = dq;
+    if (dq) {
+        acid_dseq_rewind(dq);
+    }
+}
+
+void acid_synth_dseq_run(acid_synth_t *s, int on)
+{
+    if (s->dseq) {
+        acid_dseq_run(s->dseq, on, !s->beat.stopped);
+    }
 }
 
 void acid_synth_midi(acid_synth_t *s, const acid_midi_event_t *ev)
@@ -1855,6 +1980,13 @@ void acid_synth_midi(acid_synth_t *s, const acid_midi_event_t *ev)
             }
             seq_notes(s, sev, nsev);
         }
+        if (s->dseq) {
+            acid_hit_t dhit[16];
+            int ndhit = acid_dseq_clock(s->dseq, beat_step, dhit);
+            for (int i = 0; i < ndhit; i++) {
+                drum_on(s, dhit[i].note, dhit[i].vel);
+            }
+        }
         break;
     }
     case ACID_MIDI_START:
@@ -1866,6 +1998,9 @@ void acid_synth_midi(acid_synth_t *s, const acid_midi_event_t *ev)
         acid_drummer_reset(&s->drummer);
         if (s->seq) {
             acid_seq_rewind(s->seq);
+        }
+        if (s->dseq) {
+            acid_dseq_rewind(s->dseq);
         }
         break;
     case ACID_MIDI_CONTINUE:
@@ -1884,6 +2019,9 @@ void acid_synth_midi(acid_synth_t *s, const acid_midi_event_t *ev)
                 acid_synth_seq_locks(s, k, NULL, 0, r);
             }
             acid_synth_seq_run(s, k, 0);
+        }
+        if (s->dseq) {
+            acid_dseq_run(s->dseq, 0, 0);
         }
         break;
 
@@ -1939,11 +2077,16 @@ static void plaits_refill(acid_slot_t *v, int gate)
         return;
     }
     acid_plaits_params_t *p = &v->pp;
-    p->note = 12.0f * (pitch_out(v) - log2f(440.0f)) + 69.0f + (v->half ? 12.0f : 0.0f); // Plaits на 48 кГц
+    p->note = 12.0f * (pitch_out(v) - log2f(440.0f)) + 69.0f;
     p->trigger = gate && !v->retrig;
     v->retrig = 0;
     p->level = gate ? (v->accented ? 1.0f : 1.0f - v->p_accent) : 0.0f;
-    acid_plaits_render(v->plaits, p, v->pbuf, ACID_PLAITS_BLOCK);
+    acid_plaits_params_t pp = *p;
+    if (v->half) { // Plaits на 24 кГц: октава вверх (мотор ждёт 48 кГц) и компенсация спада
+        pp.note += 12.0f;
+        pp.decay = pp.decay > 0.15f ? pp.decay - 0.15f : 0.0f;
+    }
+    acid_plaits_render(v->plaits, &pp, v->pbuf, ACID_PLAITS_BLOCK);
     int quiet = !gate;
     for (int i = 0; i < ACID_PLAITS_BLOCK && quiet; i++) {
         quiet = fabsf(v->pbuf[i]) <= PLAITS_QUIET;
@@ -2223,10 +2366,10 @@ static inline float layer_add(acid_synth_t *s, int k, float y)
         return y; // выключенный слой не трогаем вовсе: стек нот возьмёт у синта при включении
     }
     slot_tick(s, lv);
-    // Защита на ступени 3: слой плавно уходит и, затихнув, не считается. Своя громкость у каждого слоя:
-    // слои на разных ядрах.
+    // Защита на ступенях 3-4: слой плавно уходит и, затихнув, не считается.
     float *d = &s->layer_duck[k];
-    if (s->tight == 3) {
+    int ducked = s->tight >= 4 || (s->tight == 3 && k == duck_first_idx(s));
+    if (ducked) {
         if (*d == 0.0f) {
             return y;
         }
@@ -2234,7 +2377,7 @@ static inline float layer_add(acid_synth_t *s, int k, float y)
     } else if (*d < 1.0f) {
         *d = *d < 1.0f - ACID_DUCK_UP ? *d + ACID_DUCK_UP : 1.0f;
     }
-    int half = s->layer_half || s->tight >= 2; // ручкой или защитой
+    int half = s->layer_half || s->auto_half[k] || s->tight >= 2; // ручкой, Auto-Eco или защитой
     if (half != lv->half) {
         layer_rate(s, lv, half);
     }
@@ -2253,7 +2396,7 @@ static inline float layer_add(acid_synth_t *s, int k, float y)
     return y + s->layer_gain[k] * *d * out;
 }
 
-// Слой синта k поверх out. Обычный случай (полная частота, защита не глушит, тип не меняется) - куском.
+// Слой синта k поверх out: полная и половинная частота (при обычных условиях) считаются кусками.
 static void layer_mix(acid_synth_t *s, int k, float *out, size_t n)
 {
     acid_slot_t *lv = &s->layer[k];
@@ -2263,8 +2406,28 @@ static void layer_mix(acid_synth_t *s, int k, float *out, size_t n)
         if (!layer_on(lv)) {
             return;
         }
-        int half = s->layer_half || s->tight >= 2;
-        if (half || lv->half || s->tight == 3 || s->layer_duck[k] != 1.0f || lv->fade != 0) {
+        int half = s->layer_half || s->auto_half[k] || s->tight >= 2;
+        int ducked = s->tight >= 4 || (s->tight == 3 && k == duck_first_idx(s));
+        if (half && lv->half && !ducked && s->layer_duck[k] == 1.0f && lv->fade == 0 && lv->pend_note < 0 &&
+            lv->hph == 0 && (n - i) >= 2) {
+            size_t pairs = (n - i) / 2;
+            if (pairs > MIX_CHUNK) {
+                pairs = MIX_CHUNK;
+            }
+            slot_run(s, lv, tmp, (int)pairs);
+            lv->now += (uint32_t)pairs; // slot_run прибавил pairs, а выходных сэмплов 2 * pairs
+            float prev = lv->hlast, g = s->layer_gain[k] * s->layer_duck[k];
+            for (size_t j = 0; j < pairs; j++) {
+                float cur = tmp[j];
+                out[i + 2 * j] += g * 0.5f * (prev + cur);
+                out[i + 2 * j + 1] += g * cur;
+                prev = cur;
+            }
+            lv->hlast = prev;
+            i += 2 * pairs;
+            continue;
+        }
+        if (half || lv->half || ducked || s->layer_duck[k] != 1.0f || lv->fade != 0) {
             out[i] = layer_add(s, k, out[i]);
             i++;
             continue;
@@ -2369,10 +2532,12 @@ void acid_synth_render_mix_lr(acid_synth_t *s, float *l, float *r, size_t n, con
                                  pr[ACID_PAN_CLAP] * clap + pr[ACID_PAN_SNARE] * snare + cr + qr);
     }
     acid_delay_mix2(&s->delay, send, l, r, (int)n);
-    if (rv_wl && s->rv_wet > 0.0f && (s->rv_duck > 0.0f || s->tight != 3)) {
+    int both_layers = layer_on(&s->layer[0]) && layer_on(&s->layer[1]);
+    int rv_ducked = s->tight >= (both_layers ? 4 : 3);
+    if (rv_wl && s->rv_wet > 0.0f && (s->rv_duck > 0.0f || !rv_ducked)) {
         for (size_t i = 0; i < n; i++) {
             float duck = s->rv_duck;
-            if (s->tight == 3) {
+            if (rv_ducked) {
                 s->rv_duck = duck > ACID_DUCK_DOWN ? duck - ACID_DUCK_DOWN : 0.0f;
             } else if (duck < 1.0f) {
                 s->rv_duck = duck < 1.0f - ACID_DUCK_UP ? duck + ACID_DUCK_UP : 1.0f;
@@ -2572,6 +2737,7 @@ int acid_synth_import(acid_synth_t *s, const void *buf, size_t len)
     if (s->drone) {
         drone_retune(s);
     }
+    update_auto_eco(s);
     return 1;
 }
 

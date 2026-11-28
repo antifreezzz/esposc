@@ -42,17 +42,44 @@
   else {
     const fs = buildScene('plateFrame', 'dac', 'combo'), ft = templateSheets(fs), fb = n => ft.find(s => s.name === n);
     ok(/171 x 125/.test(fs.dims), `каркас: габарит ${fs.dims}, ждали 171 x 125`);
-    for (const k of ['zf', 'uaX', 'dacX', 'pwrRound', 'pwrZ', 'usbPocket']) ok(FORMS.plateFrame[k] === FORMS.plateTall[k], `каркас: ${k} не совпадает с Плитой↑`);
+    for (const k of ['zf', 'uaX', 'dacX', 'pwrRound', 'usbPocket']) ok(FORMS.plateFrame[k] === FORMS.plateTall[k], `каркас: ${k} не совпадает с Плитой↑`);
+    ok(FORMS.plateFrame.pwrZ < FORMS.plateTall.pwrZ, 'каркас: вход 5V не опущен под KCD11');
     ok(FRAME.SKIN === 3 && near(FRAME.SKIN + 2 * FRAME.CLEAR, 3.6), 'паз не 3.6 под лист 3 мм');
     ok(fb('Нижний каркас') && fb('Задняя панель') && fb('Крышка'), 'каркас: нет нижней рамки, задней или верхней панели');
     const fr = fs.parts.find(p => p.name === 'Нижний каркас');
     const fl = fs.parts.find(p => p.name === 'Крышка');
     ok(fr && fr.geos.get(MAT.shell).rec.filter(r => near(r.d, FRAME.DEPTH)).length === 8, 'в нижнем каркасе нет восьми обрезанных у стоек направляющих');
     ok(fl && fl.geos.get(MAT.lid).rec.filter(r => near(r.d, FRAME.DEPTH)).length === 8, 'в верхней панели нет восьми направляющих пазов');
+    ok(fr && fr.geos.get(MAT.shell).rec.some(r => near(r.d, 1.5)), 'в нижнем каркасе нет тонкой перемычки дна 1.5 мм');
+    const fsSheet = fb('Нижний каркас');
+    ok(fsSheet && !fsSheet.through.some(h => h.bw > 140 && h.bh > 95), 'каркас: дно всё ещё сквозное');
+    ok(fsSheet && fsSheet.pockets.some(h => h.bw > 140 && h.bh > 95), 'каркас: вырез дна не перекрыт тонкой перемычкой');
     const rearF = fb('Задняя панель');
     ok(rearF && near(rearF.w, 165) && near(rearF.h, 38) && near(rearF.thick, 2.5), 'каркас: неверная задняя панель');
     ok(rearF && rearF.through.length === 5, `каркас: на задней панели ${rearF?.through.length} отверстий вместо пяти`);
-    ok(rearF && rearF.through.some(h => near(h.round, 12.2)), 'каркас: нет круглого отверстия KCD11 ⌀12.2');
+    const swHole = rearF && rearF.through.find(h => near(h.round, 12.2));
+    const pwrHole = rearF && rearF.through.find(h => near(h.round, 11.5));
+    ok(swHole, 'каркас: нет круглого отверстия KCD11 ⌀12.2');
+    ok(swHole && pwrHole && near(swHole.cx, pwrHole.cx, .1) && swHole.cy > pwrHole.cy + 12,
+      `каркас: KCD11 не над входом 5V (${swHole?.cx.toFixed(1)}, ${swHole?.cy.toFixed(1)})`);
+    const sw = fs.parts.find(p => p.name === 'Кнопка включения KCD11');
+    const swGeo = sw && sw.geos.get(MAT.dark);
+    let swY = 1e9;
+    if (swGeo) for (let i = 1; i < swGeo.d.length; i += 8) swY = Math.min(swY, swGeo.d[i]);
+    ok(swGeo && swY < -2.6, 'каркас: у KCD11 нет клавиши-коромысла, торчащей из кольца');
+    // задние направляющие не должны пересекать колонку 5V/KCD11: нужен вырез под фланцы
+    const guideAt = (part, x) => {
+      if (!part) return false;
+      for (const g of part.geos.values()) for (const r of g.rec || []) {
+        if (!near(r.d, FRAME.DEPTH)) continue;
+        const wx = r.outer.map(([a, b]) => r.F.o[0] + a * r.F.u[0] + b * r.F.v[0]);
+        const wy = r.outer.map(([a, b]) => r.F.o[1] + a * r.F.u[1] + b * r.F.v[1]);
+        if (Math.max(...wy) > 10) continue;
+        if (x > Math.min(...wx) + .01 && x < Math.max(...wx) - .01) return true;
+      }
+      return false;
+    };
+    ok(!guideAt(fr, 143) && !guideAt(fl, 143), 'каркас: направляющие перекрывают 5V/KCD11, нужны вырезы');
     const com = rearF && rearF.through.find(h => near(h.bw, 9.4) && near(h.bh, 3.8) && near(h.cx, fs.X + 2.5 - 96, .1));
     ok(com, 'каркас: COM не перенесён на заднюю панель');
     ok(fs.parts.some(p => p.name === 'Удлинитель COM USB-C'), 'каркас: нет внутреннего удлинителя COM');
@@ -66,14 +93,32 @@
     const posts = fs.parts.filter(p => p.name.startsWith('Стойка '));
     ok(posts.length === 4, `каркас: ${posts.length} полноразмерных стоек вместо четырёх`);
     ok(!fs.parts.some(p => p.name.startsWith('Уголок ')), 'каркас: остались старые уголки');
+    const wallMin = s => {
+      let m = 1e9;
+      for (const h of s.through) {
+        if (!h.round) continue;
+        for (let i = 0; i < s.outline.length; i++) {
+          const [ax, ay] = s.outline[i], [bx, by] = s.outline[(i + 1) % s.outline.length];
+          const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy || 1;
+          const t = Math.max(0, Math.min(1, ((h.cx - ax) * dx + (h.cy - ay) * dy) / L));
+          m = Math.min(m, Math.hypot(h.cx - ax - t * dx, h.cy - ay - t * dy) - h.round / 2);
+        }
+      }
+      return m;
+    };
     for (const p of posts) {
       const rec = p.geos.get(MAT.shell)?.rec || [];
       ok(rec.length === 1 && near(rec[0].d, fs.H) && rec[0].outer.length === 8, `${p.name}: нет C-образной стойки на всю высоту ${fs.H}`);
-      ok(rec.flatMap(r => r.holes).length === 2, `${p.name}: нет отверстий M3 и под направляющий штифт`);
+      const s = fb(p.name), hs = s ? s.through.filter(h => h.round) : [];
+      ok(hs.length === 1, `${p.name}: ${hs.length} отверстий вместо одного M3`);
+      if (s) {
+        const w = wallMin(s);
+        ok(w >= 1.2, `${p.name}: стенка ${w.toFixed(2)} мм у отверстий, нужно не меньше 1.2`);
+      }
     }
     const frameSheet = fb('Нижний каркас');
     ok(frameSheet && frameSheet.through.filter(h => near(h.round, 3.4)).length === 4, 'каркас: нет четырёх сквозных отверстий M3 под стойки');
-    ok(frameSheet && frameSheet.through.filter(h => near(h.round, 3)).length === 4, 'каркас: нет четырёх отверстий ⌀3 под направляющие штифты');
+    ok(frameSheet && !frameSheet.through.some(h => near(h.round, 3)), 'каркас: остались отверстия под направляющие штифты');
     const lidSheet = fb('Крышка');
     ok(lidSheet && lidSheet.through.filter(h => near(h.round, 3.4)).length === 4, 'каркас: крышка не крепится четырьмя винтами к полноразмерным стойкам');
   }

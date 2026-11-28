@@ -7,7 +7,8 @@ CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y
 CONFIG_FREERTOS_HZ=1000
-CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 # RGB-экран из PSRAM: кэш данных побольше, иначе экран дёргается при нагрузке на флэш
 CONFIG_ESP32S3_DATA_CACHE_64KB=y
 CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
@@ -19,9 +20,19 @@ CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=n
 CONFIG_LV_COLOR_DEPTH_16=y
 CONFIG_LV_FONT_MONTSERRAT_14=y
 # LVGL: куча на все объекты экрана (меню, свои страницы, сцены, редактор, Grids); 96 КБ не хватило экрану Grids
-CONFIG_LV_MEM_SIZE=131072
+CONFIG_LV_MEM_SIZE=110592
 # Смена экрана - полная перерисовка LVGL, на -Og и с кэшем команд 16 КБ она шла 115-160 мс (стенд UI_BENCH,
 # 2026-11-11). Код исполняется из PSRAM, и отрисовка упиралась в промахи кэша команд: 32 КБ дали 100 -> 65 мс,
 # -O2 - ещё ~15 %. Горячие функции LVGL лежат во внутренней памяти (main/linker.lf).
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
+# OTA с автооткатом; WiFi поднимается только в режиме OTA и не должен занимать IRAM и внутренний .bss в обычной работе.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+CONFIG_ESP_WIFI_IRAM_OPT=n
+CONFIG_ESP_WIFI_RX_IRAM_OPT=n
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+# Выносит статический .bss библиотек WiFi/LWIP/WPA в PSRAM, не трогая кучу LVGL.
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+# PHY не держим в IRAM, кэш NVS в PSRAM: внутренняя RAM нужна буферу экрана и чашке Петри.
+CONFIG_ESP_PHY_IRAM_OPT=n
+CONFIG_NVS_ALLOCATE_CACHE_IN_SPIRAM=y

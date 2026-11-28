@@ -10,6 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "synth_ota.h"
 
 #define PORT UART_NUM_1
 #define PIN_TX 17
@@ -42,6 +43,22 @@ _Static_assert(ACID_PAGE_MOD1 == PL_PAGE_MOD1 && ACID_BSP_MOD_FIRST == PL_BSP_MO
                    ACID_SHAPE_ENV == PL_MOD_SHAPE_ENV,
                "modulator numbers shared by synth and panel");
 _Static_assert((int)PL_ROUTES == (int)ACID_ROUTES, "routes");
+_Static_assert(ACID_DSEQ_DRUMS == PL_DSEQ_DRUMS && ACID_DSEQ_PATS == PL_DSEQ_PATS &&
+                   ACID_DSEQ_STEPS == PL_DSEQ_STEPS && ACID_DSEQ_ROWS == PL_DSEQ_ROWS &&
+                   ACID_DSEQ_CELLS == PL_DSEQ_CELLS && ACID_DSEQ_SWING_MAX == PL_DSEQ_SWING_MAX &&
+                   ACID_DSEQ_OFF == PL_DSEQ_OFF && ACID_DSEQ_GHOST == PL_DSEQ_GHOST &&
+                   ACID_DSEQ_HIT == PL_DSEQ_HIT && ACID_DSEQ_ACCENT == PL_DSEQ_ACCENT,
+               "drum step sequencer constants shared by synth and panel");
+_Static_assert(acid_dseq_step_lv(0xE5) == pl_dseq_step_lv(0xE5) &&
+                   acid_dseq_step_sub(0xE5) == pl_dseq_step_sub(0xE5) &&
+                   acid_dseq_step_roll(0xE5) == pl_dseq_step_roll(0xE5),
+               "drum step byte format shared by synth and panel");
+_Static_assert(ACID_DSEQ_DIVS == PL_DSEQ_DIVS && ACID_DSEQ_DIV_16 == PL_DSEQ_DIV_16 &&
+                   ACID_DSEQ_DIV_8T == PL_DSEQ_DIV_8T,
+               "drum sequencer dividers");
+_Static_assert(ACID_SEQ_DIV_16 == PL_DSEQ_DIV_16 && ACID_SEQ_DIV_8T == PL_DSEQ_DIV_8T &&
+                   ACID_SEQ_DIVS == PL_DSEQ_DIVS,
+               "grids stamping dividers shared with acid_seq");
 
 
 _Static_assert(sizeof(pl_grids_pat_frame_t) == 3 + PL_GRIDS_PARTS * PL_GRIDS_STEPS && ACID_BEAT_STEPS * 2 == PL_GRIDS_STEPS,
@@ -55,12 +72,19 @@ typedef struct {
     uint8_t type, p[PANEL_GRIDS_MAX];
 } grids_frame_t;
 
+typedef struct {
+    uint8_t type, p[PANEL_DSEQ_MAX];
+} dseq_frame_t;
+
 static QueueHandle_t s_set_q, s_knob_q, s_page_q, s_edit_q, s_mod_edit_q, s_scene_q, s_petri_q, s_seq_q, s_grids_q;
+static QueueHandle_t s_dseq_q, s_dseq_pat_q;
 static const pl_grids_pat_t *s_gpat;
 static const acid_seq_t *s_seq;
+static const acid_dseq_t *s_dseq;
 static const acid_mod_t *s_mod;
 static volatile int s_bsp_bpm;
 static volatile int s_seq_pos_due;
+static volatile int s_dseq_pos_due;
 static const volatile int *s_live;
 static volatile uint32_t s_petri_count;
 static const acid_synth_t *s_synth;
@@ -72,9 +96,12 @@ static const volatile int *s_demo_song;
 static volatile int s_demo_due; // панель попросила следующее демо
 static volatile int s_mode_due = -1; // панель выбрала режим (PL_MODE), -1 - нет
 static volatile int s_snapshot_due;
+static volatile uint8_t s_sys_info_due;
 static unsigned s_custom_due; // бит своей страницы; ставит ядро 1, забирает задача связи (атомарно)
 static unsigned s_mod_due;    // бит модулятора; так же
 static volatile int s_scene_due;
+static unsigned s_scene_data_due;
+static QueueHandle_t s_seq_chunk_q, s_scene_data_q, s_proj_ctl_q;
 
 int panel_uart_receive_edit(pl_custom_edit_t *out)
 {
@@ -104,6 +131,26 @@ void panel_uart_mod_due(unsigned mask)
 void panel_uart_scene_due(void)
 {
     s_scene_due = 1;
+}
+
+int panel_uart_receive_seq_chunk(pl_seq_chunk_t *out)
+{
+    return s_seq_chunk_q && xQueueReceive(s_seq_chunk_q, out, 0) == pdTRUE;
+}
+
+int panel_uart_receive_scene_data(pl_scene_data_t *out)
+{
+    return s_scene_data_q && xQueueReceive(s_scene_data_q, out, 0) == pdTRUE;
+}
+
+int panel_uart_receive_proj_ctl(uint8_t *op)
+{
+    return s_proj_ctl_q && xQueueReceive(s_proj_ctl_q, op, 0) == pdTRUE;
+}
+
+void panel_uart_scene_data_due(unsigned mask)
+{
+    __atomic_fetch_or(&s_scene_data_due, mask, __ATOMIC_RELAXED);
 }
 
 int panel_uart_receive_petri(acid_petri_frame_t *out)
@@ -146,6 +193,32 @@ int panel_uart_receive_grids(uint8_t *type, uint8_t p[PANEL_GRIDS_MAX])
 void panel_uart_seq_pos_due(void)
 {
     s_seq_pos_due = 1;
+}
+
+void panel_uart_use_dseq(const acid_dseq_t *dq)
+{
+    s_dseq = dq;
+}
+
+void panel_uart_dseq_pos_due(void)
+{
+    s_dseq_pos_due = 1;
+}
+
+int panel_uart_receive_dseq(uint8_t *type, uint8_t p[PANEL_DSEQ_MAX])
+{
+    dseq_frame_t f;
+    if (!s_dseq_q || xQueueReceive(s_dseq_q, &f, 0) != pdTRUE) {
+        return 0;
+    }
+    *type = f.type;
+    memcpy(p, f.p, PANEL_DSEQ_MAX);
+    return 1;
+}
+
+int panel_uart_receive_dseq_pat(pl_dseq_pat_drum_t *out)
+{
+    return s_dseq_pat_q && xQueueReceive(s_dseq_pat_q, out, 0) == pdTRUE;
 }
 
 void panel_uart_set_bsp_bpm(int bpm)
@@ -203,11 +276,23 @@ void panel_uart_snapshot_due(void)
     s_snapshot_due = 1;
 }
 
+void panel_uart_sys_info_due(void)
+{
+    s_sys_info_due = 1;
+}
+
 static void send(uint8_t type, const void *p, size_t n)
 {
     uint8_t f[PL_FRAME_MAX];
     size_t len = pl_encode(type, p, n, f);
     uart_write_bytes(PORT, f, len);
+}
+
+static void send_sys_info(void)
+{
+    pl_sys_info_t sinfo;
+    synth_ota_fill_sys_info(&sinfo);
+    send(PL_SYS_INFO, &sinfo, sizeof sinfo);
 }
 
 static void send_snapshot(void)
@@ -221,7 +306,7 @@ static void send_snapshot(void)
     snap.bsp_page = (uint8_t)acid_link_page(s_link, s_synth);
     for (int p = 0; p < PL_PAGES; p++) {
         for (int e = 0; e < PL_KNOBS; e++) {
-            snap.raw[p][e] = (uint8_t)acid_synth_knob(s_synth, p, e);
+            snap.raw[p][e] = (uint8_t)acid_synth_user_knob(s_synth, p, e);
             int i = p * PL_KNOBS + e;
             snap2.held[i / 8] |= (uint8_t)((s_link->held[p][e] ? 1 : 0) << (i % 8));
         }
@@ -292,6 +377,22 @@ static void send_scene_state(void)
     send(PL_SCENE_STATE, &st, sizeof st);
 }
 
+static void send_scene_data(int idx)
+{
+    pl_scene_data_t sd;
+    sd.idx = (uint8_t)idx;
+    sd.used = (uint8_t)((s_scene->used >> idx) & 1);
+    for (int p = 0; p < PL_PAGES; p++) {
+        for (int e = 1; e < PL_KNOBS; e++) {
+            sd.knob[p][e - 1] = s_scene->knob[idx][p][e];
+        }
+    }
+    for (int e = 1; e < PL_KNOBS; e++) {
+        sd.user0[e - 1] = s_scene->user[idx][0][e];
+    }
+    send(PL_SCENE_DATA, &sd, sizeof sd);
+}
+
 // Всё секвенсера синта k: ядро 1 может править посреди копии - старое значение до следующего HELLO, звук не трогает.
 static void send_seq_meta(int k)
 {
@@ -355,6 +456,12 @@ static void link_task(void *arg)
                     xQueueSend(s_mod_edit_q, p, 0);
                 } else if (type == PL_SCENE && len == sizeof(pl_scene_t)) {
                     xQueueSend(s_scene_q, p, 0);
+                } else if (type == PL_SEQ_PAT_CHUNK && len == sizeof(pl_seq_chunk_t)) {
+                    xQueueSend(s_seq_chunk_q, p, 0);
+                } else if (type == PL_SCENE_DATA && len == sizeof(pl_scene_data_t)) {
+                    xQueueSend(s_scene_data_q, p, 0);
+                } else if (type == PL_PROJ_CTL && len == 1) {
+                    xQueueSend(s_proj_ctl_q, p, 0);
                 } else if (type >= PL_PETRI_0 && type <= PL_PETRI_3) {
                     if (pl_petri_collect(&prx, type, p, len)) {
                         memcpy(pf.tab, prx.tab, sizeof pf.tab);
@@ -371,12 +478,24 @@ static void link_task(void *arg)
                     grids_frame_t f = {.type = type};
                     memcpy(f.p, p, len);
                     xQueueSend(s_grids_q, &f, 0);
+                } else if ((type == PL_DSEQ_STEP || type == PL_DSEQ_CTRL || type == PL_DSEQ_ROW) &&
+                           len <= PANEL_DSEQ_MAX) {
+                    dseq_frame_t f = {.type = type};
+                    memcpy(f.p, p, len);
+                    xQueueSend(s_dseq_q, &f, 0);
+                } else if (type == PL_DSEQ_PAT_DRUM && len == sizeof(pl_dseq_pat_drum_t)) {
+                    xQueueSend(s_dseq_pat_q, p, 0);
                 } else if (type == PL_DEMO) {
                     s_demo_due = 1;
                 } else if (type == PL_MODE && len == 1) {
                     s_mode_due = p[0];
                 } else if (type == PL_HELLO) {
+                    seq_frame_t hf = {.type = PL_SEQ_HOLD, .p = {0xFF, 0, 0}};
+                    xQueueSend(s_seq_q, &hf, 0);
                     s_snapshot_due = 1;
+                } else if (type == PL_OTA_ENTER && len == PL_OTA_MAGIC_LEN &&
+                           memcmp(p, PL_OTA_MAGIC_BYTES, PL_OTA_MAGIC_LEN) == 0) {
+                    synth_ota_request_reboot();
                 }
                 got = pl_rx_next(&rx, &type, &p, &len);
             }
@@ -396,14 +515,38 @@ static void link_task(void *arg)
         static int s_lock_synth = -1;
         static int s_lock_pat = 0;
         static int s_lock_step = 0;
+        static int s_dseq_pat = -1;
+        static int s_dseq_drm = 0;
+        if (s_sys_info_due) {
+            s_sys_info_due = 0;
+            send_sys_info();
+        }
         if (s_snapshot_due) {
             s_snapshot_due = 0;
             send_snapshot();
+            send_sys_info();
             due = (1u << ACID_USER_PAGES) - 1; // за снимком - свои страницы, модуляторы и сцены
             mdue = (1u << ACID_MODS) - 1;
             s_scene_due = 1;
+            __atomic_fetch_or(&s_scene_data_due, s_scene->used, __ATOMIC_RELAXED);
             for (int k = 0; k < ACID_SEQ_SYNTHS; k++) {
                 send_seq_meta(k);
+            }
+            if (s_dseq) {
+                pl_dseq_meta_t meta;
+                meta.run = s_dseq->run;
+                meta.edit = s_dseq->edit;
+                memcpy(meta.len, s_dseq->len, sizeof meta.len);
+                memcpy(meta.div, s_dseq->div, sizeof meta.div);
+                memcpy(meta.swing, s_dseq->swing, sizeof meta.swing);
+                memcpy(meta.cell, s_dseq->cell, sizeof meta.cell);
+                memcpy(meta.rep, s_dseq->rep, sizeof meta.rep);
+                send(PL_DSEQ_META, &meta, sizeof meta);
+                s_dseq_pat = 0;
+                s_dseq_drm = 0;
+                s_dseq_pos_due = 1;
+            } else {
+                s_dseq_pat = -1;
             }
             for (int k = 0; k < 2; k++) {
                 uint8_t route_buf[2];
@@ -484,6 +627,34 @@ static void link_task(void *arg)
                 }
             }
         }
+        if (s_dseq && s_dseq_pat >= 0) {
+            int sent_pat = 0;
+            while (sent_pat < 4 && s_dseq_pat < PL_DSEQ_PATS) {
+                const uint8_t *steps = s_dseq->pat[s_dseq_pat][s_dseq_drm];
+                int nonempty = 0;
+                for (int st = 0; st < PL_DSEQ_STEPS; st++) {
+                    if (steps[st] != 0) {
+                        nonempty = 1;
+                        break;
+                    }
+                }
+                if (nonempty) {
+                    pl_dseq_pat_drum_t f;
+                    f.pat = (uint8_t)s_dseq_pat;
+                    f.drum = (uint8_t)s_dseq_drm;
+                    memcpy(f.steps, steps, PL_DSEQ_STEPS);
+                    send(PL_DSEQ_PAT_DRUM, &f, sizeof f);
+                    sent_pat++;
+                }
+                if (++s_dseq_drm >= PL_DSEQ_DRUMS) {
+                    s_dseq_drm = 0;
+                    if (++s_dseq_pat >= PL_DSEQ_PATS) {
+                        s_dseq_pat = -1;
+                        break;
+                    }
+                }
+            }
+        }
         for (int up = 0; up < ACID_USER_PAGES; up++) {
             if (due & (1u << up)) {
                 send_custom(up);
@@ -511,6 +682,21 @@ static void link_task(void *arg)
             s_scene_due = 0;
             send_scene_state();
         }
+        unsigned sd_due = __atomic_load_n(&s_scene_data_due, __ATOMIC_RELAXED);
+        if (sd_due) {
+            int sd_sent = 0;
+            unsigned sd_clear = 0;
+            for (int k = 0; k < PL_SCENES && sd_sent < 2; k++) {
+                if (sd_due & (1u << k)) {
+                    send_scene_data(k);
+                    sd_clear |= 1u << k;
+                    sd_sent++;
+                }
+            }
+            if (sd_clear) {
+                __atomic_fetch_and(&s_scene_data_due, ~sd_clear, __ATOMIC_RELAXED);
+            }
+        }
         if (s_load_due) {
             s_load_due = 0;
             pl_load_t l = s_load;
@@ -536,6 +722,18 @@ static void link_task(void *arg)
             if (memcmp(&pos, &seq_sent[k], sizeof pos) != 0) {
                 seq_sent[k] = pos;
                 send(PL_SEQ_POS, &pos, sizeof pos);
+            }
+        }
+        static pl_dseq_pos_t dseq_pos_sent;
+        if (s_dseq_pos_due) {
+            s_dseq_pos_due = 0;
+            memset(&dseq_pos_sent, 0xFF, sizeof dseq_pos_sent); // такой позиции не бывает: уйдёт заново
+        }
+        if (s_dseq) {
+            pl_dseq_pos_t pos = {s_dseq->cur_pat, s_dseq->step, s_dseq->row, s_dseq->c, s_dseq->n, s_dseq->run};
+            if (memcmp(&pos, &dseq_pos_sent, sizeof pos) != 0) {
+                dseq_pos_sent = pos;
+                send(PL_DSEQ_POS, &pos, sizeof pos);
             }
         }
         acid_link_ev_t ev;
@@ -580,8 +778,13 @@ esp_err_t panel_uart_start(const acid_synth_t *s, const acid_link_t *l, const ac
     s_petri_q = xQueueCreate(1, sizeof(acid_petri_frame_t));
     s_seq_q = xQueueCreate(32, sizeof(seq_frame_t)); // рисование пальцем: шаг за шагом, кадр на шаг
     s_grids_q = xQueueCreate(8, sizeof(grids_frame_t)); // тапы по клеткам редактора и целые рисунки
+    s_seq_chunk_q = xQueueCreate(8, sizeof(pl_seq_chunk_t));
+    s_scene_data_q = xQueueCreate(8, sizeof(pl_scene_data_t));
+    s_proj_ctl_q = xQueueCreate(4, 1);
+    s_dseq_q = xQueueCreate(32, sizeof(dseq_frame_t));
+    s_dseq_pat_q = xQueueCreate(8, sizeof(pl_dseq_pat_drum_t));
     if (!s_set_q || !s_knob_q || !s_page_q || !s_edit_q || !s_mod_edit_q || !s_scene_q || !s_petri_q || !s_seq_q ||
-        !s_grids_q) {
+        !s_grids_q || !s_seq_chunk_q || !s_scene_data_q || !s_proj_ctl_q || !s_dseq_q || !s_dseq_pat_q) {
         return ESP_ERR_NO_MEM;
     }
     // Ниже slot1 и USB: связь с экраном подождёт, звук нет.

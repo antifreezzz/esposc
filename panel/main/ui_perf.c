@@ -16,7 +16,7 @@
 #define XY_DOT 18
 
 static const char *const STUTTER_TXT[PL_PUI_STUTTERS] = {"OFF", "1/4", "1/8", "1/16", "1/32"};
-static const char *const FADER_NAME[PL_PUI_FADERS] = {"MASTER", "KICK", "HATS", "CLAP", "SNARE", "SYN 1", "SYN 2"};
+static const char *const FADER_NAME[PL_PUI_FADERS] = {"MASTER", "KICK", "HATS", "CLAP", "SNARE", "V1", "V2"};
 static const uint8_t FADER_CPAGE[PL_PUI_FADERS] = {0, 1, 1, 1, 1, 6, 7};
 
 static struct {

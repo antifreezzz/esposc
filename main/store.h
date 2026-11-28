@@ -5,7 +5,7 @@
 
 // Память в NVS: blob на ключ. Ключи: STORE_KNOBS (ручки синтов), STORE_CUSTOM (свои страницы),
 // STORE_SCENES (сцены), STORE_SEQ (секвенсер), STORE_MOD (модуляторы), STORE_MODE (режим без BSP: песня демо,
-// дрон или секвенсер), STORE_GRIDS (свои рисунки Grids).
+// дрон или секвенсер), STORE_GRIDS (свои рисунки Grids), STORE_DSEQ (секвенсер ударки).
 #define STORE_KNOBS "knobs"
 #define STORE_CUSTOM "custom"
 #define STORE_SCENES "scenes"
@@ -13,6 +13,7 @@
 #define STORE_MOD "mod"
 #define STORE_MODE "mode"
 #define STORE_GRIDS "grids"
+#define STORE_DSEQ "dseq"
 
 esp_err_t store_start(void);
 // Прочитать blob ключа: длина или 0, если записи нет.

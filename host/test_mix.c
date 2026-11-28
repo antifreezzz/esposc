@@ -3,40 +3,55 @@
 #include "pl_proto.h"
 #include "test.h"
 
-static int hit(int page, int enc, int type, int ltype, int tp, int te)
+static int hit(int page, int enc, int type, int route, int tp, int te)
 {
     int p = -1, e = -1;
-    return pl_mix_target(page, enc, type, ltype, &p, &e) && p == tp && e == te;
+    return pl_mix_target_route(page, enc, type, route, &p, &e) && p == tp && e == te;
 }
 
-static int none(int page, int enc, int type, int ltype)
+static int none(int page, int enc, int type, int route)
 {
     int p, e;
-    return !pl_mix_target(page, enc, type, ltype, &p, &e);
+    return !pl_mix_target_route(page, enc, type, route, &p, &e);
 }
 
 TEST(test_synth_mix)
 {
-    int s1 = PL_PAGE_MIX_SYN1, s2 = PL_PAGE_MIX_SYN1 + 1;
-    CHECK(pl_mix_is(s1) && pl_mix_is(s2) && pl_mix_is(PL_PAGE_MIX_DRUMS) && !pl_mix_is(0) && !pl_mix_is(PL_USER_FIRST));
-    CHECK(!pl_mix_is(PL_PAGE_MIX_DRUMS + PL_MIX_PAGES));
-    CHECK(hit(s1, 1, 0, 0, 0, 3) && hit(s2, 1, 0, 0, 0, 4));   // громкость: MIX E4 / E5
-    CHECK(hit(s1, 2, 0, 0, 0, 13) && hit(s2, 2, 0, 0, 0, 14)); // панорама: MIX E14 / E15
-    CHECK(hit(s1, 3, 0, 0, 8, 3) && hit(s2, 3, 0, 0, 8, 4));   // посыл в дилэй: FX E4 / E5
-    CHECK(hit(s1, 4, 0, 0, 8, 12) && hit(s2, 4, 0, 0, 8, 13)); // громкость слоя: FX E13 / E14
-    // TRANS по типу: 303 - E10, Plaits - E9, у чашки нет
-    CHECK(hit(s1, 5, 0, 0, PL_PAGE_SYNTH1, 9) && hit(s1, 5, 7, 0, PL_PAGE_SYNTH1, 8) && none(s1, 5, PL_TYPE_PETRI, 0));
-    CHECK(hit(s2, 5, 24, 0, PL_PAGE_SYNTH1 + 1, 8));
-    // TRANS слоя: по типу слоя, у выключенного нет
-    CHECK(hit(s1, 6, 0, 0, PL_PAGE_LAYER1, 9) && hit(s2, 6, 0, 3, PL_PAGE_LAYER1 + 1, 8) && none(s1, 6, 0, PL_LAYER_OFF));
-    // перегруз, тон, вой: E14-E16 у любого типа
+    int v1 = PL_PAGE_MIX_V1, v2 = PL_PAGE_MIX_V2, v3 = PL_PAGE_MIX_V3, v4 = PL_PAGE_MIX_V4;
+    CHECK(pl_mix_is(PL_PAGE_MIX_DRUMS) && pl_mix_is(v1) && pl_mix_is(v2) && pl_mix_is(v3) && pl_mix_is(v4));
+    CHECK(!pl_mix_is(0) && !pl_mix_is(PL_USER_FIRST) && !pl_mix_is(PL_PAGE_MOD1));
+    CHECK(!pl_mix_is(PL_PAGE_REVERB) && !pl_mix_is(PL_PAGE_PITCH) && !pl_mix_is(PL_VIEW_PAGES));
+    // V1 / V2 MIX: громкость, панорама, дилэй, TRANS, перегруз.
+    CHECK(hit(v1, 1, 0, 0, 0, 3) && hit(v2, 1, 0, 0, 0, 4));
+    CHECK(hit(v1, 2, 0, 0, 0, 13) && hit(v2, 2, 0, 0, 0, 14));
+    CHECK(hit(v1, 3, 0, 0, 8, 3) && hit(v2, 3, 0, 0, 8, 4));
+    CHECK(hit(v1, 4, 0, 0, PL_PAGE_SYNTH1, 9) && hit(v1, 4, 7, 0, PL_PAGE_SYNTH1, 8) && none(v1, 4, PL_TYPE_PETRI, 0));
+    CHECK(hit(v2, 4, 24, 0, PL_PAGE_SYNTH1 + 1, 8));
     for (int k = 0; k < 3; k++) {
-        CHECK(hit(s1, 7 + k, 0, 0, PL_PAGE_SYNTH1, 13 + k) && hit(s2, 7 + k, PL_TYPE_PETRI, 0, PL_PAGE_SYNTH1 + 1, 13 + k));
+        CHECK(hit(v1, 5 + k, 0, 0, PL_PAGE_SYNTH1, 13 + k) && hit(v2, 5 + k, PL_TYPE_PETRI, 0, PL_PAGE_SYNTH1 + 1, 13 + k));
     }
-    for (int e = 10; e < PL_KNOBS; e++) {
-        CHECK(none(s1, e, 0, 0));
+    for (int e = 8; e < PL_KNOBS; e++) {
+        CHECK(none(v1, e, 0, 0) && none(v2, e, 0, 0));
     }
-    CHECK(none(s1, 0, 0, 0) && none(s1, 16, 0, 0) && none(0, 1, 0, 0));
+    CHECK(none(v1, 0, 0, 0) && none(v1, 16, 0, 0) && none(0, 1, 0, 0));
+
+    // V3 / V4 MIX: своя громкость FX 13-14, шина панорамы и дилэя по маршруту, TRANS и DRIVE при активном типе.
+    CHECK(hit(v3, 1, 0, 0, 8, 12) && hit(v4, 1, 0, 0, 8, 13));
+    CHECK(hit(v3, 2, 0, 0, 0, 13) && hit(v3, 3, 0, 0, 8, 3)); // LYR V1 -> шина V1
+    CHECK(hit(v3, 2, 0, 1, 0, 14) && hit(v3, 3, 0, 1, 8, 4)); // LYR V2 -> шина V2
+    CHECK(hit(v3, 2, 0, 3, 0, 14) && hit(v3, 3, 0, 3, 8, 4)); // DUO V2 -> шина V2
+    CHECK(hit(v3, 2, 0, 4, 0, 13) && hit(v3, 3, 0, 4, 8, 3)); // OWN TRACK V3 -> шина V1
+    CHECK(hit(v4, 2, 0, 0, 0, 13) && hit(v4, 3, 0, 0, 8, 3)); // V4 в LYR V1 -> шина V1
+    CHECK(hit(v4, 2, 0, 1, 0, 14) && hit(v4, 3, 0, 1, 8, 4)); // V4 в LYR V2 -> шина V2
+    CHECK(hit(v4, 2, 0, 4, 0, 14) && hit(v4, 3, 0, 4, 8, 4)); // OWN TRACK V4 -> шина V2
+    CHECK(hit(v3, 4, 0, 0, PL_PAGE_LAYER1, 9) && hit(v4, 4, 11, 0, PL_PAGE_LAYER1 + 1, 8));
+    CHECK(none(v3, 4, PL_LAYER_OFF, 0) && none(v3, 5, PL_LAYER_OFF, 0) && none(v3, 6, PL_LAYER_OFF, 0) && none(v3, 7, PL_LAYER_OFF, 0));
+    for (int k = 0; k < 3; k++) {
+        CHECK(hit(v3, 5 + k, 0, 0, PL_PAGE_LAYER1, 13 + k) && hit(v4, 5 + k, 7, 1, PL_PAGE_LAYER1 + 1, 13 + k));
+    }
+    for (int e = 8; e < PL_KNOBS; e++) {
+        CHECK(none(v3, e, 0, 0) && none(v4, e, 0, 0));
+    }
 }
 
 TEST(test_drums_mix)
@@ -53,15 +68,20 @@ TEST(test_drums_mix)
 // Цель - настоящая ручка штатной страницы, не тип синта.
 TEST(test_targets_valid)
 {
-    static const int TYPES[] = {0, 1, 24, PL_TYPE_PETRI};
-    for (int page = PL_PAGE_MIX_DRUMS; page < PL_PAGE_MIX_DRUMS + PL_MIX_PAGES; page++) {
+    static const int PAGES[5] = {PL_PAGE_MIX_DRUMS, PL_PAGE_MIX_V1, PL_PAGE_MIX_V2, PL_PAGE_MIX_V3, PL_PAGE_MIX_V4};
+    static const int TYPES[4] = {0, 1, 24, PL_LAYER_OFF};
+    for (int pi = 0; pi < 5; pi++) {
+        int page = PAGES[pi];
         for (int ti = 0; ti < 4; ti++) {
-            for (int enc = 1; enc < PL_KNOBS; enc++) {
-                int p, e;
-                if (pl_mix_target(page, enc, TYPES[ti], TYPES[ti] == PL_TYPE_PETRI ? PL_LAYER_OFF : TYPES[ti], &p, &e)) {
-                    CHECK(p >= 0 && p < PL_PAGES && e >= 1 && e < PL_KNOBS);
-                    int synth = p == PL_PAGE_SYNTH1 || p == PL_PAGE_SYNTH1 + 1 || p == PL_PAGE_LAYER1 || p == PL_PAGE_LAYER1 + 1;
-                    CHECK(!(synth && e == 1)); // тип синта псевдонимом не крутим
+            int t = (page <= PL_PAGE_MIX_V2 && TYPES[ti] == PL_LAYER_OFF) ? PL_TYPE_PETRI : TYPES[ti];
+            for (int r = 0; r < PL_ROUTES; r++) {
+                for (int enc = 1; enc < PL_KNOBS; enc++) {
+                    int p, e;
+                    if (pl_mix_target_route(page, enc, t, r, &p, &e)) {
+                        CHECK(p >= 0 && p < PL_PAGES && e >= 1 && e < PL_KNOBS);
+                        int synth = p == PL_PAGE_SYNTH1 || p == PL_PAGE_SYNTH1 + 1 || p == PL_PAGE_LAYER1 || p == PL_PAGE_LAYER1 + 1;
+                        CHECK(!(synth && e == 1)); // тип синта псевдонимом не крутим
+                    }
                 }
             }
         }

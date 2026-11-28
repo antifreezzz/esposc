@@ -21,6 +21,7 @@
 #include "pl_load.h"
 #include "samples_part.h"
 #include "store.h"
+#include "synth_ota.h"
 #include "usb_host_task.h"
 
 #define SR 48000
@@ -74,6 +75,9 @@ static int s_seq_mode;           // режим СЕКВ без BSP: ручки �
 static acid_seq_t s_seq;         // секвенсер: переживает смену режима, во flash (STORE_SEQ)
 static acid_seq_clk_t s_seq_clk; // внутренний клок секвенсера, когда клока BSP нет
 static int s_seq_save;           // правили секвенсер: записать в тишине
+static acid_dseq_t s_dseq;       // 8-дорожечный секвенсер ударки: переживает смену режима (STORE_DSEQ)
+static uint8_t s_dqblob[ACID_DSEQ_BLOB];
+static int s_dseq_save;          // правили секвенсер ударки: записать в тишине
 static pl_grids_pat_t s_gpat[PL_GRIDS_USER]; // свои рисунки Grids: переживают смену режима, во flash (STORE_GRIDS)
 static int s_gpat_save;          // правили свой рисунок: записать в тишине
 static acid_link_t s_link;       // панель: подхват BSP, глушение ручек демо
@@ -104,6 +108,9 @@ typedef struct {
     int64_t worst_us, mean_us, slot1_worst_us, slot1_mean_us;
 } stats_msg_t;
 static QueueHandle_t s_stats_q;
+static volatile uint8_t s_ota_pending;     // образ ждёт подтверждения: synth_task взводит s_ota_confirm_due
+static volatile uint8_t s_ota_confirm_due; // пора подтвердить образ (ставит synth_task)
+static uint32_t s_ota_blocks;              // блоков с запуска: порог стабильного звука для подтверждения
 static pl_load_acc_t s_load; // период индикатора загрузки панели: ядро 0 копит в slot1_task, ядро 1 - в цикле
 
 // Стенд замеров (сборка с -DESPOSC_STRESS=1): вместо демо стресс-песня, BSP не слушаем, защита от перегруза
@@ -176,6 +183,43 @@ static void to_panel(int n, acid_link_ev_t *lev)
     }
 }
 
+static int s_proj_loading;
+static int s_proj_finalize;
+
+static void reset_project_state(void)
+{
+    acid_synth_notes_off(&s_synth);
+    acid_synth_init(&s_synth, (float)SR);
+    acid_synth_set_bank(&s_synth, s_bank);
+    acid_custom_init(&s_custom);
+    acid_scene_init(&s_scene);
+    acid_seq_init(&s_seq);
+    acid_dseq_init(&s_dseq);
+    acid_mod_init(&s_mod, (float)CHUNK / (float)SR);
+    pl_grids_user_init(s_gpat);
+    if (!s_live && (s_demo_on || s_drone)) {
+        s_demo_on = 0;
+        s_drone = 0;
+        s_seq_mode = 1;
+        s_demo_song = MODE_SEQ;
+    } else if (s_live && s_drone) {
+        s_drone = 0;
+    }
+    acid_synth_use_seq(&s_synth, (s_live || s_seq_mode) ? &s_seq : NULL);
+    acid_synth_use_dseq(&s_synth, (s_live && !s_drone) || s_seq_mode ? &s_dseq : NULL);
+    acid_synth_use_grids(&s_synth, s_gpat);
+    acid_synth_set_drone(&s_synth, 0);
+    acid_seq_clk_init(&s_seq_clk);
+    if (s_seq_mode) {
+        acid_midi_event_t st = {.type = ACID_MIDI_START};
+        acid_synth_midi(&s_synth, &st);
+    }
+    acid_link_init(&s_link);
+    acid_link_use_custom(&s_link, &s_custom);
+    acid_link_use_mod(&s_link, &s_mod);
+    acid_link_use_seq(&s_link, &s_seq);
+}
+
 // Правки своих страниц, целей модуляторов и сцены с панели, шаг перехода сцены. Перед каждым куском, как события MIDI.
 static void custom_and_scenes(void)
 {
@@ -194,8 +238,30 @@ static void custom_and_scenes(void)
     while (panel_uart_receive_scene(&sq)) {
         if (sq.op == PL_SCENE_STORE) {
             acid_scene_store(&s_scene, sq.n, &s_synth, &s_custom);
+            panel_uart_scene_data_due(1u << sq.n);
         } else {
             acid_scene_recall(&s_scene, sq.n, sq.bars);
+        }
+    }
+    pl_scene_data_t sd;
+    while (panel_uart_receive_scene_data(&sd)) {
+        if (sd.idx < ACID_SCENES) {
+            if (sd.used) {
+                s_scene.used |= (uint8_t)(1u << sd.idx);
+                for (int pg = 0; pg < ACID_PAGES; pg++) {
+                    s_scene.knob[sd.idx][pg][0] = 0;
+                    for (int enc = 1; enc < ACID_KNOBS; enc++) {
+                        s_scene.knob[sd.idx][pg][enc] = sd.knob[pg][enc - 1];
+                    }
+                }
+                memset(s_scene.user[sd.idx], 0, sizeof s_scene.user[sd.idx]);
+                for (int enc = 1; enc < ACID_KNOBS; enc++) {
+                    s_scene.user[sd.idx][0][enc] = sd.user0[enc - 1];
+                }
+            } else {
+                s_scene.used &= (uint8_t)~(1u << sd.idx);
+            }
+            s_scene.save = 1;
         }
     }
     if (acid_scene_step(&s_scene, &s_link, &s_synth)) {
@@ -260,6 +326,16 @@ static void seq_frames(void)
         }
         s_seq_save = 1;
     }
+    pl_seq_chunk_t sc;
+    while (panel_uart_receive_seq_chunk(&sc)) {
+        if (sc.synth < ACID_SEQ_SYNTHS && sc.pat < ACID_SEQ_PATS &&
+            sc.offset + PL_SEQ_CHUNK_STEPS <= ACID_SEQ_STEPS) {
+            for (int i = 0; i < PL_SEQ_CHUNK_STEPS; i++) {
+                acid_seq_set_step(&s_seq, sc.synth, sc.pat, sc.offset + i, sc.steps[i]);
+            }
+            s_seq_save = 1;
+        }
+    }
 }
 
 // Свои рисунки Grids с панели: в фазе событий, барабанщик читает их на тике клока в этой же задаче.
@@ -277,10 +353,47 @@ static void grids_frames(void)
     }
 }
 
+// Секвенсер ударки с панели: в фазе событий, как ручки и обычный секвенсер.
+static void dseq_frames(void)
+{
+    uint8_t type, p[PANEL_DSEQ_MAX];
+    while (panel_uart_receive_dseq(&type, p)) {
+        switch (type) {
+        case PL_DSEQ_STEP:
+            acid_dseq_set_step(&s_dseq, p[0], p[1], p[2], p[3]);
+            break;
+        case PL_DSEQ_CTRL: {
+            int run = p[0];
+            if (p[3] > 0) {
+                acid_dseq_set_cfg(&s_dseq, p[2], p[3], p[4] & 0x0F, (p[4] >> 4) & 0x03);
+            }
+            acid_dseq_set_edit(&s_dseq, p[1]);
+            if (run != PL_SEQ_KEEP && (run ? 1 : 0) != s_dseq.run) {
+                acid_synth_dseq_run(&s_synth, run ? 1 : 0); // без секвенсера в синте (демо, дрон) - ничего
+            }
+            panel_uart_dseq_pos_due(); // ▶ в демо синт не взял: панель должна увидеть настоящий run
+            break;
+        }
+        case PL_DSEQ_ROW:
+            acid_dseq_set_row(&s_dseq, p[0], p + 1, p[1 + ACID_DSEQ_CELLS]);
+            break;
+        default:
+            continue;
+        }
+        s_dseq_save = 1;
+    }
+    pl_dseq_pat_drum_t pd;
+    while (panel_uart_receive_dseq_pat(&pd)) {
+        acid_dseq_set_pat_drum(&s_dseq, pd.pat, pd.drum, pd.steps);
+        s_dseq_save = 1;
+    }
+}
+
 static void render_block(float *l, float *r)
 {
     static acid_midi_event_t demo_ev[DEMO_EVENTS];
     static acid_synth_src_t src;
+    static int s_pending_proj_end;
     for (int off = 0; off < BLOCK; off += CHUNK) {
         acid_midi_event_t ev;
         acid_link_ev_t lev;
@@ -302,14 +415,30 @@ static void render_block(float *l, float *r)
             acid_midi_event_t clk = {.type = ACID_MIDI_CLOCK};
             acid_synth_midi(&s_synth, &clk);
         } else {
-            // Свой клок секвенсера: в режиме СЕКВ всегда, с BSP - пока его клок молчит. Считает каждый кусок:
-            // молчание BSP отсчитывается и при стоящем секвенсере.
-            int n = acid_seq_clk_run(&s_seq_clk, s_seq.bpm, CHUNK, SR);
-            if (s_seq_mode || (s_live && seq_run_mask(&s_seq))) {
+            // Свой клок: в режиме СЕКВ или ДРОН с BSP всегда, в LIVE - пока молчит клок BSP.
+            // Считает каждый кусок: молчание BSP отсчитывается и при стоящем секвенсере.
+            int bpm = s_drone ? 125 : s_seq.bpm;
+            int n = acid_seq_clk_run(&s_seq_clk, bpm, CHUNK, SR);
+            if (s_seq_mode || (s_live && (s_drone || seq_run_mask(&s_seq) || s_dseq.run))) {
                 for (; n > 0; n--) {
                     acid_midi_event_t clk = {.type = ACID_MIDI_CLOCK};
                     acid_synth_midi(&s_synth, &clk);
                 }
+            }
+        }
+        uint8_t proj_op;
+        while (panel_uart_receive_proj_ctl(&proj_op)) {
+            if (proj_op == PL_PROJ_INIT) {
+                reset_project_state();
+                s_pending_proj_end = 0;
+                s_proj_loading = 0;
+                s_proj_finalize = 1;
+            } else if (proj_op == PL_PROJ_BEGIN) {
+                reset_project_state();
+                s_pending_proj_end = 0;
+                s_proj_loading = 1;
+            } else if (proj_op == PL_PROJ_END) {
+                s_pending_proj_end = 1;
             }
         }
         pl_set_t set;
@@ -326,6 +455,7 @@ static void render_block(float *l, float *r)
         custom_and_scenes();
         seq_frames();
         grids_frames();
+        dseq_frames();
         acid_petri_frame_t pf;
         if (panel_uart_receive_petri(&pf)) {
             acid_synth_petri(&s_synth, &pf); // оба ядра свободны: ящики голосов чашки
@@ -337,6 +467,11 @@ static void render_block(float *l, float *r)
         if (s_link.snapshot_due) {
             s_link.snapshot_due = 0; // сменился тип синта: у типа своя память, страница новая целиком
             panel_uart_snapshot_due();
+        }
+        if (s_pending_proj_end && s_link.dq_n == 0) {
+            s_pending_proj_end = 0;
+            s_proj_loading = 0;
+            s_proj_finalize = 1;
         }
         int ready = s_slot1_next;
         s_slot1_next ^= 1;
@@ -373,9 +508,7 @@ static void block_fade(float *l, float *r, float g0, float g1)
 static void enter_mode(int live, const uint8_t *blob, int blob_ok)
 {
     s_live = live;
-    if (!live) {
-        s_drone = s_demo_song == NSONGS;
-    }
+    s_drone = !live && s_demo_song == NSONGS;
     s_seq_mode = !live && s_demo_song == MODE_SEQ;
     acid_synth_init(&s_synth, (float)SR);
     acid_synth_set_bank(&s_synth, s_bank);
@@ -388,7 +521,8 @@ static void enter_mode(int live, const uint8_t *blob, int blob_ok)
         acid_demo_init(&s_demo, s_songs[s_demo_song]);
         s_demo_on = 1;
     }
-    acid_synth_use_seq(&s_synth, live || s_seq_mode ? &s_seq : NULL); // позиция с начала песни
+    acid_synth_use_seq(&s_synth, (live && !s_drone) || s_seq_mode ? &s_seq : NULL); // позиция с начала песни
+    acid_synth_use_dseq(&s_synth, (live && !s_drone) || s_seq_mode ? &s_dseq : NULL);
     acid_synth_use_grids(&s_synth, s_gpat);
     acid_seq_clk_init(&s_seq_clk);
     if (s_seq_mode) {
@@ -474,6 +608,11 @@ static void load_user_data(void)
     if (qn > 0 && acid_seq_import(&s_seq, s_qblob, qn)) {
         ESP_LOGI(TAG, "sequencer restored");
     }
+    acid_dseq_init(&s_dseq);
+    size_t dn = store_load(STORE_DSEQ, s_dqblob, sizeof s_dqblob);
+    if (dn > 0 && acid_dseq_import(&s_dseq, s_dqblob, dn)) {
+        ESP_LOGI(TAG, "drum sequencer restored");
+    }
     acid_mod_init(&s_mod, (float)CHUNK / (float)SR);
     if (store_load(STORE_MOD, s_mblob, sizeof s_mblob) == ACID_MOD_BLOB &&
         acid_mod_import(&s_mod, s_mblob, sizeof s_mblob)) {
@@ -545,6 +684,22 @@ static void stress_seq(void)
 }
 #endif
 
+static void set_live_drone(int on)
+{
+    s_drone = on != 0;
+    if (s_drone) {
+        acid_synth_use_seq(&s_synth, NULL);
+        acid_synth_use_dseq(&s_synth, NULL);
+        acid_synth_set_drone(&s_synth, 1);
+    } else {
+        acid_synth_set_drone(&s_synth, 0);
+        acid_synth_use_seq(&s_synth, &s_seq);
+        acid_synth_use_dseq(&s_synth, &s_dseq);
+    }
+    panel_uart_snapshot_due();
+    ESP_LOGI(TAG, "live drone %d", s_drone);
+}
+
 static void synth_task(void *arg)
 {
     (void)arg;
@@ -577,6 +732,7 @@ static void synth_task(void *arg)
     int custom_pending = 0, scene_pending = 0, mod_pending = 0;
     int gpat_pending = 0;
     int seq_pending = 0, last_seq_run = seq_run_mask(&s_seq);
+    int dseq_pending = 0, last_dseq_run = s_dseq.run;
     uint8_t mode;
     if (!BENCH && store_load(STORE_MODE, &mode, 1) == 1 && mode <= MODE_SEQ) {
         s_demo_song = mode; // режим без BSP, выбранный тапом по статусу
@@ -613,10 +769,7 @@ static void synth_task(void *arg)
         }
         if (!BENCH && panel_uart_take_demo() && fade == 0) {
             if (live) {
-                s_drone = !s_drone;
-                acid_synth_set_drone(&s_synth, s_drone);
-                panel_uart_snapshot_due();
-                ESP_LOGI(TAG, "live drone %d", s_drone);
+                set_live_drone(!s_drone);
             } else {
                 fade = FADE_BLOCKS; // тап по статусу панели: следующая песня или дрон, синт с нуля
                 next_song = 1;
@@ -627,10 +780,7 @@ static void synth_task(void *arg)
         if (want >= 0 && fade == 0 && pl_mode_ok(live, want)) {
             if (live) {
                 if ((want == PL_DEMO_DRONE) != s_drone) {
-                    s_drone = !s_drone;
-                    acid_synth_set_drone(&s_synth, s_drone);
-                    panel_uart_snapshot_due();
-                    ESP_LOGI(TAG, "live drone %d", s_drone);
+                    set_live_drone(!s_drone);
                 }
             } else if (want != s_demo_song) {
                 fade = FADE_BLOCKS;
@@ -665,6 +815,7 @@ static void synth_task(void *arg)
         worst_us = dt > worst_us ? dt : worst_us;
         sum_us += dt;
         blocks++;
+        s_ota_blocks++;
         s_load.c1_sum_us += (uint32_t)dt;
         s_load.c1_worst_us = (uint32_t)dt > s_load.c1_worst_us ? (uint32_t)dt : s_load.c1_worst_us;
         s_load.blocks++;
@@ -682,17 +833,36 @@ static void synth_task(void *arg)
         // Свои страницы, модуляторы и сцены - действия пользователя, пишутся и в демо.
         custom_pending |= s_custom.save;
         mod_pending |= acid_mod_take_save(&s_mod);
-        // Секвенсер: правки с панели и смена ▶ (Stop BSP тоже) - во flash, run переживает выключение.
+        // Секвенсер: правки с панели, локи с BSP и смена ▶ (Stop BSP тоже) - во flash, run переживает выключение.
         int seq_run = seq_run_mask(&s_seq);
-        seq_pending |= s_seq_save || seq_run != last_seq_run;
+        seq_pending |= s_seq_save || acid_link_take_seq_save(&s_link) || seq_run != last_seq_run;
         s_seq_save = 0;
         gpat_pending |= s_gpat_save;
         s_gpat_save = 0;
         last_seq_run = seq_run;
+        int dseq_run = s_dseq.run;
+        dseq_pending |= s_dseq_save || dseq_run != last_dseq_run;
+        s_dseq_save = 0;
+        last_dseq_run = dseq_run;
         scene_pending |= s_scene.save;
         s_custom.save = s_scene.save = 0;
+        if (s_proj_finalize) {
+            s_proj_finalize = 0;
+            acid_synth_export(&s_synth, blob, sizeof blob);
+            blob_ok = 1;
+            save_pending = custom_pending = mod_pending = seq_pending = gpat_pending = scene_pending = 1;
+            dseq_pending = 1;
+            panel_uart_snapshot_due();
+        }
         quiet = block_peak(out_l, out_r) < QUIET_PEAK ? quiet + 1 : 0;
-        if (!BENCH && quiet >= QUIET_BLOCKS) {
+        // Подтверждаем новую прошивку только на стабильном звуке: тишина 1 с или 15 с работы.
+        // В рендере только атомарные флаги, без локов, аллокаций и записи во flash.
+        while (__atomic_load_n(&s_ota_pending, __ATOMIC_RELAXED) && s_ota_blocks >= 500 &&
+               (quiet >= QUIET_BLOCKS || s_ota_blocks >= 7500)) {
+            __atomic_store_n(&s_ota_confirm_due, 1, __ATOMIC_RELAXED);
+            __atomic_store_n(&s_ota_pending, 0, __ATOMIC_RELAXED);
+        }
+        if (!BENCH && !s_proj_loading && quiet >= QUIET_BLOCKS) {
             if (save_pending) {
                 store_save(STORE_KNOBS, blob, acid_synth_export(&s_synth, blob, sizeof blob));
                 blob_ok = 1;
@@ -710,6 +880,10 @@ static void synth_task(void *arg)
             if (seq_pending) {
                 store_save(STORE_SEQ, s_qblob, acid_seq_export(&s_seq, s_qblob, sizeof s_qblob));
                 seq_pending = 0;
+            }
+            if (dseq_pending) {
+                store_save(STORE_DSEQ, s_dqblob, acid_dseq_export(&s_dseq, s_dqblob, sizeof s_dqblob));
+                dseq_pending = 0;
             }
             if (gpat_pending) {
                 store_save(STORE_GRIDS, s_gblob, pl_grids_user_export(s_gpat, s_gblob, sizeof s_gblob));
@@ -803,26 +977,43 @@ static void log_midi_in(void)
     last_dropped = dropped;
 }
 
+static void log_stats(const stats_msg_t *m)
+{
+    if (m->new_underruns || m->worst_us > BLOCK_US * 7 / 10) {
+        ESP_LOGW(TAG, "underruns %lu (+%lu), xfer errors %lu, render worst %lld mean %lld us of %d, "
+                 "core 0 worst %lld mean %lld us of %d, petri %lu",
+                 (unsigned long)m->underruns, (unsigned long)m->new_underruns, (unsigned long)m->xfer_errors,
+                 m->worst_us, m->mean_us, BLOCK_US, m->slot1_worst_us, m->slot1_mean_us, CHUNK * 1000000 / SR,
+                 (unsigned long)m->petri);
+    } else {
+        ESP_LOGI(TAG, "ok, render worst %lld mean %lld us of %d, core 0 worst %lld mean %lld us of %d, petri %lu",
+                 m->worst_us, m->mean_us, BLOCK_US, m->slot1_worst_us, m->slot1_mean_us, CHUNK * 1000000 / SR,
+                 (unsigned long)m->petri);
+    }
+    ESP_LOGI(TAG, "guard %d, peak %d, transitions %d", m->guard, m->guard_peak, m->guard_changes);
+    ESP_LOGI(TAG, "%s (1 poweron or en, 3 sw, 4 panic, 5-7 wdt, 9 brownout, 14 glitch)", s_boot_str);
+    log_midi_in();
+}
+
 static void stats_task(void *arg)
 {
     (void)arg;
     stats_msg_t m;
+    int ota_confirm_pending = (int)__atomic_load_n(&s_ota_pending, __ATOMIC_RELAXED);
+    // Новая прошивка: не подтверждаем по одному таймауту, ждём флаг synth_task о стабильном звуке.
+    while (ota_confirm_pending) {
+        if (xQueueReceive(s_stats_q, &m, pdMS_TO_TICKS(200)) == pdTRUE) {
+            log_stats(&m);
+        } else if (__atomic_load_n(&s_ota_confirm_due, __ATOMIC_RELAXED)) {
+            if (synth_ota_mark_valid()) {
+                panel_uart_sys_info_due();
+            }
+            ota_confirm_pending = 0;
+        }
+    }
     for (;;) {
         xQueueReceive(s_stats_q, &m, portMAX_DELAY);
-        if (m.new_underruns || m.worst_us > BLOCK_US * 7 / 10) {
-            ESP_LOGW(TAG, "underruns %lu (+%lu), xfer errors %lu, render worst %lld mean %lld us of %d, "
-                     "core 0 worst %lld mean %lld us of %d, petri %lu",
-                     (unsigned long)m.underruns, (unsigned long)m.new_underruns, (unsigned long)m.xfer_errors,
-                     m.worst_us, m.mean_us, BLOCK_US, m.slot1_worst_us, m.slot1_mean_us, CHUNK * 1000000 / SR,
-                     (unsigned long)m.petri);
-        } else {
-            ESP_LOGI(TAG, "ok, render worst %lld mean %lld us of %d, core 0 worst %lld mean %lld us of %d, petri %lu",
-                     m.worst_us, m.mean_us, BLOCK_US, m.slot1_worst_us, m.slot1_mean_us, CHUNK * 1000000 / SR,
-                     (unsigned long)m.petri);
-        }
-        ESP_LOGI(TAG, "guard %d, peak %d, transitions %d", m.guard, m.guard_peak, m.guard_changes);
-        ESP_LOGI(TAG, "%s (1 poweron or en, 3 sw, 4 panic, 5-7 wdt, 9 brownout, 14 glitch)", s_boot_str);
-        log_midi_in();
+        log_stats(&m);
     }
 }
 
@@ -832,6 +1023,10 @@ void model_bench_start(void);
 
 void app_main(void)
 {
+    if (synth_ota_check_and_run()) {
+        return;
+    }
+    s_ota_pending = (uint8_t)synth_ota_is_pending();
     ESP_ERROR_CHECK(store_start());
     boot_count();
     ESP_LOGI(TAG, "%s", s_boot_str);
@@ -844,6 +1039,7 @@ void app_main(void)
     ESP_ERROR_CHECK(midi_in_start());
     ESP_ERROR_CHECK(audio_out_start());
     panel_uart_use_grids(s_gpat);
+    panel_uart_use_dseq(&s_dseq);
     ESP_ERROR_CHECK(panel_uart_start(&s_synth, &s_link, &s_custom, &s_scene, &s_seq, &s_mod, &s_demo_on, &s_live,
                                      &s_demo_song));
     s_stats_q = xQueueCreate(1, sizeof(stats_msg_t));
