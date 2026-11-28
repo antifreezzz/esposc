@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "pl_labels.h"
+#include "pl_ota.h"
 #include "pl_pick.h"
 
 static const uint8_t PT_MAGIC[4] = {'P', 'T', '1', 1};
@@ -66,15 +67,7 @@ enum {
 
 uint32_t pl_crc32(const void *data, size_t len)
 {
-    const uint8_t *p = (const uint8_t *)data;
-    uint32_t crc = 0xFFFFFFFFu;
-    for (size_t i = 0; i < len; i++) {
-        crc ^= p[i];
-        for (int b = 0; b < 8; b++) {
-            crc = (crc & 1u) ? (crc >> 1) ^ 0xEDB88320u : (crc >> 1);
-        }
-    }
-    return crc ^ 0xFFFFFFFFu;
+    return pl_ota_crc32(0, (const uint8_t *)data, len);
 }
 
 static int voice_page(int voice)

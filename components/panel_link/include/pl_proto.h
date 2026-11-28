@@ -95,7 +95,19 @@ enum {
     PL_DSEQ_CTRL = 45,     // панель -> синт: {run, edit, pat, len, div_swing}
     PL_DSEQ_ROW = 46,      // панель -> синт: {row, cell[8], rep}
     PL_DSEQ_POS = 47,      // синт -> панель: позиция игры (pl_dseq_pos_t)
+    PL_SYS_INFO = 48,      // синт -> панель: слот OTA, статус проверки и версия прошивки (pl_sys_info_t)
+    PL_OTA_ENTER = 49,     // панель -> синт: перезагрузиться в чистый режим приёма прошивки по UART (PL_OTA_MAGIC_BYTES)
 };
+
+#define PL_VER_LEN 24
+#define PL_OTA_MAGIC_LEN 4
+#define PL_OTA_MAGIC_BYTES "OTA!"
+
+typedef struct {
+    uint8_t slot;         // 0 = ota_0, 1 = ota_1, 0xFF = factory/неизвестно
+    uint8_t pending;      // 1 = ждёт подтверждения rollback, 0 = подтверждена
+    char ver[PL_VER_LEN]; // строка версии из esp_app_desc_t
+} pl_sys_info_t;
 
 #define PL_SCENES 8
 enum { PL_PROJ_INIT = 0, PL_PROJ_BEGIN = 1, PL_PROJ_END = 2 };

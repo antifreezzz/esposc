@@ -12,7 +12,8 @@ TEST(test_main_bar)
     CHECK(pl_nav_at(PL_BAR_MAIN, 270) == PL_NAV_PLAY);
     CHECK(pl_nav_at(PL_BAR_MAIN, 360) == PL_NAV_MODE);
     CHECK(pl_nav_at(PL_BAR_MAIN, 40) == PL_NAV_NONE);  // имя группы - надпись
-    CHECK(pl_nav_at(PL_BAR_MAIN, 450) == PL_NAV_NONE); // загрузка ядер - надпись
+    CHECK(pl_nav_at(PL_BAR_MAIN, 400) == PL_NAV_NONE); // зазор перед кнопкой настроек
+    CHECK(pl_nav_at(PL_BAR_MAIN, 450) == PL_NAV_SYS);  // загрузка ядер открывает настройки
     CHECK(pl_nav_at(PL_BAR_MAIN, 20) != PL_NAV_CLOSE);
 }
 
@@ -61,6 +62,8 @@ TEST(test_tap_needs_same_button)
     CHECK(pl_nav_tap(PL_BAR_OVERLAY, 20, 10, 440, 10) == PL_NAV_NONE); // съехал на другую кнопку
     CHECK(pl_nav_tap(PL_BAR_OVERLAY, 20, 60, 20, 10) == PL_NAV_NONE);  // начали не в шапке
     CHECK(pl_nav_tap(PL_BAR_MAIN, 360, 10, 362, 20) == PL_NAV_MODE);
+    CHECK(pl_nav_tap(PL_BAR_MAIN, 440, 10, 442, 25) == PL_NAV_SYS);
+    CHECK(pl_nav_tap(PL_BAR_MAIN, 440, 10, 360, 10) == PL_NAV_NONE);
 }
 
 // PLAY: тап - пуск и стоп, сдвиг вбок - темп, это уже не тап.

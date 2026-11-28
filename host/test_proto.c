@@ -395,8 +395,39 @@ TEST(test_dseq_frames)
     CHECK(pl_dseq_step_lv(v) == 3 && pl_dseq_step_sub(v) == 5 && pl_dseq_step_roll(v) == 2);
 }
 
+TEST(test_sys_info_and_ota_enter)
+{
+    CHECK(sizeof(pl_sys_info_t) <= PL_PAYLOAD_MAX);
+    pl_sys_info_t info;
+    memset(&info, 0, sizeof info);
+    info.slot = 1;
+    info.pending = 1;
+    memcpy(info.ver, "v1.2.3-ota", 11);
+    uint8_t f[PL_FRAME_MAX];
+    size_t n = pl_encode(PL_SYS_INFO, &info, sizeof info, f);
+    CHECK(n == sizeof info + 4);
+    start();
+    feed(f, n);
+    CHECK(frames == 1 && got_type == PL_SYS_INFO && got_len == sizeof info);
+    if (frames == 1) CHECK(memcmp(got_pl, &info, sizeof info) == 0);
+    start();
+    feed(f, pl_encode(PL_SYS_INFO, &info, sizeof info - 1, f));
+    CHECK(frames == 0);
+
+    n = pl_encode(PL_OTA_ENTER, PL_OTA_MAGIC_BYTES, PL_OTA_MAGIC_LEN, f);
+    CHECK(n == PL_OTA_MAGIC_LEN + 4);
+    start();
+    feed(f, n);
+    CHECK(frames == 1 && got_type == PL_OTA_ENTER && got_len == PL_OTA_MAGIC_LEN);
+    if (frames == 1) CHECK(memcmp(got_pl, PL_OTA_MAGIC_BYTES, PL_OTA_MAGIC_LEN) == 0);
+    start();
+    feed(f, pl_encode(PL_OTA_ENTER, PL_OTA_MAGIC_BYTES, 2, f));
+    CHECK(frames == 0);
+}
+
 int main(void)
 {
+    RUN(test_sys_info_and_ota_enter);
     RUN(test_dseq_frames);
     RUN(test_scene_data_and_proj_ctl);
     RUN(test_grids_pat_frames);

@@ -695,8 +695,33 @@ TEST(test_dseq_frame_applied_and_local)
     CHECK(pl_model_dseq_row(&m, PL_DSEQ_ROWS, cells, 1) == 0 && pl_model_dseq_row(&m, 0, cells, 0) == 0);
 }
 
+TEST(test_sys_info_applied)
+{
+    pl_model_init(&m);
+    CHECK(!m.have_sys_info);
+    pl_sys_info_t info;
+    memset(&info, 'A', sizeof info);
+    info.slot = 0;
+    info.pending = 1;
+    // Проверка принудительного NUL в конце строки версии без нуль-терминатора.
+    pl_model_apply(&m, PL_SYS_INFO, (const uint8_t *)&info, sizeof info, 500);
+    CHECK(m.have_sys_info == 1);
+    CHECK(m.sys_info.slot == 0 && m.sys_info.pending == 1);
+    CHECK(m.sys_info.ver[PL_VER_LEN - 1] == '\0');
+    CHECK(m.last_rx_ms == 500);
+
+    memset(&info, 0, sizeof info);
+    info.slot = 1;
+    info.pending = 0;
+    memcpy(info.ver, "9abeec7", 8);
+    pl_model_apply(&m, PL_SYS_INFO, (const uint8_t *)&info, sizeof info, 600);
+    CHECK(strcmp(m.sys_info.ver, "9abeec7") == 0);
+    CHECK(m.sys_info.slot == 1 && m.sys_info.pending == 0);
+}
+
 int main(void)
 {
+    RUN(test_sys_info_applied);
     RUN(test_dseq_frame_applied_and_local);
     RUN(test_scene_data_applied);
     RUN(test_panel_locks_copy_and_capacity);

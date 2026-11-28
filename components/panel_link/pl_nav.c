@@ -13,8 +13,8 @@ typedef struct {
 } btn_t;
 
 // Кнопки по видам шапки; NONE закрывает список. Заголовок - отдельно, между кнопками.
-static const btn_t BTN[PL_BARS][3] = {
-    [PL_BAR_MAIN] = {{PL_NAV_PROJ, 172, 230}, {PL_NAV_PLAY, 236, 316}, {PL_NAV_MODE, 322, 398}},
+static const btn_t BTN[PL_BARS][4] = {
+    [PL_BAR_MAIN] = {{PL_NAV_PROJ, 172, 230}, {PL_NAV_PLAY, 236, 316}, {PL_NAV_MODE, 322, 398}, {PL_NAV_SYS, 402, 476}},
     [PL_BAR_OVERLAY] = {{PL_NAV_CLOSE, 4, 84}, {PL_NAV_ACTION, 396, 476}},
 };
 static const short TITLE[PL_BARS][2] = {[PL_BAR_MAIN] = {8, 168}, [PL_BAR_OVERLAY] = {92, 388}};
@@ -24,7 +24,7 @@ int pl_nav_at(int bar, int x)
     if (bar < 0 || bar >= PL_BARS) {
         return PL_NAV_NONE;
     }
-    for (const btn_t *b = BTN[bar]; b < BTN[bar] + 3 && b->nav != PL_NAV_NONE; b++) {
+    for (const btn_t *b = BTN[bar]; b < BTN[bar] + 4 && b->nav != PL_NAV_NONE; b++) {
         if (x >= b->x0 && x < b->x1) {
             return b->nav;
         }
@@ -38,7 +38,7 @@ void pl_nav_rect(int bar, int nav, int *x0, int *x1)
     if (bar < 0 || bar >= PL_BARS) {
         return;
     }
-    for (const btn_t *b = BTN[bar]; b < BTN[bar] + 3 && b->nav != PL_NAV_NONE; b++) {
+    for (const btn_t *b = BTN[bar]; b < BTN[bar] + 4 && b->nav != PL_NAV_NONE; b++) {
         if (b->nav == nav) {
             *x0 = b->x0, *x1 = b->x1;
         }

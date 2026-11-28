@@ -8,6 +8,7 @@ _Static_assert(sizeof(pl_scene_data_t) <= PL_PAYLOAD_MAX, "scene data frame > 25
 _Static_assert(sizeof(pl_dseq_meta_t) <= PL_PAYLOAD_MAX, "dseq meta frame > 255");
 _Static_assert(sizeof(pl_dseq_pat_drum_t) <= PL_PAYLOAD_MAX, "dseq pattern frame > 255");
 _Static_assert(sizeof(pl_dseq_pos_t) <= PL_PAYLOAD_MAX, "dseq position frame > 255");
+_Static_assert(sizeof(pl_sys_info_t) <= PL_PAYLOAD_MAX, "sys info frame > 255");
 
 static uint8_t crc8(uint8_t c, const uint8_t *p, size_t n)
 {
@@ -87,6 +88,8 @@ static int payload_len(uint8_t type)
     case PL_DSEQ_CTRL: return 5;
     case PL_DSEQ_ROW: return 2 + PL_DSEQ_CELLS;
     case PL_DSEQ_POS: return (int)sizeof(pl_dseq_pos_t);
+    case PL_SYS_INFO: return (int)sizeof(pl_sys_info_t);
+    case PL_OTA_ENTER: return PL_OTA_MAGIC_LEN;
     default: return -1;
     }
 }

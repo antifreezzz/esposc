@@ -306,6 +306,10 @@ void pl_model_apply(pl_model_t *m, uint8_t type, const uint8_t *payload, size_t 
         m->seq[payload[0]].run = p->run; // Stop BSP останавливает и секвенсер: кнопка ▶ видит
     } else if (type == PL_SEQ_LOCK && len == 5) {
         pl_model_seq_lock(m, payload[0], payload[1], payload[2], payload[3], payload[4]);
+    } else if (type == PL_SYS_INFO && len == sizeof(pl_sys_info_t)) {
+        memcpy(&m->sys_info, payload, sizeof m->sys_info);
+        m->sys_info.ver[PL_VER_LEN - 1] = '\0';
+        m->have_sys_info = 1;
     } else {
         return;
     }

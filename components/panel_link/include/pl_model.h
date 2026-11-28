@@ -60,6 +60,8 @@ typedef struct {
     int mod_have;         // бит модулятора: кадр PL_MOD пришёл
     uint32_t mod_pos_ms;  // когда пришёл последний PL_MOD_POS
     uint8_t layer_route[2];
+    pl_sys_info_t sys_info;
+    int have_sys_info;
 } pl_model_t;
 
 void pl_model_init(pl_model_t *m);
