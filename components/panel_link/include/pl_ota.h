@@ -49,6 +49,8 @@ size_t pl_ota_encode(uint8_t cmd, uint32_t arg, const void *payload, uint16_t le
 void pl_ota_rx_init(pl_ota_rx_t *r);
 int pl_ota_rx_feed(pl_ota_rx_t *r, uint8_t byte, uint8_t *cmd, uint32_t *arg, const uint8_t **payload, uint16_t *len);
 int pl_ota_rx_next(pl_ota_rx_t *r, uint8_t *cmd, uint32_t *arg, const uint8_t **payload, uint16_t *len);
+// Сбросить один байт из буфера приёма: потерянный на линии байт не должен держать разбор до таймаута.
+void pl_ota_rx_drop_byte(pl_ota_rx_t *r);
 
 // Проверка заголовка бинарника ESP-IDF (0xE9 + esp_app_desc_t по смещению 32): ожидаемое имя проекта, версия.
 int pl_ota_check_image(const uint8_t *hdr, size_t len, const char *expected_proj, char ver_out[PL_VER_LEN],

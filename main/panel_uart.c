@@ -96,6 +96,7 @@ static const volatile int *s_demo_song;
 static volatile int s_demo_due; // панель попросила следующее демо
 static volatile int s_mode_due = -1; // панель выбрала режим (PL_MODE), -1 - нет
 static volatile int s_snapshot_due;
+static volatile uint8_t s_sys_info_due;
 static unsigned s_custom_due; // бит своей страницы; ставит ядро 1, забирает задача связи (атомарно)
 static unsigned s_mod_due;    // бит модулятора; так же
 static volatile int s_scene_due;
@@ -275,11 +276,23 @@ void panel_uart_snapshot_due(void)
     s_snapshot_due = 1;
 }
 
+void panel_uart_sys_info_due(void)
+{
+    s_sys_info_due = 1;
+}
+
 static void send(uint8_t type, const void *p, size_t n)
 {
     uint8_t f[PL_FRAME_MAX];
     size_t len = pl_encode(type, p, n, f);
     uart_write_bytes(PORT, f, len);
+}
+
+static void send_sys_info(void)
+{
+    pl_sys_info_t sinfo;
+    synth_ota_fill_sys_info(&sinfo);
+    send(PL_SYS_INFO, &sinfo, sizeof sinfo);
 }
 
 static void send_snapshot(void)
@@ -504,12 +517,14 @@ static void link_task(void *arg)
         static int s_lock_step = 0;
         static int s_dseq_pat = -1;
         static int s_dseq_drm = 0;
+        if (s_sys_info_due) {
+            s_sys_info_due = 0;
+            send_sys_info();
+        }
         if (s_snapshot_due) {
             s_snapshot_due = 0;
             send_snapshot();
-            pl_sys_info_t sinfo;
-            synth_ota_fill_sys_info(&sinfo);
-            send(PL_SYS_INFO, &sinfo, sizeof sinfo);
+            send_sys_info();
             due = (1u << ACID_USER_PAGES) - 1; // за снимком - свои страницы, модуляторы и сцены
             mdue = (1u << ACID_MODS) - 1;
             s_scene_due = 1;

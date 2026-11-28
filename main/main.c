@@ -108,6 +108,9 @@ typedef struct {
     int64_t worst_us, mean_us, slot1_worst_us, slot1_mean_us;
 } stats_msg_t;
 static QueueHandle_t s_stats_q;
+static volatile uint8_t s_ota_pending;     // образ ждёт подтверждения: synth_task взводит s_ota_confirm_due
+static volatile uint8_t s_ota_confirm_due; // пора подтвердить образ (ставит synth_task)
+static uint32_t s_ota_blocks;              // блоков с запуска: порог стабильного звука для подтверждения
 static pl_load_acc_t s_load; // период индикатора загрузки панели: ядро 0 копит в slot1_task, ядро 1 - в цикле
 
 // Стенд замеров (сборка с -DESPOSC_STRESS=1): вместо демо стресс-песня, BSP не слушаем, защита от перегруза
@@ -812,6 +815,7 @@ static void synth_task(void *arg)
         worst_us = dt > worst_us ? dt : worst_us;
         sum_us += dt;
         blocks++;
+        s_ota_blocks++;
         s_load.c1_sum_us += (uint32_t)dt;
         s_load.c1_worst_us = (uint32_t)dt > s_load.c1_worst_us ? (uint32_t)dt : s_load.c1_worst_us;
         s_load.blocks++;
@@ -851,6 +855,13 @@ static void synth_task(void *arg)
             panel_uart_snapshot_due();
         }
         quiet = block_peak(out_l, out_r) < QUIET_PEAK ? quiet + 1 : 0;
+        // Подтверждаем новую прошивку только на стабильном звуке: тишина 1 с или 15 с работы.
+        // В рендере только атомарные флаги, без локов, аллокаций и записи во flash.
+        while (__atomic_load_n(&s_ota_pending, __ATOMIC_RELAXED) && s_ota_blocks >= 500 &&
+               (quiet >= QUIET_BLOCKS || s_ota_blocks >= 7500)) {
+            __atomic_store_n(&s_ota_confirm_due, 1, __ATOMIC_RELAXED);
+            __atomic_store_n(&s_ota_pending, 0, __ATOMIC_RELAXED);
+        }
         if (!BENCH && !s_proj_loading && quiet >= QUIET_BLOCKS) {
             if (save_pending) {
                 store_save(STORE_KNOBS, blob, acid_synth_export(&s_synth, blob, sizeof blob));
@@ -966,32 +977,43 @@ static void log_midi_in(void)
     last_dropped = dropped;
 }
 
+static void log_stats(const stats_msg_t *m)
+{
+    if (m->new_underruns || m->worst_us > BLOCK_US * 7 / 10) {
+        ESP_LOGW(TAG, "underruns %lu (+%lu), xfer errors %lu, render worst %lld mean %lld us of %d, "
+                 "core 0 worst %lld mean %lld us of %d, petri %lu",
+                 (unsigned long)m->underruns, (unsigned long)m->new_underruns, (unsigned long)m->xfer_errors,
+                 m->worst_us, m->mean_us, BLOCK_US, m->slot1_worst_us, m->slot1_mean_us, CHUNK * 1000000 / SR,
+                 (unsigned long)m->petri);
+    } else {
+        ESP_LOGI(TAG, "ok, render worst %lld mean %lld us of %d, core 0 worst %lld mean %lld us of %d, petri %lu",
+                 m->worst_us, m->mean_us, BLOCK_US, m->slot1_worst_us, m->slot1_mean_us, CHUNK * 1000000 / SR,
+                 (unsigned long)m->petri);
+    }
+    ESP_LOGI(TAG, "guard %d, peak %d, transitions %d", m->guard, m->guard_peak, m->guard_changes);
+    ESP_LOGI(TAG, "%s (1 poweron or en, 3 sw, 4 panic, 5-7 wdt, 9 brownout, 14 glitch)", s_boot_str);
+    log_midi_in();
+}
+
 static void stats_task(void *arg)
 {
     (void)arg;
     stats_msg_t m;
-    if (xQueueReceive(s_stats_q, &m, pdMS_TO_TICKS(2000)) == pdFALSE) {
-        synth_ota_mark_valid();
-    } else {
-        synth_ota_mark_valid();
-        xQueueSendToFront(s_stats_q, &m, 0);
+    int ota_confirm_pending = (int)__atomic_load_n(&s_ota_pending, __ATOMIC_RELAXED);
+    // Новая прошивка: не подтверждаем по одному таймауту, ждём флаг synth_task о стабильном звуке.
+    while (ota_confirm_pending) {
+        if (xQueueReceive(s_stats_q, &m, pdMS_TO_TICKS(200)) == pdTRUE) {
+            log_stats(&m);
+        } else if (__atomic_load_n(&s_ota_confirm_due, __ATOMIC_RELAXED)) {
+            if (synth_ota_mark_valid()) {
+                panel_uart_sys_info_due();
+            }
+            ota_confirm_pending = 0;
+        }
     }
     for (;;) {
         xQueueReceive(s_stats_q, &m, portMAX_DELAY);
-        if (m.new_underruns || m.worst_us > BLOCK_US * 7 / 10) {
-            ESP_LOGW(TAG, "underruns %lu (+%lu), xfer errors %lu, render worst %lld mean %lld us of %d, "
-                     "core 0 worst %lld mean %lld us of %d, petri %lu",
-                     (unsigned long)m.underruns, (unsigned long)m.new_underruns, (unsigned long)m.xfer_errors,
-                     m.worst_us, m.mean_us, BLOCK_US, m.slot1_worst_us, m.slot1_mean_us, CHUNK * 1000000 / SR,
-                     (unsigned long)m.petri);
-        } else {
-            ESP_LOGI(TAG, "ok, render worst %lld mean %lld us of %d, core 0 worst %lld mean %lld us of %d, petri %lu",
-                     m.worst_us, m.mean_us, BLOCK_US, m.slot1_worst_us, m.slot1_mean_us, CHUNK * 1000000 / SR,
-                     (unsigned long)m.petri);
-        }
-        ESP_LOGI(TAG, "guard %d, peak %d, transitions %d", m.guard, m.guard_peak, m.guard_changes);
-        ESP_LOGI(TAG, "%s (1 poweron or en, 3 sw, 4 panic, 5-7 wdt, 9 brownout, 14 glitch)", s_boot_str);
-        log_midi_in();
+        log_stats(&m);
     }
 }
 
@@ -1004,6 +1026,7 @@ void app_main(void)
     if (synth_ota_check_and_run()) {
         return;
     }
+    s_ota_pending = (uint8_t)synth_ota_is_pending();
     ESP_ERROR_CHECK(store_start());
     boot_count();
     ESP_LOGI(TAG, "%s", s_boot_str);

@@ -79,6 +79,29 @@ static void drop(pl_ota_rx_t *r, size_t k)
     r->n -= k;
 }
 
+void pl_ota_rx_drop_byte(pl_ota_rx_t *r)
+{
+    if (r && r->n > 0) {
+        drop(r, 1);
+    }
+}
+
+static int cmd_known(uint8_t cmd)
+{
+    switch (cmd) {
+    case PL_UOTA_PING:
+    case PL_UOTA_BEGIN:
+    case PL_UOTA_DATA:
+    case PL_UOTA_END:
+    case PL_UOTA_ABORT:
+    case PL_UOTA_ACK:
+    case PL_UOTA_NAK:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
 int pl_ota_rx_next(pl_ota_rx_t *r, uint8_t *cmd, uint32_t *arg, const uint8_t **payload, uint16_t *len)
 {
     if (r->used) {
@@ -98,12 +121,21 @@ int pl_ota_rx_next(pl_ota_rx_t *r, uint8_t *cmd, uint32_t *arg, const uint8_t **
             drop(r, 1);
             continue;
         }
+        if (r->n < 4) {
+            return 0;
+        }
+        uint8_t c = r->buf[2];
+        if (r->buf[3] != 0 || !cmd_known(c)) {
+            drop(r, 1); // резервный байт или команда не наши: сдвигаемся на байт
+            continue;
+        }
         if (r->n < PL_UOTA_HDR_LEN) {
             return 0;
         }
         uint16_t plen = le16(r->buf + 8);
-        if (plen > PL_UOTA_CHUNK) {
-            drop(r, 1); // ложный заголовок с длиной больше кадра: сдвигаемся сразу
+        if ((c != PL_UOTA_DATA && plen != 0) ||
+            (c == PL_UOTA_DATA && (plen == 0 || plen > PL_UOTA_CHUNK))) {
+            drop(r, 1); // длина не сходится с командой: это не наш кадр
             continue;
         }
         size_t total = PL_UOTA_OVERHEAD + (size_t)plen;
@@ -113,7 +145,7 @@ int pl_ota_rx_next(pl_ota_rx_t *r, uint8_t *cmd, uint32_t *arg, const uint8_t **
         uint32_t want = le32(r->buf + PL_UOTA_HDR_LEN + plen);
         uint32_t got = pl_ota_crc32(0, r->buf + 2, (PL_UOTA_HDR_LEN - 2u) + (size_t)plen);
         if (want == got) {
-            *cmd = r->buf[2];
+            *cmd = c;
             *arg = le32(r->buf + 4);
             *payload = plen ? (r->buf + PL_UOTA_HDR_LEN) : NULL;
             *len = plen;

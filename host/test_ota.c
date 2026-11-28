@@ -5,6 +5,38 @@
 #include <stdint.h>
 #include <string.h>
 
+static void put_u32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+    p[2] = (uint8_t)((v >> 16) & 0xFFu);
+    p[3] = (uint8_t)((v >> 24) & 0xFFu);
+}
+
+static void put_u16(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+}
+
+// Кадр с произвольными полями заголовка и верным CRC: так проверяются отказы разбора.
+static size_t build_frame(uint8_t cmd, uint8_t reserved, uint32_t arg, const uint8_t *payload, uint16_t len,
+                          uint8_t *out)
+{
+    out[0] = PL_UOTA_SYNC0;
+    out[1] = PL_UOTA_SYNC1;
+    out[2] = cmd;
+    out[3] = reserved;
+    put_u32(out + 4, arg);
+    put_u16(out + 8, len);
+    if (len && payload) {
+        memcpy(out + PL_UOTA_HDR_LEN, payload, len);
+    }
+    uint32_t crc = pl_ota_crc32(0, out + 2, (PL_UOTA_HDR_LEN - 2u) + (size_t)len);
+    put_u32(out + PL_UOTA_HDR_LEN + len, crc);
+    return PL_UOTA_OVERHEAD + len;
+}
+
 static void feed_all(pl_ota_rx_t *r, const uint8_t *buf, size_t len, int *frames, uint8_t *cmd, uint32_t *arg,
                      uint8_t *out, uint16_t *out_len)
 {
@@ -119,6 +151,98 @@ TEST(test_ota_frame_roundtrip_and_errors)
     CHECK(frames == 1 && c == PL_UOTA_ACK && a == 0x1000u && l == 0);
 }
 
+TEST(test_ota_rejects_malformed_headers)
+{
+    static uint8_t frame[64];
+    static uint8_t out[8];
+    static pl_ota_rx_t rx;
+    uint8_t payload[3] = {0x11, 0x22, 0x33};
+    int frames;
+    uint8_t c = 0;
+    uint32_t a = 0;
+    uint16_t l = 0;
+
+    // Неизвестная команда с верным CRC отбрасывается.
+    const uint8_t bad_cmds[] = {0x00, 90};
+    for (size_t i = 0; i < sizeof bad_cmds; i++) {
+        size_t n = build_frame(bad_cmds[i], 0, 0x11223344u, NULL, 0, frame);
+        pl_ota_rx_init(&rx);
+        frames = 0;
+        feed_all(&rx, frame, n, &frames, &c, &a, out, &l);
+        CHECK(frames == 0);
+    }
+
+    // Ненулевой резервный байт заголовка отбрасывается.
+    size_t n = build_frame(PL_UOTA_PING, 1, 0, NULL, 0, frame);
+    pl_ota_rx_init(&rx);
+    frames = 0;
+    feed_all(&rx, frame, n, &frames, &c, &a, out, &l);
+    CHECK(frames == 0);
+
+    // Ненулевая длина у команд без полезной нагрузки отбрасывается.
+    const uint8_t zero_cmds[] = {PL_UOTA_PING, PL_UOTA_BEGIN, PL_UOTA_END, PL_UOTA_ACK, PL_UOTA_NAK};
+    for (size_t i = 0; i < sizeof zero_cmds; i++) {
+        n = build_frame(zero_cmds[i], 0, 0x22u, payload, sizeof payload, frame);
+        pl_ota_rx_init(&rx);
+        frames = 0;
+        feed_all(&rx, frame, n, &frames, &c, &a, out, &l);
+        CHECK(frames == 0);
+    }
+
+    // Нулевая длина у DATA отбрасывается.
+    n = build_frame(PL_UOTA_DATA, 0, 0, NULL, 0, frame);
+    pl_ota_rx_init(&rx);
+    frames = 0;
+    feed_all(&rx, frame, n, &frames, &c, &a, out, &l);
+    CHECK(frames == 0);
+}
+
+TEST(test_ota_recovers_from_truncated_false_sync)
+{
+    static uint8_t frame[32];
+    static uint8_t out[8];
+    static pl_ota_rx_t rx;
+    // Обрезанный ложный заголовок: синхронизация и DATA с началом поля arg, без полной длины.
+    const uint8_t bad[] = {PL_UOTA_SYNC0, PL_UOTA_SYNC1, PL_UOTA_DATA, 0x00, 0x01, 0x02};
+    int frames = 0;
+    uint8_t c = 0;
+    uint32_t a = 0;
+    uint16_t l = 0;
+
+    pl_ota_rx_init(&rx);
+    feed_all(&rx, bad, sizeof bad, &frames, &c, &a, out, &l);
+    CHECK(frames == 0);
+
+    // Настоящий кадр сразу следом: приёмник пересинхронизируется и выдаёт PING.
+    size_t n = pl_ota_encode(PL_UOTA_PING, 99, NULL, 0, frame, sizeof frame);
+    feed_all(&rx, frame, n, &frames, &c, &a, out, &l);
+    CHECK(frames == 1 && c == PL_UOTA_PING && a == 99 && l == 0);
+}
+
+TEST(test_ota_drop_byte_resyncs)
+{
+    static uint8_t frame[32];
+    static uint8_t out[8];
+    static pl_ota_rx_t rx;
+    // DATA обещает 200 байт, а пришло только 4: буфер ждёт недостающие байты.
+    const uint8_t stuck[] = {PL_UOTA_SYNC0, PL_UOTA_SYNC1, PL_UOTA_DATA, 0x00, 0x10, 0x20, 0x30, 0x40,
+                             200, 0, 0x01, 0x02, 0x03, 0x04};
+    int frames = 0;
+    uint8_t c = 0;
+    uint32_t a = 0;
+    uint16_t l = 0;
+
+    pl_ota_rx_init(&rx);
+    feed_all(&rx, stuck, sizeof stuck, &frames, &c, &a, out, &l);
+    CHECK(frames == 0);
+
+    // Потерянный байт сбрасывается, и настоящий кадр принимается.
+    pl_ota_rx_drop_byte(&rx);
+    size_t n = pl_ota_encode(PL_UOTA_PING, 0x1234u, NULL, 0, frame, sizeof frame);
+    feed_all(&rx, frame, n, &frames, &c, &a, out, &l);
+    CHECK(frames == 1 && c == PL_UOTA_PING && a == 0x1234u && l == 0);
+}
+
 static void build_fake_image(uint8_t hdr[288], const char *proj, const char *ver)
 {
     memset(hdr, 0, 288);
@@ -184,6 +308,9 @@ int main(void)
 {
     RUN(test_crc32_ieee);
     RUN(test_ota_frame_roundtrip_and_errors);
+    RUN(test_ota_rejects_malformed_headers);
+    RUN(test_ota_recovers_from_truncated_false_sync);
+    RUN(test_ota_drop_byte_resyncs);
     RUN(test_image_check);
     RUN(test_url_decode);
     TEST_MAIN_END();
