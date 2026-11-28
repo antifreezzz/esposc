@@ -655,10 +655,10 @@ static void bar_draw(lv_event_t *e)
         l.align = LV_TEXT_ALIGN_RIGHT;
         l.color = lv_color_hex(lc);
         l.text = c1;
-        lv_area_t la1 = {sx0 + 3, 5, sx1 - 6, 20};
+        lv_area_t la1 = {sx0 + 3, 6, sx1 - 6, 19};
         lv_draw_label(layer, &l, &la1);
         l.text = c0;
-        lv_area_t la2 = {sx0 + 3, 21, sx1 - 6, 36};
+        lv_area_t la2 = {sx0 + 3, 20, sx1 - 6, 33};
         lv_draw_label(layer, &l, &la2);
     } else {
         l.font = &bc_15;
@@ -869,6 +869,28 @@ static const char *mode_desc(int live, int mode)
     case PL_DEMO_ACID: return "DEMO 125 BPM";
     default: return "YOUR KNOBS, SEQUENCER";
     }
+}
+
+// ASCII-безопасная строка для шрифтов панели: байты вне 0x20..0x7E заменяются на '?', слишком длинная строка
+// обрезается по max знакам и получает ".." (шрифты bc_15/bc_17/bc_22 знают только ASCII).
+static void sys_ascii_fit(char *dst, size_t dst_sz, const char *src, size_t max)
+{
+    if (!dst || dst_sz == 0) {
+        return;
+    }
+    size_t n = 0;
+    if (src) {
+        while (src[n] && n < max && n + 1 < dst_sz) {
+            unsigned char c = (unsigned char)src[n];
+            dst[n] = (c < 0x20 || c > 0x7E) ? '?' : (char)c;
+            n++;
+        }
+    }
+    if (src && src[n] && n + 2 < dst_sz) {
+        dst[n++] = '.';
+        dst[n++] = '.';
+    }
+    dst[n] = '\0';
 }
 
 // Сетка оверлея: значения списка, выбор USER 1-6, выбор режима или выбор страницы цели в редакторе.
@@ -1240,44 +1262,71 @@ static void pick_draw(lv_event_t *e)
         b.color = lv_color_hex(C_TILE_BRD);
         lv_draw_border(layer, &b, &ia);
 
+        int lab_x = x + 14;
+        int val_x = x + 88;
+        int slot_x = x + w - 108;
+        int right = x + w - 14;
+        char ver[32];
+        char slot[16];
+
         int ps = sys_ota_slot();
         const char *pslot = ps == 0 ? "OTA_0" : ps == 1 ? "OTA_1" : "FACT";
-        snprintf(buf, sizeof buf, "PANEL   %-14.14s  %s%s", sys_ota_version(), pslot,
-                 sys_ota_pending() ? " TEST" : "");
+        sys_ascii_fit(ver, sizeof ver, sys_ota_version(), 22);
+        snprintf(slot, sizeof slot, "%s%s", pslot, sys_ota_pending() ? " TEST" : "");
         l.font = &bc_17;
         l.align = LV_TEXT_ALIGN_LEFT;
         l.color = lv_color_hex(C_TEXT);
-        l.text = buf;
-        lv_area_t r1 = {x + 14, y + 12, x + w - 14, y + 34};
-        lv_draw_label(layer, &l, &r1);
+        l.text = "PANEL";
+        lv_area_t r1l = {lab_x, y + 12, val_x - 6, y + 34};
+        lv_draw_label(layer, &l, &r1l);
+        l.text = ver;
+        lv_area_t r1v = {val_x, y + 12, slot_x - 6, y + 34};
+        lv_draw_label(layer, &l, &r1v);
+        l.text = slot;
+        lv_area_t r1s = {slot_x, y + 12, right, y + 34};
+        lv_draw_label(layer, &l, &r1s);
 
-        if (pick_m && pick_m->have_sys_info) {
+        int synth_linked = pick_m && pick_m->have_sys_info && pl_model_linked(pick_m, u.now);
+        l.text = "SYNTH";
+        lv_area_t r2l = {lab_x, y + 40, val_x - 6, y + 62};
+        lv_draw_label(layer, &l, &r2l);
+        if (synth_linked) {
             int ss = pick_m->sys_info.slot;
             const char *sslot = ss == 0 ? "OTA_0" : ss == 1 ? "OTA_1" : "FACT";
-            snprintf(buf, sizeof buf, "SYNTH   %-14.14s  %s%s", pick_m->sys_info.ver, sslot,
-                     pick_m->sys_info.pending ? " TEST" : "");
+            sys_ascii_fit(ver, sizeof ver, pick_m->sys_info.ver, 22);
+            snprintf(slot, sizeof slot, "%s%s", sslot, pick_m->sys_info.pending ? " TEST" : "");
             l.color = lv_color_hex(C_TEXT);
+            l.text = ver;
+            lv_area_t r2v = {val_x, y + 40, slot_x - 6, y + 62};
+            lv_draw_label(layer, &l, &r2v);
+            l.text = slot;
+            lv_area_t r2s = {slot_x, y + 40, right, y + 62};
+            lv_draw_label(layer, &l, &r2s);
         } else {
-            snprintf(buf, sizeof buf, "SYNTH   OFFLINE");
             l.color = lv_color_hex(C_DIM);
+            l.text = "OFFLINE";
+            lv_area_t r2v = {val_x, y + 40, right, y + 62};
+            lv_draw_label(layer, &l, &r2v);
         }
-        l.text = buf;
-        lv_area_t r2 = {x + 14, y + 40, x + w - 14, y + 62};
-        lv_draw_label(layer, &l, &r2);
 
+        l.font = &bc_15;
+        l.align = LV_TEXT_ALIGN_LEFT;
+        l.color = lv_color_hex(C_DIM);
+        l.text = "CPU";
+        lv_area_t r3l = {lab_x, y + 68, val_x - 6, y + 88};
+        lv_draw_label(layer, &l, &r3l);
         if (pick_m && pick_m->have_load && (int32_t)(u.now - pick_m->load_ms) <= LOAD_STALE_MS) {
             const pl_load_t *ld = &pick_m->load;
-            snprintf(buf, sizeof buf, "CPU     C1 %d%%  C0 %d%%  G%d  UR %lu", ld->c1_worst, ld->c0_worst, ld->guard,
+            snprintf(buf, sizeof buf, "C1 %d%%  C0 %d%%  G%d  UR %lu", ld->c1_worst, ld->c0_worst, ld->guard,
                      (unsigned long)ld->underruns);
             l.color = lv_color_hex((ld->underruns || ld->c1_worst >= 100 || ld->c0_worst >= 100) ? C_BAD : C_DIM);
         } else {
-            snprintf(buf, sizeof buf, "CPU     NO LINK");
+            snprintf(buf, sizeof buf, "NO LINK");
             l.color = lv_color_hex(C_MUTED);
         }
-        l.font = &bc_15;
         l.text = buf;
-        lv_area_t r3 = {x + 14, y + 68, x + w - 14, y + 88};
-        lv_draw_label(layer, &l, &r3);
+        lv_area_t r3v = {val_x, y + 68, right, y + 88};
+        lv_draw_label(layer, &l, &r3v);
 
         // Ползунок яркости подсветки.
         pl_sys_ui_rect(PL_SYS_BL, &x, &y, &w, &h);
@@ -1337,6 +1386,8 @@ static void pick_draw(lv_event_t *e)
         // Сохранённая сеть и кнопка сброса FORGET.
         const char *ssid = sys_cfg_wifi_ssid();
         int has_ssid = ssid && ssid[0] != '\0';
+        char ssid_disp[26];
+        sys_ascii_fit(ssid_disp, sizeof ssid_disp, ssid, 22);
         pl_sys_ui_rect(PL_SYS_WIFI_NET, &x, &y, &w, &h);
         lv_area_t na = {x, y, x + w - 1, y + h - 1};
         lv_draw_fill(layer, &f, &na);
@@ -1351,7 +1402,7 @@ static void pick_draw(lv_event_t *e)
         lv_draw_label(layer, &l, &nta);
         l.font = &bc_22;
         l.color = lv_color_hex(has_ssid ? C_TEXT : C_MUTED);
-        l.text = has_ssid ? ssid : "(NOT SET)";
+        l.text = has_ssid ? ssid_disp : "(NOT SET)";
         lv_area_t nva = {x + 12, y + 25, x + w - 12, y + h - 4};
         lv_draw_label(layer, &l, &nva);
 
@@ -2793,20 +2844,44 @@ static int pick_state_key(const pl_model_t *m)
         return 0x400000 | ((u.pick_tp * 16 + u.pick_te) * 128 + pl_model_raw(m, u.pick_tp)[u.pick_te]);
     }
     if (u.overlay == OVL_SYS) {
-        uint32_t h = sys_cfg_rev() * 2654435761u ^ (uint32_t)u.sys_bl_val * 2246822519u;
-        h ^= (uint32_t)u.sys_bl_drag << 10;
+        uint32_t h = 2166136261u;
+        h = (h ^ (uint32_t)sys_cfg_rev()) * 16777619u;
+        h = (h ^ (uint32_t)u.sys_bl_val) * 16777619u;
+        h = (h ^ ((uint32_t)u.sys_bl_drag << 1)) * 16777619u;
+        h = (h ^ (uint32_t)pl_sys_bl_pct(u.sys_bl_drag ? u.sys_bl_val : sys_cfg_backlight())) * 16777619u;
         if (u.sys_ota_hold) {
             uint32_t held = u.now >= u.sys_ota_t0 ? u.now - u.sys_ota_t0 : 0;
-            h ^= (1u + held / 60u) << 12;
+            h = (h ^ (1u + held / 60u)) * 16777619u;
         }
-        int ld_ok = m && m->have_load && (int32_t)(u.now - m->load_ms) <= LOAD_STALE_MS;
-        h ^= (uint32_t)(m && m->have_sys_info) << 18;
-        if (m && m->have_sys_info) {
-            h ^= (uint32_t)m->sys_info.slot << 16;
+        h = (h ^ (uint32_t)sys_ota_pending()) * 16777619u;
+        h = (h ^ (uint32_t)sys_cfg_wifi_mode()) * 16777619u;
+        const char *ssid = sys_cfg_wifi_ssid();
+        for (const char *s = ssid; s && *s; s++) {
+            h = (h ^ (unsigned char)*s) * 16777619u;
         }
-        h ^= (uint32_t)ld_ok << 19;
-        if (ld_ok) {
-            h ^= ((uint32_t)m->load.c1_worst << 8) ^ (uint32_t)m->load.c0_worst;
+        if (m) {
+            int linked = pl_model_linked(m, u.now);
+            int ld_ok = m->have_load && (int32_t)(u.now - m->load_ms) <= LOAD_STALE_MS;
+            h = (h ^ (uint32_t)linked) * 16777619u;
+            h = (h ^ (uint32_t)ld_ok) * 16777619u;
+            h = (h ^ ((uint32_t)m->load.guard << 8)) * 16777619u;
+            h = (h ^ (uint32_t)m->load.underruns) * 16777619u;
+            if (ld_ok) {
+                h = (h ^ ((uint32_t)m->load.c1_worst << 4)) * 16777619u;
+                h = (h ^ (uint32_t)m->load.c0_worst) * 16777619u;
+            }
+            h = (h ^ (uint32_t)m->have_sys_info) * 16777619u;
+            if (m->have_sys_info) {
+                h = (h ^ (uint32_t)m->sys_info.slot) * 16777619u;
+                h = (h ^ (uint32_t)m->sys_info.pending) * 16777619u;
+                for (int i = 0; i < PL_VER_LEN; i++) {
+                    unsigned char c = (unsigned char)m->sys_info.ver[i];
+                    h = (h ^ c) * 16777619u;
+                    if (!c) {
+                        break;
+                    }
+                }
+            }
         }
         return (int)(0xB00000 | (h & 0x0FFFFF));
     }
@@ -2819,9 +2894,10 @@ void ui_start(void)
     build();
     lv_mem_monitor_t mon;
     lv_mem_monitor(&mon);
-    ESP_LOGI("panel", "lvgl heap: used %d%%, free %u of %u, biggest %u; internal RAM free %u", mon.used_pct,
+    ESP_LOGI("panel", "lvgl heap: used %d%%, free %u of %u, biggest %u; internal RAM free %u, largest %u", mon.used_pct,
              (unsigned)mon.free_size, (unsigned)mon.total_size, (unsigned)mon.free_biggest_size,
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
     lvgl_port_unlock();
 }
 

@@ -43,6 +43,7 @@
 
 static const char *TAG = "display";
 static esp_lcd_touch_handle_t s_touch;
+static esp_lcd_panel_handle_t s_panel;
 static int64_t s_refr_t0, s_refr_us, s_refr_max;
 static int s_frames;
 // Первые перерисовки окна по отдельности (стенд отклика): начало по esp_timer и длительность, мкс.
@@ -194,6 +195,13 @@ void display_set_backlight(int duty)
     ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
 }
 
+void display_rgb_restart(void)
+{
+    if (s_panel) {
+        esp_lcd_rgb_panel_restart(s_panel);
+    }
+}
+
 static esp_err_t touch_start(void)
 {
     i2c_master_bus_config_t bus_cfg = {.i2c_port = I2C_NUM_0, .sda_io_num = PIN_TP_SDA, .scl_io_num = PIN_TP_SCL,
@@ -289,6 +297,7 @@ static esp_err_t screen_start(void)
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_st7701(io, &dev, &panel), TAG, "st7701");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_reset(panel), TAG, "reset");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_init(panel), TAG, "init");
+    s_panel = panel;
 
     lvgl_port_cfg_t port = ESP_LVGL_PORT_INIT_CONFIG();
     port.task_affinity = 1; // ядро 0 - связь и тач

@@ -41,22 +41,32 @@
 #define BIT_GOT_IP BIT0
 #define BIT_STA_FAIL BIT1
 
-#define EXIT_X0 24
-#define EXIT_Y0 404
-#define EXIT_W 432
-#define EXIT_H 58
+#define BTN_Y0 404
+#define BTN_H 58
+#define BTN_FULL_X0 24
+#define BTN_FULL_W 432
+#define BTN_SPLIT_W 212
+#define BTN_GAP 8
+#define BTN_SPLIT_X0 (BTN_FULL_X0 + BTN_SPLIT_W + BTN_GAP)
+
+#define UPLOAD_RESTART_BYTES 65536u
+#define STALL_DEADLINE_US 20000000LL
+#define BOOT_HOLD_US 3000000LL
+#define EXIT_HOLD_US 3000000LL
 
 static const char *TAG = "ota_mode";
 
-enum { REBOOT_NONE = 0, REBOOT_NORMAL = 1, REBOOT_OTA = 2 };
+enum { REBOOT_NONE = 0, REBOOT_NORMAL = 1, REBOOT_OTA = 2, REBOOT_ROLLBACK = 3 };
 
 typedef struct {
     lv_obj_t *scr;
     EventGroupHandle_t wifi_ev;
     esp_netif_t *sta_netif;
     esp_netif_t *ap_netif;
+    volatile int want_sta;
     int sta_retry;
     int ap_mode;
+    int panel_pending;
     char ip_str[20];
     char net_ssid[36];
     char synth_ver[PL_VER_LEN];
@@ -73,6 +83,107 @@ typedef struct {
 
 static ota_ctx_t *s_ctx;
 static int s_boot_hold_pct;
+static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
+
+static void ctx_ui_lock(void)
+{
+    lvgl_port_lock(0);
+}
+
+static void ctx_ui_unlock(void)
+{
+    if (s_ctx && s_ctx->scr) {
+        lv_obj_invalidate(s_ctx->scr);
+    }
+    lvgl_port_unlock();
+}
+
+static void ctx_set_ip(const char *ip)
+{
+    if (!s_ctx) {
+        return;
+    }
+    ctx_ui_lock();
+    size_t n = strnlen(ip, sizeof s_ctx->ip_str - 1);
+    memcpy(s_ctx->ip_str, ip, n);
+    s_ctx->ip_str[n] = '\0';
+    ctx_ui_unlock();
+}
+
+static void ctx_set_network(const char *ip, const char *ssid, int ap_mode)
+{
+    if (!s_ctx) {
+        return;
+    }
+    ctx_ui_lock();
+    if (ip) {
+        size_t n = strnlen(ip, sizeof s_ctx->ip_str - 1);
+        memcpy(s_ctx->ip_str, ip, n);
+        s_ctx->ip_str[n] = '\0';
+    }
+    if (ssid) {
+        size_t n = strnlen(ssid, sizeof s_ctx->net_ssid - 1);
+        memcpy(s_ctx->net_ssid, ssid, n);
+        s_ctx->net_ssid[n] = '\0';
+    }
+    s_ctx->ap_mode = ap_mode;
+    ctx_ui_unlock();
+}
+
+static void ctx_set_synth_ver(const char *ver)
+{
+    if (!s_ctx) {
+        return;
+    }
+    ctx_ui_lock();
+    size_t n = strnlen(ver, sizeof s_ctx->synth_ver - 1);
+    memcpy(s_ctx->synth_ver, ver, n);
+    s_ctx->synth_ver[n] = '\0';
+    s_ctx->have_synth_ver = 1;
+    ctx_ui_unlock();
+}
+
+static int ctx_busy_acquire(void)
+{
+    int ok = 0;
+    portENTER_CRITICAL(&s_lock);
+    if (!s_ctx->busy) {
+        s_ctx->busy = 1;
+        ok = 1;
+    }
+    portEXIT_CRITICAL(&s_lock);
+    return ok;
+}
+
+static void ctx_busy_release(void)
+{
+    portENTER_CRITICAL(&s_lock);
+    s_ctx->busy = 0;
+    portEXIT_CRITICAL(&s_lock);
+}
+
+static void ctx_schedule_reboot(int code, int64_t delay_us)
+{
+    portENTER_CRITICAL(&s_lock);
+    s_ctx->reboot_at_us = esp_timer_get_time() + delay_us;
+    s_ctx->reboot_req = code;
+    portEXIT_CRITICAL(&s_lock);
+}
+
+static void btn_areas(int *rb_x0, int *rb_w, int *ex_x0, int *ex_w)
+{
+    if (s_ctx && s_ctx->panel_pending) {
+        *rb_x0 = BTN_FULL_X0;
+        *rb_w = BTN_SPLIT_W;
+        *ex_x0 = BTN_SPLIT_X0;
+        *ex_w = BTN_SPLIT_W;
+    } else {
+        *rb_x0 = BTN_FULL_X0;
+        *rb_w = 0;
+        *ex_x0 = BTN_FULL_X0;
+        *ex_w = BTN_FULL_W;
+    }
+}
 
 static void boot_hold_draw(lv_event_t *e)
 {
@@ -136,14 +247,31 @@ int ota_boot_hold_check(void)
     lv_obj_set_style_border_width(box, 0, 0);
     lv_obj_set_style_radius(box, 0, 0);
     lv_obj_set_style_pad_all(box, 0, 0);
-    lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(box, false);
     lv_obj_add_event_cb(box, boot_hold_draw, LV_EVENT_DRAW_MAIN, NULL);
     lv_obj_invalidate(box);
     lvgl_port_unlock();
 
     int miss = 0;
     int held_ok = 1;
-    for (int elapsed = 0; elapsed < 3000; elapsed += 50) {
+    int last_pct = -1;
+    int64_t start = esp_timer_get_time();
+    for (;;) {
+        int64_t elapsed = esp_timer_get_time() - start;
+        int pct = (int)(elapsed * 100 / BOOT_HOLD_US);
+        if (pct > 100) {
+            pct = 100;
+        }
+        if (pct != last_pct) {
+            last_pct = pct;
+            lvgl_port_lock(0);
+            s_boot_hold_pct = pct;
+            lv_obj_invalidate(box);
+            lvgl_port_unlock();
+        }
+        if (elapsed >= BOOT_HOLD_US) {
+            break;
+        }
         vTaskDelay(pdMS_TO_TICKS(50));
         if (!display_touch(&tx, &ty)) {
             if (++miss >= 2) {
@@ -152,16 +280,6 @@ int ota_boot_hold_check(void)
             }
         } else {
             miss = 0;
-        }
-        int pct = ((elapsed + 50) * 100) / 3000;
-        if (pct > 100) {
-            pct = 100;
-        }
-        if (pct != s_boot_hold_pct) {
-            s_boot_hold_pct = pct;
-            lvgl_port_lock(0);
-            lv_obj_invalidate(box);
-            lvgl_port_unlock();
         }
     }
 
@@ -278,7 +396,8 @@ static void ota_screen_draw(lv_event_t *e)
 
     int slot = sys_ota_slot();
     const char *sname = slot == 0 ? "OTA_0" : slot == 1 ? "OTA_1" : "FACT";
-    snprintf(line, sizeof line, "PANEL:  %s  (%s%s)", sys_ota_version(), sname, sys_ota_pending() ? " TEST" : "");
+    snprintf(line, sizeof line, "PANEL:  %s  (%s%s)", sys_ota_version(), sname,
+             s_ctx->panel_pending ? " TEST" : "");
     l.font = &bc_17;
     l.color = lv_color_hex(C_TEXT);
     l.text = line;
@@ -337,8 +456,28 @@ static void ota_screen_draw(lv_event_t *e)
     lv_area_t s2 = {32, 360, 446, 380};
     lv_draw_label(layer, &l, &s2);
 
-    // Нижняя кнопка выхода.
-    lv_area_t eb = {EXIT_X0, EXIT_Y0, EXIT_X0 + EXIT_W - 1, EXIT_Y0 + EXIT_H - 1};
+    // Нижняя кнопка выхода и, при не подтверждённой прошивке, кнопка отката.
+    int rb_x0, rb_w, ex_x0, ex_w;
+    btn_areas(&rb_x0, &rb_w, &ex_x0, &ex_w);
+
+    if (rb_w > 0) {
+        lv_area_t rb = {rb_x0, BTN_Y0, rb_x0 + rb_w - 1, BTN_Y0 + BTN_H - 1};
+        f.radius = 12;
+        f.color = lv_color_hex(C_TILE);
+        lv_draw_fill(layer, &f, &rb);
+        b.radius = 12;
+        b.width = 1;
+        b.color = lv_color_hex(s_ctx->busy ? C_TILE_BRD : C_BAD);
+        lv_draw_border(layer, &b, &rb);
+        l.font = &bc_22;
+        l.align = LV_TEXT_ALIGN_CENTER;
+        l.color = lv_color_hex(s_ctx->busy ? C_MUTED : C_BAD);
+        l.text = "ROLLBACK";
+        lv_area_t rl = {rb_x0 + 4, BTN_Y0 + 16, rb_x0 + rb_w - 5, BTN_Y0 + BTN_H - 8};
+        lv_draw_label(layer, &l, &rl);
+    }
+
+    lv_area_t eb = {ex_x0, BTN_Y0, ex_x0 + ex_w - 1, BTN_Y0 + BTN_H - 1};
     f.radius = 12;
     f.color = lv_color_hex(C_TILE);
     lv_draw_fill(layer, &f, &eb);
@@ -346,16 +485,20 @@ static void ota_screen_draw(lv_event_t *e)
     b.width = 1;
     b.color = lv_color_hex(s_ctx->busy ? C_TILE_BRD : C_ACCENT);
     lv_draw_border(layer, &b, &eb);
-    l.font = &bc_22;
+    l.font = rb_w > 0 ? &bc_17 : &bc_22;
+    l.align = LV_TEXT_ALIGN_CENTER;
     l.color = lv_color_hex(s_ctx->busy ? C_MUTED : C_TEXT);
     l.text = "EXIT & REBOOT";
-    lv_area_t el = {EXIT_X0 + 8, EXIT_Y0 + 16, EXIT_X0 + EXIT_W - 9, EXIT_Y0 + EXIT_H - 8};
+    lv_area_t el = {ex_x0 + 4, BTN_Y0 + (rb_w > 0 ? 20 : 16), ex_x0 + ex_w - 5, BTN_Y0 + BTN_H - 8};
     lv_draw_label(layer, &l, &el);
 }
 
 static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     ota_ctx_t *ctx = (ota_ctx_t *)arg;
+    if (!ctx->want_sta) {
+        return;
+    }
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
@@ -367,7 +510,9 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
         }
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *ev = (ip_event_got_ip_t *)data;
-        snprintf(ctx->ip_str, sizeof ctx->ip_str, IPSTR, IP2STR(&ev->ip_info.ip));
+        char ip[20];
+        snprintf(ip, sizeof ip, IPSTR, IP2STR(&ev->ip_info.ip));
+        ctx_set_ip(ip);
         ctx->sta_retry = 0;
         xEventGroupSetBits(ctx->wifi_ev, BIT_GOT_IP);
     }
@@ -375,7 +520,10 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
 
 static void start_ap_mode(ota_ctx_t *ctx)
 {
+    ctx->want_sta = 0;
     esp_wifi_stop();
+    wifi_config_t empty = {0};
+    esp_wifi_set_config(WIFI_IF_STA, &empty);
     wifi_config_t ap = {0};
     snprintf((char *)ap.ap.ssid, sizeof ap.ap.ssid, "%s", AP_SSID);
     ap.ap.ssid_len = (uint8_t)strlen(AP_SSID);
@@ -389,13 +537,13 @@ static void start_ap_mode(ota_ctx_t *ctx)
     ESP_ERROR_CHECK(esp_wifi_start());
 
     esp_netif_ip_info_t ip = {0};
+    char ip_buf[20];
     if (ctx->ap_netif && esp_netif_get_ip_info(ctx->ap_netif, &ip) == ESP_OK) {
-        snprintf(ctx->ip_str, sizeof ctx->ip_str, IPSTR, IP2STR(&ip.ip));
+        snprintf(ip_buf, sizeof ip_buf, IPSTR, IP2STR(&ip.ip));
     } else {
-        snprintf(ctx->ip_str, sizeof ctx->ip_str, "192.168.4.1");
+        snprintf(ip_buf, sizeof ip_buf, "192.168.4.1");
     }
-    ctx->ap_mode = 1;
-    snprintf(ctx->net_ssid, sizeof ctx->net_ssid, "%s", AP_SSID);
+    ctx_set_network(ip_buf, AP_SSID, 1);
 }
 
 static void wifi_start(ota_ctx_t *ctx)
@@ -416,21 +564,20 @@ static void wifi_start(ota_ctx_t *ctx)
     const char *ssid = sys_cfg_wifi_ssid();
     const char *pass = sys_cfg_wifi_pass();
     if (sys_cfg_wifi_mode() == SYS_WIFI_AUTO && ssid && ssid[0] != '\0') {
-        size_t slen = strnlen(ssid, sizeof ctx->net_ssid - 1);
-        memcpy(ctx->net_ssid, ssid, slen);
-        ctx->net_ssid[slen] = '\0';
+        ctx_set_network(NULL, ssid, 0);
         ui_set_status("CONNECTING TO HOME WIFI...", 0, 0, 0, 0);
 
         wifi_config_t sta = {0};
         size_t s_n = strnlen(ssid, sizeof sta.sta.ssid - 1);
         memcpy(sta.sta.ssid, ssid, s_n);
-        if (pass) {
+        if (pass && pass[0]) {
             size_t p_n = strnlen(pass, sizeof sta.sta.password - 1);
             memcpy(sta.sta.password, pass, p_n);
         }
         sta.sta.threshold.authmode = (pass && pass[0]) ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
 
         ctx->sta_retry = 0;
+        ctx->want_sta = 1;
         xEventGroupClearBits(ctx->wifi_ev, BIT_GOT_IP | BIT_STA_FAIL);
         ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
         ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta));
@@ -439,10 +586,11 @@ static void wifi_start(ota_ctx_t *ctx)
         EventBits_t bits = xEventGroupWaitBits(ctx->wifi_ev, BIT_GOT_IP | BIT_STA_FAIL, pdFALSE, pdFALSE,
                                                pdMS_TO_TICKS(STA_CONNECT_TIMEOUT_MS));
         if (bits & BIT_GOT_IP) {
-            ctx->ap_mode = 0;
+            ctx_set_network(NULL, NULL, 0);
             ESP_LOGI(TAG, "connected to %s, IP %s", ctx->net_ssid, ctx->ip_str);
             return;
         }
+        ctx->want_sta = 0;
         ESP_LOGW(TAG, "STA connect failed, falling back to SoftAP");
     }
 
@@ -547,12 +695,16 @@ static int synth_uart_flash(const uint8_t *img, uint32_t total, char *err_buf, s
         int64_t start = esp_timer_get_time();
         int resent = 0;
         int ok = 0;
+        rc = 0;
+        ra = 0;
         while (esp_timer_get_time() - start < 4000000LL) {
             vTaskDelay(pdMS_TO_TICKS(150));
             if (!resent && esp_timer_get_time() - start > 1500000LL) {
                 send_enter_ota();
                 resent = 1;
             }
+            rc = 0;
+            ra = 0;
             if (uota_cmd(rx, tx, PL_UOTA_PING, 0, NULL, 0, 150, &rc, &ra) && rc == PL_UOTA_ACK) {
                 ok = 1;
                 break;
@@ -574,7 +726,11 @@ static int synth_uart_flash(const uint8_t *img, uint32_t total, char *err_buf, s
     }
 
     int begun = 0;
+    rc = 0;
+    ra = 0;
     for (int t = 0; t < 3; t++) {
+        rc = 0;
+        ra = 0;
         if (uota_cmd(rx, tx, PL_UOTA_BEGIN, total, NULL, 0, 2000, &rc, &ra) && rc == PL_UOTA_ACK) {
             begun = 1;
             break;
@@ -583,7 +739,11 @@ static int synth_uart_flash(const uint8_t *img, uint32_t total, char *err_buf, s
     if (!begun) {
         free(rx);
         free(tx);
-        snprintf(err_buf, err_cap, "Synth OTA begin failed (err %lu)", (unsigned long)ra);
+        if (rc == 0) {
+            snprintf(err_buf, err_cap, "Synth OTA begin timeout");
+        } else {
+            snprintf(err_buf, err_cap, "Synth OTA begin failed (err %lu)", (unsigned long)ra);
+        }
         return 0;
     }
 
@@ -594,7 +754,11 @@ static int synth_uart_flash(const uint8_t *img, uint32_t total, char *err_buf, s
     while (off < total) {
         uint16_t chunk = (uint16_t)((total - off > PL_UOTA_CHUNK) ? PL_UOTA_CHUNK : (total - off));
         int ok = 0;
+        rc = 0;
+        ra = 0;
         for (int tries = 0; tries < 5; tries++) {
+            rc = 0;
+            ra = 0;
             if (uota_cmd(rx, tx, PL_UOTA_DATA, off, img + off, chunk, 2000, &rc, &ra)) {
                 if (rc == PL_UOTA_ACK && ra >= off + chunk) {
                     ok = 1;
@@ -606,10 +770,17 @@ static int synth_uart_flash(const uint8_t *img, uint32_t total, char *err_buf, s
             }
         }
         if (!ok) {
+            uint8_t err_cmd = rc;
+            uint32_t err_arg = ra;
             uota_cmd(rx, tx, PL_UOTA_ABORT, 0, NULL, 0, 200, &rc, &ra);
             free(rx);
             free(tx);
-            snprintf(err_buf, err_cap, "Synth write failed at %lu (err %lu)", (unsigned long)off, (unsigned long)ra);
+            if (err_cmd == 0) {
+                snprintf(err_buf, err_cap, "Synth write timeout at %lu", (unsigned long)off);
+            } else {
+                snprintf(err_buf, err_cap, "Synth write failed at %lu (err %lu)", (unsigned long)off,
+                         (unsigned long)err_arg);
+            }
             return 0;
         }
         img_crc = pl_ota_crc32(img_crc, img + off, chunk);
@@ -624,16 +795,27 @@ static int synth_uart_flash(const uint8_t *img, uint32_t total, char *err_buf, s
     }
 
     int ended = 0;
+    rc = 0;
+    ra = 0;
     for (int t = 0; t < 2; t++) {
-        if (uota_cmd(rx, tx, PL_UOTA_END, img_crc, NULL, 0, 5000, &rc, &ra) && rc == PL_UOTA_ACK) {
-            ended = 1;
+        rc = 0;
+        ra = 0;
+        int got = uota_cmd(rx, tx, PL_UOTA_END, img_crc, NULL, 0, 5000, &rc, &ra);
+        if (got) {
+            if (rc == PL_UOTA_ACK) {
+                ended = 1;
+            }
             break;
         }
     }
     free(rx);
     free(tx);
     if (!ended) {
-        snprintf(err_buf, err_cap, "Synth verify failed (err %lu)", (unsigned long)ra);
+        if (rc == 0) {
+            snprintf(err_buf, err_cap, "Synth verify timeout");
+        } else {
+            snprintf(err_buf, err_cap, "Synth verify failed (err %lu)", (unsigned long)ra);
+        }
         return 0;
     }
     return 1;
@@ -677,14 +859,19 @@ static esp_err_t handle_root(httpd_req_t *req)
 static esp_err_t handle_info(httpd_req_t *req)
 {
     char esc_ssid[72];
+    char esc_ver[64];
+    char esc_ip[48];
     json_escape(sys_cfg_wifi_ssid(), esc_ssid, sizeof esc_ssid);
+    json_escape(sys_ota_version(), esc_ver, sizeof esc_ver);
+    json_escape(s_ctx->ip_str, esc_ip, sizeof esc_ip);
     int slot = sys_ota_slot();
     const char *sname = slot == 0 ? "OTA_0" : slot == 1 ? "OTA_1" : "FACT";
-    char buf[320];
+    int has_pass = sys_cfg_wifi_pass()[0] ? 1 : 0;
+    char buf[448];
     snprintf(buf, sizeof buf,
              "{\"panel_ver\":\"%s\",\"panel_slot\":\"%s\",\"panel_pending\":%d,\"wifi_mode\":%d,"
-             "\"wifi_ssid\":\"%s\",\"ip\":\"%s\",\"ap_mode\":%d,\"busy\":%d}",
-             sys_ota_version(), sname, sys_ota_pending(), sys_cfg_wifi_mode(), esc_ssid, s_ctx->ip_str,
+             "\"wifi_ssid\":\"%s\",\"wifi_has_pass\":%d,\"ip\":\"%s\",\"ap_mode\":%d,\"busy\":%d}",
+             esc_ver, sname, s_ctx->panel_pending, sys_cfg_wifi_mode(), esc_ssid, has_pass, esc_ip,
              s_ctx->ap_mode, s_ctx->busy);
     send_json(req, NULL, buf);
     return ESP_OK;
@@ -692,24 +879,27 @@ static esp_err_t handle_info(httpd_req_t *req)
 
 static esp_err_t handle_scan(httpd_req_t *req)
 {
-    if (s_ctx->busy) {
+    if (!ctx_busy_acquire()) {
         send_json(req, "409 Conflict", "{\"ok\":false,\"error\":\"Busy\"}");
         return ESP_OK;
     }
     wifi_scan_config_t sc = {.show_hidden = false};
     if (esp_wifi_scan_start(&sc, true) != ESP_OK) {
+        ctx_busy_release();
         send_json(req, "500 Internal Server Error", "[]");
         return ESP_OK;
     }
     uint16_t cnt = 0;
     esp_wifi_scan_get_ap_num(&cnt);
     if (cnt == 0) {
+        ctx_busy_release();
         send_json(req, NULL, "[]");
         return ESP_OK;
     }
     uint16_t cap = cnt > 32 ? 32 : cnt;
     wifi_ap_record_t *recs = calloc(cap, sizeof *recs);
     if (!recs) {
+        ctx_busy_release();
         send_json(req, "500 Internal Server Error", "[]");
         return ESP_OK;
     }
@@ -718,6 +908,7 @@ static esp_err_t handle_scan(httpd_req_t *req)
     char *out = malloc(2048);
     if (!out) {
         free(recs);
+        ctx_busy_release();
         send_json(req, "500 Internal Server Error", "[]");
         return ESP_OK;
     }
@@ -749,6 +940,7 @@ static esp_err_t handle_scan(httpd_req_t *req)
     send_json(req, NULL, out);
     free(out);
     free(recs);
+    ctx_busy_release();
     return ESP_OK;
 }
 
@@ -759,12 +951,14 @@ static int recv_body_small(httpd_req_t *req, char *buf, size_t cap)
     }
     size_t got = 0;
     int timeouts = 0;
+    int64_t deadline = esp_timer_get_time() + STALL_DEADLINE_US;
     while (got < (size_t)req->content_len) {
         int r = httpd_req_recv(req, buf + got, (size_t)req->content_len - got);
         if (r > 0) {
             got += (size_t)r;
             timeouts = 0;
-        } else if (r == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < 10) {
+            deadline = esp_timer_get_time() + STALL_DEADLINE_US;
+        } else if (r == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < 10 && esp_timer_get_time() < deadline) {
             continue;
         } else {
             return -1;
@@ -776,19 +970,22 @@ static int recv_body_small(httpd_req_t *req, char *buf, size_t cap)
 
 static esp_err_t handle_wifi_save(httpd_req_t *req)
 {
-    if (s_ctx->busy) {
+    if (!ctx_busy_acquire()) {
         send_json(req, "409 Conflict", "{\"ok\":false,\"error\":\"Busy\"}");
         return ESP_OK;
     }
     char body[512];
     int blen = recv_body_small(req, body, sizeof body);
     if (blen < 0) {
+        ctx_busy_release();
+        httpd_resp_set_hdr(req, "Connection", "close");
         send_json(req, "400 Bad Request", "{\"ok\":false,\"error\":\"Invalid body\"}");
-        return ESP_OK;
+        return ESP_FAIL;
     }
     char ssid[33];
     char pass[65];
     int has_ssid = 0, has_pass = 0;
+    int keep_pass = 0;
     int mode = sys_cfg_wifi_mode();
     int apply = 0;
     ssid[0] = '\0';
@@ -818,6 +1015,10 @@ static esp_err_t handle_wifi_save(httpd_req_t *req)
                 char ab[8];
                 pl_ota_url_decode(v, vlen, ab, sizeof ab);
                 apply = (ab[0] == '1');
+            } else if (klen == 9 && memcmp(cur, "keep_pass", 9) == 0) {
+                char kb[8];
+                pl_ota_url_decode(v, vlen, kb, sizeof kb);
+                keep_pass = (kb[0] == '1');
             }
         }
         if (!amp) {
@@ -826,13 +1027,31 @@ static esp_err_t handle_wifi_save(httpd_req_t *req)
         cur = amp + 1;
     }
 
+    char use_ssid_buf[33];
+    char use_pass_buf[65];
     const char *use_ssid = has_ssid ? ssid : sys_cfg_wifi_ssid();
-    const char *use_pass = (has_pass && pass[0] != '\0') ? pass : (use_ssid[0] ? sys_cfg_wifi_pass() : "");
+    if (!has_ssid) {
+        size_t n = strnlen(use_ssid, sizeof use_ssid_buf - 1);
+        memcpy(use_ssid_buf, use_ssid, n);
+        use_ssid_buf[n] = '\0';
+        use_ssid = use_ssid_buf;
+    }
+    const char *use_pass;
+    if (keep_pass && strcmp(use_ssid, sys_cfg_wifi_ssid()) == 0) {
+        const char *saved = sys_cfg_wifi_pass();
+        size_t n = strnlen(saved, sizeof use_pass_buf - 1);
+        memcpy(use_pass_buf, saved, n);
+        use_pass_buf[n] = '\0';
+        use_pass = use_pass_buf;
+    } else {
+        use_pass = has_pass ? pass : "";
+    }
     sys_cfg_set_wifi(use_ssid, use_pass, mode);
     send_json(req, NULL, "{\"ok\":true}");
     if (apply) {
-        s_ctx->reboot_at_us = esp_timer_get_time() + 400000LL;
-        s_ctx->reboot_req = REBOOT_OTA;
+        ctx_schedule_reboot(REBOOT_OTA, 400000LL);
+    } else {
+        ctx_busy_release();
     }
     return ESP_OK;
 }
@@ -841,12 +1060,14 @@ static int recv_chunk(httpd_req_t *req, uint8_t *dst, size_t need)
 {
     size_t got = 0;
     int timeouts = 0;
+    int64_t deadline = esp_timer_get_time() + STALL_DEADLINE_US;
     while (got < need) {
         int r = httpd_req_recv(req, (char *)(dst + got), need - got);
         if (r > 0) {
             got += (size_t)r;
             timeouts = 0;
-        } else if (r == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < 15) {
+            deadline = esp_timer_get_time() + STALL_DEADLINE_US;
+        } else if (r == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < 15 && esp_timer_get_time() < deadline) {
             continue;
         } else {
             return -1;
@@ -857,71 +1078,93 @@ static int recv_chunk(httpd_req_t *req, uint8_t *dst, size_t need)
 
 static esp_err_t handle_ota_panel(httpd_req_t *req)
 {
-    if (s_ctx->busy) {
+    if (!ctx_busy_acquire()) {
+        httpd_resp_set_hdr(req, "Connection", "close");
         send_json(req, "409 Conflict", "{\"ok\":false,\"error\":\"Busy\"}");
-        return ESP_OK;
+        return ESP_FAIL;
     }
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
     if (!part) {
+        ctx_busy_release();
+        httpd_resp_set_hdr(req, "Connection", "close");
         send_json(req, "500 Internal Server Error", "{\"ok\":false,\"error\":\"No OTA partition\"}");
-        return ESP_OK;
+        return ESP_FAIL;
     }
     if (req->content_len <= 288 || (size_t)req->content_len > part->size) {
+        ctx_busy_release();
+        httpd_resp_set_hdr(req, "Connection", "close");
         send_json(req, "400 Bad Request", "{\"ok\":false,\"error\":\"Invalid panel image size\"}");
-        return ESP_OK;
+        return ESP_FAIL;
     }
 
     uint8_t *buf = malloc(4096);
     if (!buf) {
+        ctx_busy_release();
+        httpd_resp_set_hdr(req, "Connection", "close");
         send_json(req, "500 Internal Server Error", "{\"ok\":false,\"error\":\"Out of memory\"}");
-        return ESP_OK;
+        return ESP_FAIL;
     }
 
-    s_ctx->busy = 1;
     uint32_t total = (uint32_t)req->content_len;
     ui_set_status("RECEIVING PANEL...", 0, 0, 0, total);
 
     size_t first = total < 4096u ? total : 4096u;
     if (recv_chunk(req, buf, first) < 0) {
         free(buf);
-        s_ctx->busy = 0;
+        ctx_busy_release();
         ui_set_status("PANEL RECEIVE FAILED", 1, 0, 0, 0);
+        httpd_resp_set_hdr(req, "Connection", "close");
         send_json(req, "400 Bad Request", "{\"ok\":false,\"error\":\"Receive failed\"}");
-        return ESP_OK;
+        return ESP_FAIL;
     }
 
     char ver[PL_VER_LEN];
     char proj[32];
     if (!pl_ota_check_image(buf, first, "esposc_panel", ver, proj)) {
         free(buf);
-        s_ctx->busy = 0;
+        ctx_busy_release();
         ui_set_status("WRONG PANEL IMAGE", 1, 0, 0, 0);
-        char eb[128];
-        snprintf(eb, sizeof eb, "{\"ok\":false,\"error\":\"Wrong image: expected esposc_panel, got %s\"}",
-                 proj[0] ? proj : "invalid");
+        char esc_proj[72];
+        json_escape(proj[0] ? proj : "invalid", esc_proj, sizeof esc_proj);
+        char eb[160];
+        snprintf(eb, sizeof eb, "{\"ok\":false,\"error\":\"Wrong image: expected esposc_panel, got %s\"}", esc_proj);
+        httpd_resp_set_hdr(req, "Connection", "close");
         send_json(req, "400 Bad Request", eb);
-        return ESP_OK;
+        return ESP_FAIL;
     }
 
     esp_ota_handle_t handle = 0;
     esp_err_t err = esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &handle);
     if (err != ESP_OK) {
         free(buf);
-        s_ctx->busy = 0;
+        ctx_busy_release();
         ui_set_status("PANEL OTA BEGIN FAILED", 1, 0, 0, 0);
-        send_json(req, "500 Internal Server Error", "{\"ok\":false,\"error\":\"esp_ota_begin failed\"}");
-        return ESP_OK;
+        char eb[256];
+        if (err == ESP_ERR_OTA_ROLLBACK_INVALID_STATE) {
+            snprintf(eb, sizeof eb,
+                     "{\"ok\":false,\"error\":\"esp_ota_begin failed: %s. Current slot is pending verification, "
+                     "run ROLLBACK first.\"}",
+                     esp_err_to_name(err));
+        } else {
+            snprintf(eb, sizeof eb, "{\"ok\":false,\"error\":\"esp_ota_begin failed: %s\"}", esp_err_to_name(err));
+        }
+        httpd_resp_set_hdr(req, "Connection", "close");
+        send_json(req, "500 Internal Server Error", eb);
+        return ESP_FAIL;
     }
 
     uint32_t done = 0;
     int last_pct = -1;
+    uint32_t next_restart = UPLOAD_RESTART_BYTES;
     if (esp_ota_write(handle, buf, first) != ESP_OK) {
         esp_ota_abort(handle);
+        display_rgb_restart();
         free(buf);
-        s_ctx->busy = 0;
+        ctx_busy_release();
         ui_set_status("PANEL FLASH WRITE FAILED", 1, 0, 0, 0);
+        httpd_resp_set_hdr(req, "Connection", "close");
         send_json(req, "500 Internal Server Error", "{\"ok\":false,\"error\":\"esp_ota_write failed\"}");
-        return ESP_OK;
+        return ESP_FAIL;
     }
     done += (uint32_t)first;
 
@@ -929,13 +1172,19 @@ static esp_err_t handle_ota_panel(httpd_req_t *req)
         size_t need = (total - done > 4096u) ? 4096u : (total - done);
         if (recv_chunk(req, buf, need) < 0 || esp_ota_write(handle, buf, need) != ESP_OK) {
             esp_ota_abort(handle);
+            display_rgb_restart();
             free(buf);
-            s_ctx->busy = 0;
+            ctx_busy_release();
             ui_set_status("PANEL FLASH FAILED", 1, 0, done, total);
+            httpd_resp_set_hdr(req, "Connection", "close");
             send_json(req, "500 Internal Server Error", "{\"ok\":false,\"error\":\"Write interrupted\"}");
-            return ESP_OK;
+            return ESP_FAIL;
         }
         done += (uint32_t)need;
+        if (done >= next_restart) {
+            display_rgb_restart();
+            next_restart += UPLOAD_RESTART_BYTES;
+        }
         int pct = (int)((uint64_t)done * 100u / total);
         if (pct - last_pct >= 5 || done == total) {
             last_pct = pct;
@@ -945,43 +1194,48 @@ static esp_err_t handle_ota_panel(httpd_req_t *req)
         }
     }
     free(buf);
+    display_rgb_restart();
 
     if (esp_ota_end(handle) != ESP_OK || esp_ota_set_boot_partition(part) != ESP_OK) {
-        s_ctx->busy = 0;
+        ctx_busy_release();
         ui_set_status("PANEL VERIFY FAILED", 1, 0, 0, 0);
         send_json(req, "500 Internal Server Error", "{\"ok\":false,\"error\":\"Image verification failed\"}");
         return ESP_OK;
     }
 
     ui_set_status("PANEL UPDATED! REBOOTING...", 0, 100, total, total);
-    s_ctx->busy = 0;
-    char ok[96];
-    snprintf(ok, sizeof ok, "{\"ok\":true,\"ver\":\"%s\",\"rebooting\":true}", ver);
+    char esc_ver[64];
+    json_escape(ver, esc_ver, sizeof esc_ver);
+    char ok[128];
+    snprintf(ok, sizeof ok, "{\"ok\":true,\"ver\":\"%s\",\"rebooting\":true}", esc_ver);
     send_json(req, NULL, ok);
-    s_ctx->reboot_at_us = esp_timer_get_time() + 500000LL;
-    s_ctx->reboot_req = REBOOT_NORMAL;
+    ctx_schedule_reboot(REBOOT_NORMAL, 500000LL);
     return ESP_OK;
 }
 
 static esp_err_t handle_ota_synth(httpd_req_t *req)
 {
-    if (s_ctx->busy) {
+    if (!ctx_busy_acquire()) {
+        httpd_resp_set_hdr(req, "Connection", "close");
         send_json(req, "409 Conflict", "{\"ok\":false,\"error\":\"Busy\"}");
-        return ESP_OK;
+        return ESP_FAIL;
     }
     if (req->content_len <= 288 || req->content_len > 1048576) {
+        ctx_busy_release();
+        httpd_resp_set_hdr(req, "Connection", "close");
         send_json(req, "400 Bad Request", "{\"ok\":false,\"error\":\"Invalid synth image size\"}");
-        return ESP_OK;
+        return ESP_FAIL;
     }
 
     uint32_t total = (uint32_t)req->content_len;
     uint8_t *img = heap_caps_malloc(total, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!img) {
+        ctx_busy_release();
+        httpd_resp_set_hdr(req, "Connection", "close");
         send_json(req, "500 Internal Server Error", "{\"ok\":false,\"error\":\"PSRAM alloc failed\"}");
-        return ESP_OK;
+        return ESP_FAIL;
     }
 
-    s_ctx->busy = 1;
     ui_set_status("RECEIVING SYNTH...", 0, 0, 0, total);
     uint32_t done = 0;
     int last_pct = -1;
@@ -989,10 +1243,11 @@ static esp_err_t handle_ota_synth(httpd_req_t *req)
         size_t need = (total - done > 4096u) ? 4096u : (total - done);
         if (recv_chunk(req, img + done, need) < 0) {
             heap_caps_free(img);
-            s_ctx->busy = 0;
+            ctx_busy_release();
             ui_set_status("SYNTH RECEIVE FAILED", 1, 0, 0, 0);
+            httpd_resp_set_hdr(req, "Connection", "close");
             send_json(req, "400 Bad Request", "{\"ok\":false,\"error\":\"Receive failed\"}");
-            return ESP_OK;
+            return ESP_FAIL;
         }
         done += (uint32_t)need;
         int pct = (int)((uint64_t)done * 100u / total);
@@ -1008,11 +1263,12 @@ static esp_err_t handle_ota_synth(httpd_req_t *req)
     char proj[32];
     if (!pl_ota_check_image(img, total, "esposc", ver, proj)) {
         heap_caps_free(img);
-        s_ctx->busy = 0;
+        ctx_busy_release();
         ui_set_status("WRONG SYNTH IMAGE", 1, 0, 0, 0);
-        char eb[128];
-        snprintf(eb, sizeof eb, "{\"ok\":false,\"error\":\"Wrong image: expected esposc, got %s\"}",
-                 proj[0] ? proj : "invalid");
+        char esc_proj[72];
+        json_escape(proj[0] ? proj : "invalid", esc_proj, sizeof esc_proj);
+        char eb[160];
+        snprintf(eb, sizeof eb, "{\"ok\":false,\"error\":\"Wrong image: expected esposc, got %s\"}", esc_proj);
         send_json(req, "400 Bad Request", eb);
         return ESP_OK;
     }
@@ -1021,7 +1277,7 @@ static esp_err_t handle_ota_synth(httpd_req_t *req)
     int ok = synth_uart_flash(img, total, err_msg, sizeof err_msg);
     heap_caps_free(img);
     if (!ok) {
-        s_ctx->busy = 0;
+        ctx_busy_release();
         ui_set_status(err_msg, 1, 0, 0, 0);
         char eb[160];
         char esc[112];
@@ -1031,27 +1287,40 @@ static esp_err_t handle_ota_synth(httpd_req_t *req)
         return ESP_OK;
     }
 
-    size_t vn = strnlen(ver, sizeof s_ctx->synth_ver - 1);
-    memcpy(s_ctx->synth_ver, ver, vn);
-    s_ctx->synth_ver[vn] = '\0';
-    s_ctx->have_synth_ver = 1;
-    s_ctx->busy = 0;
+    ctx_set_synth_ver(ver);
     ui_set_status("SYNTH UPDATED! READY.", 0, 100, total, total);
-    char ok_json[96];
-    snprintf(ok_json, sizeof ok_json, "{\"ok\":true,\"ver\":\"%s\"}", ver);
+    char esc_ver[64];
+    json_escape(ver, esc_ver, sizeof esc_ver);
+    char ok_json[128];
+    snprintf(ok_json, sizeof ok_json, "{\"ok\":true,\"ver\":\"%s\"}", esc_ver);
     send_json(req, NULL, ok_json);
+    ctx_busy_release();
+    return ESP_OK;
+}
+
+static esp_err_t handle_rollback(httpd_req_t *req)
+{
+    if (!sys_ota_pending()) {
+        send_json(req, "400 Bad Request", "{\"ok\":false,\"error\":\"Nothing to roll back\"}");
+        return ESP_OK;
+    }
+    if (!ctx_busy_acquire()) {
+        send_json(req, "409 Conflict", "{\"ok\":false,\"error\":\"Busy\"}");
+        return ESP_OK;
+    }
+    send_json(req, NULL, "{\"ok\":1,\"msg\":\"Rolling back to previous firmware...\"}");
+    ctx_schedule_reboot(REBOOT_ROLLBACK, 300000LL);
     return ESP_OK;
 }
 
 static esp_err_t handle_reboot(httpd_req_t *req)
 {
-    if (s_ctx->busy) {
+    if (!ctx_busy_acquire()) {
         send_json(req, "409 Conflict", "{\"ok\":false,\"error\":\"Busy\"}");
         return ESP_OK;
     }
     send_json(req, NULL, "{\"ok\":true}");
-    s_ctx->reboot_at_us = esp_timer_get_time() + 300000LL;
-    s_ctx->reboot_req = REBOOT_NORMAL;
+    ctx_schedule_reboot(REBOOT_NORMAL, 300000LL);
     return ESP_OK;
 }
 
@@ -1060,7 +1329,7 @@ static void http_start(void)
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 8192;
     cfg.max_uri_handlers = 10;
-    cfg.recv_wait_timeout = 30;
+    cfg.recv_wait_timeout = 5;
     cfg.send_wait_timeout = 60;
     cfg.lru_purge_enable = true;
 
@@ -1070,8 +1339,10 @@ static void http_start(void)
     static const httpd_uri_t routes[] = {
         {.uri = "/", .method = HTTP_GET, .handler = handle_root},
         {.uri = "/api/info", .method = HTTP_GET, .handler = handle_info},
+        {.uri = "/api/status", .method = HTTP_GET, .handler = handle_info},
         {.uri = "/api/scan", .method = HTTP_GET, .handler = handle_scan},
         {.uri = "/api/wifi", .method = HTTP_POST, .handler = handle_wifi_save},
+        {.uri = "/api/rollback", .method = HTTP_POST, .handler = handle_rollback},
         {.uri = "/ota/panel", .method = HTTP_POST, .handler = handle_ota_panel},
         {.uri = "/ota/synth", .method = HTTP_POST, .handler = handle_ota_synth},
         {.uri = "/api/reboot", .method = HTTP_POST, .handler = handle_reboot},
@@ -1086,8 +1357,10 @@ void ota_mode_run(void)
     s_ctx = calloc(1, sizeof *s_ctx);
     ESP_ERROR_CHECK(s_ctx ? ESP_OK : ESP_ERR_NO_MEM);
     snprintf(s_ctx->status, sizeof s_ctx->status, "STARTING WIFI...");
+    int pending = sys_ota_pending();
 
     lvgl_port_lock(0);
+    s_ctx->panel_pending = pending;
     s_ctx->scr = lv_screen_active();
     lv_obj_set_style_bg_color(s_ctx->scr, lv_color_hex(C_BG), 0);
     lv_obj_set_scrollable(s_ctx->scr, false);
@@ -1101,32 +1374,76 @@ void ota_mode_run(void)
     ui_set_status("READY FOR UPDATE", 0, 0, 0, 0);
 
     int was_down = 0, x0 = 0, y0 = 0, lx = 0, ly = 0;
+    int exit_hold = 0;
+    int64_t exit_hold_start = 0;
+    int tx = 0, ty = 0;
+    while (display_touch(&tx, &ty)) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+
     for (;;) {
-        if (s_ctx->reboot_req != REBOOT_NONE && esp_timer_get_time() >= s_ctx->reboot_at_us) {
-            if (s_ctx->reboot_req == REBOOT_OTA) {
-                sys_ota_set_flag();
-            } else {
+        int rreq;
+        int64_t rat;
+        portENTER_CRITICAL(&s_lock);
+        rreq = s_ctx->reboot_req;
+        rat = s_ctx->reboot_at_us;
+        portEXIT_CRITICAL(&s_lock);
+        if (rreq != REBOOT_NONE && esp_timer_get_time() >= rat) {
+            if (rreq == REBOOT_ROLLBACK) {
+                sys_ota_rollback_and_reboot();
                 sys_ota_clear_flag();
+                vTaskDelay(pdMS_TO_TICKS(50));
+                esp_restart();
+            } else {
+                if (rreq == REBOOT_OTA) {
+                    sys_ota_set_flag();
+                } else {
+                    sys_ota_clear_flag();
+                }
+                vTaskDelay(pdMS_TO_TICKS(50));
+                esp_restart();
             }
-            vTaskDelay(pdMS_TO_TICKS(50));
-            esp_restart();
         }
-        int tx = 0, ty = 0;
+
         int down = display_touch(&tx, &ty);
+        int rb_x0, rb_w, ex_x0, ex_w;
+        btn_areas(&rb_x0, &rb_w, &ex_x0, &ex_w);
+        int in_exit = tx >= ex_x0 && tx < ex_x0 + ex_w && ty >= BTN_Y0 && ty < BTN_Y0 + BTN_H;
+
         if (down) {
             if (!was_down) {
                 x0 = tx;
                 y0 = ty;
+                if (in_exit) {
+                    exit_hold = 1;
+                    exit_hold_start = esp_timer_get_time();
+                }
             }
             lx = tx;
             ly = ty;
-        } else if (was_down && !s_ctx->busy) {
-            int in0 = x0 >= EXIT_X0 && x0 < EXIT_X0 + EXIT_W && y0 >= EXIT_Y0 && y0 < EXIT_Y0 + EXIT_H;
-            int in1 = lx >= EXIT_X0 && lx < EXIT_X0 + EXIT_W && ly >= EXIT_Y0 && ly < EXIT_Y0 + EXIT_H;
-            if (in0 && in1) {
-                sys_ota_clear_flag();
-                vTaskDelay(pdMS_TO_TICKS(50));
-                esp_restart();
+            if (exit_hold) {
+                if (!in_exit) {
+                    exit_hold = 0;
+                } else if (esp_timer_get_time() - exit_hold_start >= EXIT_HOLD_US) {
+                    sys_ota_clear_flag();
+                    vTaskDelay(pdMS_TO_TICKS(50));
+                    esp_restart();
+                }
+            }
+        } else if (was_down) {
+            exit_hold = 0;
+            if (!s_ctx->busy) {
+                int ox_exit = x0 >= ex_x0 && x0 < ex_x0 + ex_w && y0 >= BTN_Y0 && y0 < BTN_Y0 + BTN_H;
+                int lx_exit = lx >= ex_x0 && lx < ex_x0 + ex_w && ly >= BTN_Y0 && ly < BTN_Y0 + BTN_H;
+                int ox_roll = rb_w > 0 && x0 >= rb_x0 && x0 < rb_x0 + rb_w && y0 >= BTN_Y0 && y0 < BTN_Y0 + BTN_H;
+                int lx_roll = rb_w > 0 && lx >= rb_x0 && lx < rb_x0 + rb_w && ly >= BTN_Y0 && ly < BTN_Y0 + BTN_H;
+                if (ox_exit && lx_exit) {
+                    sys_ota_clear_flag();
+                    vTaskDelay(pdMS_TO_TICKS(50));
+                    esp_restart();
+                } else if (ox_roll && lx_roll) {
+                    sys_ota_rollback_and_reboot();
+                }
             }
         }
         was_down = down;

@@ -160,9 +160,32 @@ void sys_cfg_set_wifi(const char *ssid, const char *pass, int mode)
         s_cfg.pass[n] = '\0';
     }
     s_cfg.rev++;
-    save_u8(KEY_MODE, (uint8_t)m);
-    save_str(KEY_SSID, s_cfg.ssid);
-    save_str(KEY_PASS, s_cfg.pass);
+    if (!s_cfg.nvs_ok) {
+        return;
+    }
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "wifi nvs_open: %s", esp_err_to_name(err));
+        return;
+    }
+    err = nvs_set_u8(h, KEY_MODE, (uint8_t)m);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "wifi nvs_set mode: %s", esp_err_to_name(err));
+    }
+    err = nvs_set_str(h, KEY_SSID, s_cfg.ssid);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "wifi nvs_set ssid: %s", esp_err_to_name(err));
+    }
+    err = nvs_set_str(h, KEY_PASS, s_cfg.pass);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "wifi nvs_set pass: %s", esp_err_to_name(err));
+    }
+    err = nvs_commit(h);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "wifi nvs_commit: %s", esp_err_to_name(err));
+    }
+    nvs_close(h);
 }
 
 void sys_cfg_forget_wifi(void)
@@ -185,11 +208,29 @@ int sys_cfg_backlight(void)
 void sys_cfg_set_backlight(int duty)
 {
     int d = clamp_bl(duty);
-    if (d != s_cfg.backlight) {
-        s_cfg.backlight = d;
-        s_cfg.rev++;
-        save_u8(KEY_BL, (uint8_t)d);
+    if (d == s_cfg.backlight) {
+        return;
     }
+    s_cfg.backlight = d;
+    s_cfg.rev++;
+    if (!s_cfg.nvs_ok) {
+        return;
+    }
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "backlight nvs_open: %s", esp_err_to_name(err));
+        return;
+    }
+    err = nvs_set_u8(h, KEY_BL, (uint8_t)d);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "backlight nvs_set: %s", esp_err_to_name(err));
+    }
+    err = nvs_commit(h);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "backlight nvs_commit: %s", esp_err_to_name(err));
+    }
+    nvs_close(h);
 }
 
 uint32_t sys_cfg_rev(void)
@@ -223,6 +264,16 @@ void sys_ota_request_and_reboot(void)
     sys_ota_set_flag();
     vTaskDelay(pdMS_TO_TICKS(20));
     esp_restart();
+}
+
+void sys_ota_rollback_and_reboot(void)
+{
+    sys_ota_clear_flag();
+    vTaskDelay(pdMS_TO_TICKS(20));
+    esp_err_t err = esp_ota_mark_app_invalid_rollback_and_reboot();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "rollback failed: %s", esp_err_to_name(err));
+    }
 }
 
 const char *sys_ota_version(void)

@@ -6,6 +6,8 @@
 // Экран ST7701 480x480 (RGB565), тач GT911, подсветка, LVGL через esp_lvgl_port.
 // Рисовать в LVGL - под lvgl_port_lock().
 esp_err_t display_start(void);
+// Перезапуск RGB-панели после смены частоты или таймингов (использует режим OTA).
+void display_rgb_restart(void);
 // Яркость подсветки (ШИМ 20..255).
 void display_set_backlight(int duty);
 // Касание: 1 - палец на экране, координаты в пикселях экрана.

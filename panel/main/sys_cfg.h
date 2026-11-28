@@ -25,6 +25,8 @@ int sys_ota_flag_consume(void);
 void sys_ota_set_flag(void);
 void sys_ota_clear_flag(void);
 void sys_ota_request_and_reboot(void);
+// Пометить текущую прошивку негодной и перезагрузиться в рабочий слот (откат после неудачного OTA).
+void sys_ota_rollback_and_reboot(void);
 
 const char *sys_ota_version(void);
 int sys_ota_slot(void);
