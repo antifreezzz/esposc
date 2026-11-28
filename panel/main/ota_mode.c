@@ -555,6 +555,12 @@ static void wifi_start(ota_ctx_t *ctx)
     ctx->wifi_ev = xEventGroupCreate();
 
     wifi_init_config_t init_cfg = WIFI_INIT_CONFIG_DEFAULT();
+    init_cfg.tx_buf_type = 1;
+    init_cfg.static_tx_buf_num = 0;
+    init_cfg.dynamic_tx_buf_num = 16;
+    ESP_LOGI(TAG, "before wifi_init: internal free=%u largest=%u",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     ESP_ERROR_CHECK(esp_wifi_init(&init_cfg));
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
     ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
@@ -1395,6 +1401,7 @@ void ota_mode_run(void)
                 vTaskDelay(pdMS_TO_TICKS(50));
                 esp_restart();
             } else {
+                display_set_backlight(0);
                 if (rreq == REBOOT_OTA) {
                     sys_ota_set_flag();
                 } else {
@@ -1425,6 +1432,7 @@ void ota_mode_run(void)
                 if (!in_exit) {
                     exit_hold = 0;
                 } else if (esp_timer_get_time() - exit_hold_start >= EXIT_HOLD_US) {
+                    display_set_backlight(0);
                     sys_ota_clear_flag();
                     vTaskDelay(pdMS_TO_TICKS(50));
                     esp_restart();
@@ -1438,6 +1446,7 @@ void ota_mode_run(void)
                 int ox_roll = rb_w > 0 && x0 >= rb_x0 && x0 < rb_x0 + rb_w && y0 >= BTN_Y0 && y0 < BTN_Y0 + BTN_H;
                 int lx_roll = rb_w > 0 && lx >= rb_x0 && lx < rb_x0 + rb_w && ly >= BTN_Y0 && ly < BTN_Y0 + BTN_H;
                 if (ox_exit && lx_exit) {
+                    display_set_backlight(0);
                     sys_ota_clear_flag();
                     vTaskDelay(pdMS_TO_TICKS(50));
                     esp_restart();

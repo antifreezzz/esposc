@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "display.h"
 #include "esp_app_desc.h"
 #include "esp_attr.h"
 #include "esp_log.h"
@@ -261,6 +262,7 @@ void sys_ota_clear_flag(void)
 void sys_ota_request_and_reboot(void)
 {
     ESP_LOGI(TAG, "rebooting into WiFi OTA mode");
+    display_set_backlight(0);
     sys_ota_set_flag();
     vTaskDelay(pdMS_TO_TICKS(20));
     esp_restart();
@@ -268,6 +270,7 @@ void sys_ota_request_and_reboot(void)
 
 void sys_ota_rollback_and_reboot(void)
 {
+    display_set_backlight(0);
     sys_ota_clear_flag();
     vTaskDelay(pdMS_TO_TICKS(20));
     esp_err_t err = esp_ota_mark_app_invalid_rollback_and_reboot();
