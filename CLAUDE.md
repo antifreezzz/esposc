@@ -64,8 +64,14 @@
   синт без WiFi, принимает прошивку в чистом режиме `synth_ota_check_and_run` (`main/synth_ota.c`) через панель по UART1
   (кадры `PL_SYS_INFO` 48, `PL_OTA_ENTER` 49, далее бинарный протокол `pl_ota.h` с CRC-32). У обеих плат слоты `ota_0`/`ota_1`
   и `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`; `samples` (`0x210000`) и `pstore` (`0x310000`) на прежних местах.
-  На панели включён `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y`, чтобы статический `.bss` библиотек WiFi/LWIP/WPA уходил в PSRAM,
-  не отнимая внутреннюю RAM у LVGL и чашки Петри.
+  На панели статический `.bss` библиотек WiFi/LWIP/WPA вынесен в PSRAM через `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y`,
+  остаточный DIRAM/IRAM от залинкованных WiFi/PHY/OTA уменьшен `CONFIG_ESP_PHY_IRAM_OPT=n`, кэш NVS перенесён в PSRAM
+  через `CONFIG_NVS_ALLOCATE_CACHE_IN_SPIRAM=y`,
+  а куча LVGL снижена со 128 КБ до 110592 Б (`CONFIG_LV_MEM_SIZE`): вместе это вернуло ~30 КБ внутренней SRAM, чтобы
+  буферу экрана и чашке Петри хватало в обычном режиме.
+  После OTA панель может грузиться с `ESP_OTA_IMG_PENDING_VERIFY` (метка `TEST`): кнопка `ROLLBACK` на экране OTA и в веб-интерфейсе,
+  `POST /api/rollback` или `python3 tools/ota.py rollback` возвращают прошлую прошивку. Пока работающее приложение
+  не подтверждено, `esp_ota_begin` отказывается шить новый образ.
 
 ## Как пользователь работает с BSP
 
@@ -94,6 +100,8 @@ esptool.py --chip esp32s3 -p /dev/ttyACM0 write_flash 0x210000 cymbals.bin
 idf.py -C panel -p /dev/ttyUSB0 -b 460800 flash
 # прошивка обеих плат по WiFi OTA (сначала синт, затем панель)
 python3 tools/ota.py --host <ip> both
+# откат после непроверенной OTA (метка TEST / ESP_OTA_IMG_PENDING_VERIFY)
+python3 tools/ota.py --host <ip> rollback
 # тесты сборщика образа
 python3 -m unittest discover -s tools/samples
 ```
@@ -202,10 +210,10 @@ python3 -m unittest discover -s tools/samples
 - Панель и синт: общий код в `components/panel_link` (протокол, подписи, жест, модель экрана), тесты на ПК.
   Подписи ручек панели (`pl_labels.c`) - тоже «таблица ручек»: меняешь ручки - обнови и её.
 - Прошивку панели не прерывать посреди записи: панель после этого не стартует, только перепрошить.
-- Куча LVGL панели 128 КБ (`CONFIG_LV_MEM_SIZE` в `panel/sdkconfig.defaults` и `sdkconfig`): при нехватке LVGL
+- Куча LVGL панели 110592 Б (`CONFIG_LV_MEM_SIZE` в `panel/sdkconfig.defaults` и `sdkconfig`): при нехватке LVGL
   падает в первой отрисовке (LoadProhibited в `lv_draw_sw_mask`), а не на создании объекта. Новые экраны - проверить
   `lv_mem_monitor` после построения (лог `lvgl heap`, там же свободная внутренняя RAM). С экраном Grids свободно
-  ~30 КБ из 120. Объект LVGL дорогой (~100+ Б): много одинаковых клеток - один объект со своей отрисовкой
+  ~18 КБ из 108. Объект LVGL дорогой (~100+ Б): много одинаковых клеток - один объект со своей отрисовкой
   (`LV_EVENT_DRAW_MAIN`, как сетка шагов в `ui_grids.c`).
 - Применение ручки синта (CC, панель, сцена) не бесплатно: пересчёт коэффициентов - до ~70 мкс на ручку, из того же
   куска 666 мкс. Пачки ручек раскладывать по кускам (сцены: 4 ручки на кусок).
