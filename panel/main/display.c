@@ -183,6 +183,17 @@ static void backlight(int duty)
     ledc_channel_config(&c);
 }
 
+void display_set_backlight(int duty)
+{
+    if (duty < 20) {
+        duty = 20;
+    } else if (duty > 255) {
+        duty = 255;
+    }
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, (uint32_t)duty);
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+}
+
 static esp_err_t touch_start(void)
 {
     i2c_master_bus_config_t bus_cfg = {.i2c_port = I2C_NUM_0, .sda_io_num = PIN_TP_SDA, .scl_io_num = PIN_TP_SCL,

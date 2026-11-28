@@ -1,0 +1,32 @@
+#pragma once
+#include <stdint.h>
+
+// Системные настройки панели в NVS (WiFi, подсветка) и флаг перезагрузки в режим OTA через RTC RAM.
+
+enum { SYS_WIFI_AUTO = 0, SYS_WIFI_AP = 1 };
+
+void sys_cfg_init(void);
+
+int sys_cfg_wifi_mode(void);
+void sys_cfg_set_wifi_mode(int mode);
+
+const char *sys_cfg_wifi_ssid(void);
+const char *sys_cfg_wifi_pass(void);
+void sys_cfg_set_wifi(const char *ssid, const char *pass, int mode);
+void sys_cfg_forget_wifi(void);
+
+int sys_cfg_backlight(void);
+void sys_cfg_set_backlight(int duty);
+
+uint32_t sys_cfg_rev(void);
+
+// Проверяет и сбрасывает флаг RTC входа в WiFi OTA (срабатывает только после программного перезапуска).
+int sys_ota_flag_consume(void);
+void sys_ota_set_flag(void);
+void sys_ota_clear_flag(void);
+void sys_ota_request_and_reboot(void);
+
+const char *sys_ota_version(void);
+int sys_ota_slot(void);
+int sys_ota_pending(void);
+void sys_ota_mark_valid(void);

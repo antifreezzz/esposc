@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "display.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "link.h"
@@ -19,8 +20,10 @@
 #include "pl_preset.h"
 #include "pl_qmod.h"
 #include "pl_seq_ui.h"
+#include "pl_sys_ui.h"
 #include "pl_view.h"
 #include "pstore.h"
+#include "sys_cfg.h"
 #include "ui_priv.h"
 
 // Каркас по инструментам: шапка 40 px (группа и сводка, PLAY с темпом, режим, загрузка ядер),
@@ -45,7 +48,7 @@
 
 enum { DRTAB_SOUND, DRTAB_SEQ, DRTAB_MIX };
 
-enum { OVL_NONE, OVL_VAL, OVL_MOD, OVL_ROUTE, OVL_QMOD, OVL_PROJ, OVL_PATCH, OVL_MODE, OVL_MORPH, OVL_SUB, OVL_KIT }; // OVL_SUB - подэкран REVERB или PITCH
+enum { OVL_NONE, OVL_VAL, OVL_MOD, OVL_ROUTE, OVL_QMOD, OVL_PROJ, OVL_PATCH, OVL_MODE, OVL_MORPH, OVL_SUB, OVL_KIT, OVL_SYS }; // OVL_SUB - подэкран REVERB или PITCH
 
 typedef struct {
     lv_obj_t *card, *arc, *val, *name, *sub, *pdot, *empty_dot;
@@ -109,6 +112,8 @@ static struct {
     char prj_btn[8];
     int flash_cell;
     uint32_t flash_until, now;
+    int sys_bl_drag, sys_bl_val, sys_ota_hold;
+    uint32_t sys_ota_t0;
 } u;
 
 static const pl_model_t *pick_m; // модель для отрисовки в событиях LV_EVENT_DRAW_MAIN
@@ -462,6 +467,9 @@ static void overlay_title(const pl_model_t *m, char nav[40], uint32_t *nc, const
     } else if (u.overlay == OVL_SUB) {
         snprintf(nav, 40, "%s", pl_view_page_name(u.sub));
         *nc = pl_view_page_color(u.sub);
+    } else if (u.overlay == OVL_SYS) {
+        snprintf(nav, 40, "SETTINGS");
+        *nc = C_ACCENT;
     } else {
         snprintf(nav, 40, "%s", ud_picking() ? "DRUM SEQ" : "SEQ");
         *nc = group_color(u.group);
@@ -622,7 +630,16 @@ static void bar_draw(lv_event_t *e)
     lv_area_t sta = {x0 + 2, 11, x1 - 3, TOP_H - 7};
     lv_draw_label(layer, &l, &sta);
 
-    // Загрузка ядер двумя строками справа.
+    // Загрузка ядер двумя строками справа; тап открывает настройки.
+    int sx0, sx1;
+    pl_nav_rect(PL_BAR_MAIN, PL_NAV_SYS, &sx0, &sx1);
+    lv_area_t sya = {sx0, 6, sx1 - 1, TOP_H - 7};
+    f.radius = 8;
+    f.color = lv_color_hex(C_TILE);
+    lv_draw_fill(layer, &f, &sya);
+    b.width = 1;
+    b.color = lv_color_hex(C_TILE_BRD);
+    lv_draw_border(layer, &b, &sya);
     if (m && m->have_load && (int32_t)(u.now - m->load_ms) <= LOAD_STALE_MS) {
         const pl_load_t *ld = &m->load;
         int worst = ld->c1_worst > ld->c0_worst ? ld->c1_worst : ld->c0_worst;
@@ -638,11 +655,18 @@ static void bar_draw(lv_event_t *e)
         l.align = LV_TEXT_ALIGN_RIGHT;
         l.color = lv_color_hex(lc);
         l.text = c1;
-        lv_area_t la1 = {402, 4, 470, 20};
+        lv_area_t la1 = {sx0 + 3, 5, sx1 - 6, 20};
         lv_draw_label(layer, &l, &la1);
         l.text = c0;
-        lv_area_t la2 = {402, 21, 470, 37};
+        lv_area_t la2 = {sx0 + 3, 21, sx1 - 6, 36};
         lv_draw_label(layer, &l, &la2);
+    } else {
+        l.font = &bc_15;
+        l.align = LV_TEXT_ALIGN_CENTER;
+        l.color = lv_color_hex(C_DIM);
+        l.text = "SYS";
+        lv_area_t la = {sx0 + 2, 12, sx1 - 3, TOP_H - 7};
+        lv_draw_label(layer, &l, &la);
     }
 }
 
@@ -1201,6 +1225,181 @@ static void pick_draw(lv_event_t *e)
             lv_area_t sa = {a.x1 + 2, a.y1 + h / 2 + 8, a.x2 - 2, a.y2};
             lv_draw_label(layer, &l, &sa);
         }
+        return;
+    }
+
+    if (u.overlay == OVL_SYS) {
+        int x, y, w, h;
+        char buf[64];
+
+        // Карточка сведений: версии, слоты OTA и загрузка синта.
+        pl_sys_ui_rect(PL_SYS_INFO_CARD, &x, &y, &w, &h);
+        lv_area_t ia = {x, y, x + w - 1, y + h - 1};
+        lv_draw_fill(layer, &f, &ia);
+        b.width = 1;
+        b.color = lv_color_hex(C_TILE_BRD);
+        lv_draw_border(layer, &b, &ia);
+
+        int ps = sys_ota_slot();
+        const char *pslot = ps == 0 ? "OTA_0" : ps == 1 ? "OTA_1" : "FACT";
+        snprintf(buf, sizeof buf, "PANEL   %-14.14s  %s%s", sys_ota_version(), pslot,
+                 sys_ota_pending() ? " TEST" : "");
+        l.font = &bc_17;
+        l.align = LV_TEXT_ALIGN_LEFT;
+        l.color = lv_color_hex(C_TEXT);
+        l.text = buf;
+        lv_area_t r1 = {x + 14, y + 12, x + w - 14, y + 34};
+        lv_draw_label(layer, &l, &r1);
+
+        if (pick_m && pick_m->have_sys_info) {
+            int ss = pick_m->sys_info.slot;
+            const char *sslot = ss == 0 ? "OTA_0" : ss == 1 ? "OTA_1" : "FACT";
+            snprintf(buf, sizeof buf, "SYNTH   %-14.14s  %s%s", pick_m->sys_info.ver, sslot,
+                     pick_m->sys_info.pending ? " TEST" : "");
+            l.color = lv_color_hex(C_TEXT);
+        } else {
+            snprintf(buf, sizeof buf, "SYNTH   OFFLINE");
+            l.color = lv_color_hex(C_DIM);
+        }
+        l.text = buf;
+        lv_area_t r2 = {x + 14, y + 40, x + w - 14, y + 62};
+        lv_draw_label(layer, &l, &r2);
+
+        if (pick_m && pick_m->have_load && (int32_t)(u.now - pick_m->load_ms) <= LOAD_STALE_MS) {
+            const pl_load_t *ld = &pick_m->load;
+            snprintf(buf, sizeof buf, "CPU     C1 %d%%  C0 %d%%  G%d  UR %lu", ld->c1_worst, ld->c0_worst, ld->guard,
+                     (unsigned long)ld->underruns);
+            l.color = lv_color_hex((ld->underruns || ld->c1_worst >= 100 || ld->c0_worst >= 100) ? C_BAD : C_DIM);
+        } else {
+            snprintf(buf, sizeof buf, "CPU     NO LINK");
+            l.color = lv_color_hex(C_MUTED);
+        }
+        l.font = &bc_15;
+        l.text = buf;
+        lv_area_t r3 = {x + 14, y + 68, x + w - 14, y + 88};
+        lv_draw_label(layer, &l, &r3);
+
+        // Ползунок яркости подсветки.
+        pl_sys_ui_rect(PL_SYS_BL, &x, &y, &w, &h);
+        lv_area_t ba = {x, y, x + w - 1, y + h - 1};
+        lv_draw_fill(layer, &f, &ba);
+        int duty = u.sys_bl_drag ? u.sys_bl_val : sys_cfg_backlight();
+        int fw = (duty - 40) * (w - 12) / (255 - 40);
+        if (fw < 0) {
+            fw = 0;
+        } else if (fw > w - 12) {
+            fw = w - 12;
+        }
+        if (fw > 0) {
+            lv_draw_fill_dsc_t ff;
+            lv_draw_fill_dsc_init(&ff);
+            ff.radius = 8;
+            ff.color = lv_color_hex(ui_mix(C_ACCENT, C_BAR, 155));
+            lv_area_t fill = {x + 6, y + 6, x + 6 + fw, y + h - 7};
+            lv_draw_fill(layer, &ff, &fill);
+        }
+        b.width = u.sys_bl_drag ? 2 : 1;
+        b.color = lv_color_hex(u.sys_bl_drag ? C_ACCENT : C_TILE_BRD);
+        lv_draw_border(layer, &b, &ba);
+        snprintf(buf, sizeof buf, "BRIGHTNESS  %d%%", pl_sys_bl_pct(duty));
+        l.font = &bc_17;
+        l.align = LV_TEXT_ALIGN_CENTER;
+        l.color = lv_color_hex(C_TEXT);
+        l.text = buf;
+        lv_area_t bla = {x + 8, y + (h - 18) / 2, x + w - 9, y + h - 4};
+        lv_draw_label(layer, &l, &bla);
+
+        // Переключатели режима WiFi (AUTO / AP ONLY).
+        int wmode = sys_cfg_wifi_mode();
+        const int wids[2] = {PL_SYS_WIFI_AUTO, PL_SYS_WIFI_AP};
+        const char *wtitles[2] = {"WIFI: AUTO", "WIFI: AP ONLY"};
+        const char *wsubs[2] = {"HOME -> AP FALLBACK", "ALWAYS esposc-ota"};
+        for (int i = 0; i < 2; i++) {
+            int on = (i == 0 && wmode == SYS_WIFI_AUTO) || (i == 1 && wmode == SYS_WIFI_AP);
+            pl_sys_ui_rect(wids[i], &x, &y, &w, &h);
+            lv_area_t wa = {x, y, x + w - 1, y + h - 1};
+            lv_draw_fill(layer, &f, &wa);
+            b.width = on ? 2 : 1;
+            b.color = lv_color_hex(on ? C_ACCENT : C_TILE_BRD);
+            lv_draw_border(layer, &b, &wa);
+            l.font = &bc_22;
+            l.color = lv_color_hex(on ? C_ACCENT : C_TEXT);
+            l.text = wtitles[i];
+            lv_area_t wta = {x + 4, y + 7, x + w - 5, y + 31};
+            lv_draw_label(layer, &l, &wta);
+            l.font = &bc_15;
+            l.color = lv_color_hex(C_DIM);
+            l.text = wsubs[i];
+            lv_area_t wsa = {x + 4, y + 32, x + w - 5, y + h - 4};
+            lv_draw_label(layer, &l, &wsa);
+        }
+
+        // Сохранённая сеть и кнопка сброса FORGET.
+        const char *ssid = sys_cfg_wifi_ssid();
+        int has_ssid = ssid && ssid[0] != '\0';
+        pl_sys_ui_rect(PL_SYS_WIFI_NET, &x, &y, &w, &h);
+        lv_area_t na = {x, y, x + w - 1, y + h - 1};
+        lv_draw_fill(layer, &f, &na);
+        b.width = 1;
+        b.color = lv_color_hex(C_TILE_BRD);
+        lv_draw_border(layer, &b, &na);
+        l.font = &bc_15;
+        l.align = LV_TEXT_ALIGN_LEFT;
+        l.color = lv_color_hex(C_DIM);
+        l.text = "SAVED WIFI";
+        lv_area_t nta = {x + 12, y + 7, x + w - 12, y + 24};
+        lv_draw_label(layer, &l, &nta);
+        l.font = &bc_22;
+        l.color = lv_color_hex(has_ssid ? C_TEXT : C_MUTED);
+        l.text = has_ssid ? ssid : "(NOT SET)";
+        lv_area_t nva = {x + 12, y + 25, x + w - 12, y + h - 4};
+        lv_draw_label(layer, &l, &nva);
+
+        pl_sys_ui_rect(PL_SYS_WIFI_FORGET, &x, &y, &w, &h);
+        lv_area_t fa = {x, y, x + w - 1, y + h - 1};
+        lv_draw_fill(layer, &f, &fa);
+        b.width = 1;
+        b.color = lv_color_hex(C_TILE_BRD);
+        lv_draw_border(layer, &b, &fa);
+        l.font = &bc_17;
+        l.align = LV_TEXT_ALIGN_CENTER;
+        l.color = lv_color_hex(has_ssid ? C_TEXT : C_MUTED);
+        l.text = "FORGET";
+        lv_area_t fta = {x + 4, y + (h - 18) / 2, x + w - 5, y + h - 4};
+        lv_draw_label(layer, &l, &fta);
+
+        // Кнопка перехода в режим обновления (удержание 1 с).
+        pl_sys_ui_rect(PL_SYS_OTA_ENTER, &x, &y, &w, &h);
+        lv_area_t oa = {x, y, x + w - 1, y + h - 1};
+        lv_draw_fill(layer, &f, &oa);
+        if (u.sys_ota_hold) {
+            uint32_t held = u.now >= u.sys_ota_t0 ? u.now - u.sys_ota_t0 : 0;
+            if (held > 1000) {
+                held = 1000;
+            }
+            int hw = (int)(held * (uint32_t)(w - 12) / 1000u);
+            if (hw > 0) {
+                lv_draw_fill_dsc_t ff;
+                lv_draw_fill_dsc_init(&ff);
+                ff.radius = 8;
+                ff.color = lv_color_hex(ui_mix(C_ACCENT, C_BAR, 140));
+                lv_area_t fill = {x + 6, y + 6, x + 6 + hw, y + h - 7};
+                lv_draw_fill(layer, &ff, &fill);
+            }
+        }
+        b.width = u.sys_ota_hold ? 2 : 1;
+        b.color = lv_color_hex(C_ACCENT);
+        lv_draw_border(layer, &b, &oa);
+        l.font = &bc_22;
+        l.color = lv_color_hex(C_ACCENT);
+        l.text = "WIFI UPDATE MODE";
+        lv_area_t ota = {x + 8, y + 18, x + w - 9, y + 44};
+        lv_draw_label(layer, &l, &ota);
+        l.font = &bc_15;
+        l.color = lv_color_hex(C_DIM);
+        l.text = u.sys_ota_hold ? "HOLDING..." : "HOLD 1s TO REBOOT INTO OTA";
+        lv_area_t osa = {x + 8, y + 49, x + w - 9, y + h - 6};
+        lv_draw_label(layer, &l, &osa);
         return;
     }
 
@@ -2142,6 +2341,65 @@ static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap
         }
         return;
     }
+    if (u.overlay == OVL_SYS) {
+        if (tap && y0 < TOP_H) {
+            if (nav == PL_NAV_CLOSE) {
+                u.sys_bl_drag = 0;
+                u.sys_ota_hold = 0;
+                u.overlay = OVL_NONE;
+            }
+            return;
+        }
+        if (pl_press_began(&u.press)) {
+            int h0 = pl_sys_ui_at(x0, y0);
+            if (h0 == PL_SYS_BL) {
+                u.sys_bl_drag = 1;
+                u.sys_bl_val = pl_sys_bl_from_x(x);
+                display_set_backlight(u.sys_bl_val);
+            } else if (h0 == PL_SYS_OTA_ENTER) {
+                u.sys_ota_hold = 1;
+                u.sys_ota_t0 = u.press.t0;
+            }
+        }
+        if (down) {
+            if (u.sys_bl_drag) {
+                int d = pl_sys_bl_from_x(x);
+                if (d != u.sys_bl_val) {
+                    u.sys_bl_val = d;
+                    display_set_backlight(d);
+                }
+                return;
+            }
+            if (u.sys_ota_hold) {
+                if (pl_sys_ui_at(x, y) != PL_SYS_OTA_ENTER) {
+                    u.sys_ota_hold = 0;
+                } else if (ms - u.sys_ota_t0 >= 1000u) {
+                    sys_ota_request_and_reboot();
+                }
+                return;
+            }
+        }
+        if (!down || ev == PL_PRESS_END || ev == PL_PRESS_RELEASE) {
+            if (u.sys_bl_drag) {
+                sys_cfg_set_backlight(u.sys_bl_val);
+                u.sys_bl_drag = 0;
+            }
+            u.sys_ota_hold = 0;
+        }
+        if (tap) {
+            int h0 = pl_sys_ui_at(x0, y0);
+            if (h0 != PL_SYS_NONE && h0 == pl_sys_ui_at(x1, y1)) {
+                if (h0 == PL_SYS_WIFI_AUTO) {
+                    sys_cfg_set_wifi_mode(SYS_WIFI_AUTO);
+                } else if (h0 == PL_SYS_WIFI_AP) {
+                    sys_cfg_set_wifi_mode(SYS_WIFI_AP);
+                } else if (h0 == PL_SYS_WIFI_FORGET) {
+                    sys_cfg_forget_wifi();
+                }
+            }
+        }
+        return;
+    }
     if (!tap) {
         return;
     }
@@ -2274,6 +2532,12 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
                     release_all(m);
                     u.proj_init_arm = 0;
                     u.overlay = OVL_PROJ;
+                } else if (nav == PL_NAV_SYS) {
+                    release_all(m);
+                    u.sys_bl_drag = 0;
+                    u.sys_ota_hold = 0;
+                    u.sys_bl_val = sys_cfg_backlight();
+                    u.overlay = OVL_SYS;
                 }
             }
         } else if (zone == PL_ZONE_DOCK) {
@@ -2527,6 +2791,24 @@ static int pick_state_key(const pl_model_t *m)
     }
     if (u.overlay == OVL_VAL) {
         return 0x400000 | ((u.pick_tp * 16 + u.pick_te) * 128 + pl_model_raw(m, u.pick_tp)[u.pick_te]);
+    }
+    if (u.overlay == OVL_SYS) {
+        uint32_t h = sys_cfg_rev() * 2654435761u ^ (uint32_t)u.sys_bl_val * 2246822519u;
+        h ^= (uint32_t)u.sys_bl_drag << 10;
+        if (u.sys_ota_hold) {
+            uint32_t held = u.now >= u.sys_ota_t0 ? u.now - u.sys_ota_t0 : 0;
+            h ^= (1u + held / 60u) << 12;
+        }
+        int ld_ok = m && m->have_load && (int32_t)(u.now - m->load_ms) <= LOAD_STALE_MS;
+        h ^= (uint32_t)(m && m->have_sys_info) << 18;
+        if (m && m->have_sys_info) {
+            h ^= (uint32_t)m->sys_info.slot << 16;
+        }
+        h ^= (uint32_t)ld_ok << 19;
+        if (ld_ok) {
+            h ^= ((uint32_t)m->load.c1_worst << 8) ^ (uint32_t)m->load.c0_worst;
+        }
+        return (int)(0xB00000 | (h & 0x0FFFFF));
     }
     return -1;
 }

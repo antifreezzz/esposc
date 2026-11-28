@@ -6,6 +6,8 @@
 // Экран ST7701 480x480 (RGB565), тач GT911, подсветка, LVGL через esp_lvgl_port.
 // Рисовать в LVGL - под lvgl_port_lock().
 esp_err_t display_start(void);
+// Яркость подсветки (ШИМ 20..255).
+void display_set_backlight(int duty);
 // Касание: 1 - палец на экране, координаты в пикселях экрана.
 int display_touch(int *x, int *y);
 // До двух пальцев одновременно (мультитач GT911): возвращает число пальцев 0..2, палец 1 держится по track_id.

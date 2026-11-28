@@ -5,9 +5,11 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "link.h"
+#include "ota_mode.h"
 #include "petri_bench.h"
 #include "petri_task.h"
 #include "pstore.h"
+#include "sys_cfg.h"
 #include "ui.h"
 #include "ui_bench.h"
 #ifdef SEQ_UI_BENCH
@@ -68,7 +70,13 @@ static void seq_ui_bench(uint32_t ms, int *down, int *x, int *y)
 
 void app_main(void)
 {
+    sys_cfg_init();
     ESP_ERROR_CHECK(display_start());
+    display_set_backlight(sys_cfg_backlight());
+    if (sys_ota_flag_consume() || ota_boot_hold_check()) {
+        ota_mode_run();
+        return;
+    }
     ESP_ERROR_CHECK(link_start());
     s_model = heap_caps_calloc(1, sizeof *s_model, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     ESP_ERROR_CHECK(s_model ? ESP_OK : ESP_ERR_NO_MEM);
@@ -85,8 +93,13 @@ void app_main(void)
     int64_t step_us = 0, step_max = 0;
     int steps = 0;
     uint32_t stats_ms = 0;
+    int ota_confirmed = 0;
     for (;;) {
         uint32_t ms = (uint32_t)(esp_timer_get_time() / 1000);
+        if (!ota_confirmed && ms >= 2000) {
+            ota_confirmed = 1;
+            sys_ota_mark_valid();
+        }
         int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
         int n_touch = display_touch2(&x1, &y1, &x2, &y2);
         int down = n_touch > 0;

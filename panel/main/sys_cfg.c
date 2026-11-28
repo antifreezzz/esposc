@@ -1,0 +1,265 @@
+#include "sys_cfg.h"
+
+#include <string.h>
+
+#include "esp_app_desc.h"
+#include "esp_attr.h"
+#include "esp_log.h"
+#include "esp_ota_ops.h"
+#include "esp_partition.h"
+#include "esp_system.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+
+#define NVS_NS "esposc_sys"
+#define KEY_MODE "wifi_mode"
+#define KEY_SSID "wifi_ssid"
+#define KEY_PASS "wifi_pass"
+#define KEY_BL "bl"
+#define BL_DEFAULT 200
+#define BL_MIN 40
+#define BL_MAX 255
+#define OTA_RTC_MAGIC 0x504F5441u // "POTA"
+
+static const char *TAG = "sys_cfg";
+
+// Флаг переживает esp_restart(), сбрасывается при снятии питания.
+RTC_NOINIT_ATTR static uint32_t s_ota_magic;
+RTC_NOINIT_ATTR static uint32_t s_ota_inv;
+
+static struct {
+    int wifi_mode;
+    char ssid[33];
+    char pass[65];
+    int backlight;
+    uint32_t rev;
+    int nvs_ok;
+} s_cfg;
+
+static int clamp_bl(int duty)
+{
+    if (duty < BL_MIN) {
+        return BL_MIN;
+    }
+    if (duty > BL_MAX) {
+        return BL_MAX;
+    }
+    return duty;
+}
+
+static void save_u8(const char *key, uint8_t val)
+{
+    if (!s_cfg.nvs_ok) {
+        return;
+    }
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, key, val);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+static void save_str(const char *key, const char *val)
+{
+    if (!s_cfg.nvs_ok) {
+        return;
+    }
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_str(h, key, val ? val : "");
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+void sys_cfg_init(void)
+{
+    s_cfg.wifi_mode = SYS_WIFI_AUTO;
+    s_cfg.ssid[0] = '\0';
+    s_cfg.pass[0] = '\0';
+    s_cfg.backlight = BL_DEFAULT;
+    s_cfg.rev = 1;
+
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_LOGW(TAG, "erasing nvs (%s)", esp_err_to_name(err));
+        if (nvs_flash_erase() == ESP_OK) {
+            err = nvs_flash_init();
+        }
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_flash_init failed: %s", esp_err_to_name(err));
+        return;
+    }
+    s_cfg.nvs_ok = 1;
+
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK) {
+        return;
+    }
+    uint8_t u = 0;
+    if (nvs_get_u8(h, KEY_MODE, &u) == ESP_OK) {
+        s_cfg.wifi_mode = u == SYS_WIFI_AP ? SYS_WIFI_AP : SYS_WIFI_AUTO;
+    }
+    if (nvs_get_u8(h, KEY_BL, &u) == ESP_OK) {
+        s_cfg.backlight = clamp_bl(u);
+    }
+    size_t len = sizeof s_cfg.ssid;
+    if (nvs_get_str(h, KEY_SSID, s_cfg.ssid, &len) != ESP_OK) {
+        s_cfg.ssid[0] = '\0';
+    }
+    len = sizeof s_cfg.pass;
+    if (nvs_get_str(h, KEY_PASS, s_cfg.pass, &len) != ESP_OK) {
+        s_cfg.pass[0] = '\0';
+    }
+    nvs_close(h);
+}
+
+int sys_cfg_wifi_mode(void)
+{
+    return s_cfg.wifi_mode;
+}
+
+void sys_cfg_set_wifi_mode(int mode)
+{
+    int m = mode == SYS_WIFI_AP ? SYS_WIFI_AP : SYS_WIFI_AUTO;
+    if (m != s_cfg.wifi_mode) {
+        s_cfg.wifi_mode = m;
+        s_cfg.rev++;
+        save_u8(KEY_MODE, (uint8_t)m);
+    }
+}
+
+const char *sys_cfg_wifi_ssid(void)
+{
+    return s_cfg.ssid;
+}
+
+const char *sys_cfg_wifi_pass(void)
+{
+    return s_cfg.pass;
+}
+
+void sys_cfg_set_wifi(const char *ssid, const char *pass, int mode)
+{
+    int m = mode == SYS_WIFI_AP ? SYS_WIFI_AP : SYS_WIFI_AUTO;
+    s_cfg.wifi_mode = m;
+    s_cfg.ssid[0] = '\0';
+    s_cfg.pass[0] = '\0';
+    if (ssid) {
+        size_t n = strnlen(ssid, sizeof s_cfg.ssid - 1);
+        memcpy(s_cfg.ssid, ssid, n);
+        s_cfg.ssid[n] = '\0';
+    }
+    if (pass) {
+        size_t n = strnlen(pass, sizeof s_cfg.pass - 1);
+        memcpy(s_cfg.pass, pass, n);
+        s_cfg.pass[n] = '\0';
+    }
+    s_cfg.rev++;
+    save_u8(KEY_MODE, (uint8_t)m);
+    save_str(KEY_SSID, s_cfg.ssid);
+    save_str(KEY_PASS, s_cfg.pass);
+}
+
+void sys_cfg_forget_wifi(void)
+{
+    if (s_cfg.ssid[0] == '\0' && s_cfg.pass[0] == '\0') {
+        return;
+    }
+    s_cfg.ssid[0] = '\0';
+    s_cfg.pass[0] = '\0';
+    s_cfg.rev++;
+    save_str(KEY_SSID, "");
+    save_str(KEY_PASS, "");
+}
+
+int sys_cfg_backlight(void)
+{
+    return s_cfg.backlight;
+}
+
+void sys_cfg_set_backlight(int duty)
+{
+    int d = clamp_bl(duty);
+    if (d != s_cfg.backlight) {
+        s_cfg.backlight = d;
+        s_cfg.rev++;
+        save_u8(KEY_BL, (uint8_t)d);
+    }
+}
+
+uint32_t sys_cfg_rev(void)
+{
+    return s_cfg.rev;
+}
+
+int sys_ota_flag_consume(void)
+{
+    int on = (esp_reset_reason() == ESP_RST_SW && s_ota_magic == OTA_RTC_MAGIC && s_ota_inv == ~OTA_RTC_MAGIC);
+    s_ota_magic = 0;
+    s_ota_inv = 0;
+    return on;
+}
+
+void sys_ota_set_flag(void)
+{
+    s_ota_magic = OTA_RTC_MAGIC;
+    s_ota_inv = ~OTA_RTC_MAGIC;
+}
+
+void sys_ota_clear_flag(void)
+{
+    s_ota_magic = 0;
+    s_ota_inv = 0;
+}
+
+void sys_ota_request_and_reboot(void)
+{
+    ESP_LOGI(TAG, "rebooting into WiFi OTA mode");
+    sys_ota_set_flag();
+    vTaskDelay(pdMS_TO_TICKS(20));
+    esp_restart();
+}
+
+const char *sys_ota_version(void)
+{
+    const esp_app_desc_t *desc = esp_app_get_description();
+    return desc ? desc->version : "?";
+}
+
+int sys_ota_slot(void)
+{
+    const esp_partition_t *p = esp_ota_get_running_partition();
+    if (!p) {
+        return -1;
+    }
+    if (p->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_0) {
+        return 0;
+    }
+    if (p->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_1) {
+        return 1;
+    }
+    return -1;
+}
+
+int sys_ota_pending(void)
+{
+    const esp_partition_t *p = esp_ota_get_running_partition();
+    if (!p) {
+        return 0;
+    }
+    esp_ota_img_states_t st = ESP_OTA_IMG_UNDEFINED;
+    return esp_ota_get_state_partition(p, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY;
+}
+
+void sys_ota_mark_valid(void)
+{
+    if (sys_ota_pending()) {
+        ESP_LOGI(TAG, "marking panel OTA partition valid");
+        esp_ota_mark_app_valid_cancel_rollback();
+    }
+}
