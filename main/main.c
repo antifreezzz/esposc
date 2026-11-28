@@ -21,6 +21,7 @@
 #include "pl_load.h"
 #include "samples_part.h"
 #include "store.h"
+#include "synth_ota.h"
 #include "usb_host_task.h"
 
 #define SR 48000
@@ -969,6 +970,12 @@ static void stats_task(void *arg)
 {
     (void)arg;
     stats_msg_t m;
+    if (xQueueReceive(s_stats_q, &m, pdMS_TO_TICKS(2000)) == pdFALSE) {
+        synth_ota_mark_valid();
+    } else {
+        synth_ota_mark_valid();
+        xQueueSendToFront(s_stats_q, &m, 0);
+    }
     for (;;) {
         xQueueReceive(s_stats_q, &m, portMAX_DELAY);
         if (m.new_underruns || m.worst_us > BLOCK_US * 7 / 10) {
@@ -994,6 +1001,9 @@ void model_bench_start(void);
 
 void app_main(void)
 {
+    if (synth_ota_check_and_run()) {
+        return;
+    }
     ESP_ERROR_CHECK(store_start());
     boot_count();
     ESP_LOGI(TAG, "%s", s_boot_str);

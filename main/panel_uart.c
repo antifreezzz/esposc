@@ -10,6 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "synth_ota.h"
 
 #define PORT UART_NUM_1
 #define PIN_TX 17
@@ -479,6 +480,9 @@ static void link_task(void *arg)
                     seq_frame_t hf = {.type = PL_SEQ_HOLD, .p = {0xFF, 0, 0}};
                     xQueueSend(s_seq_q, &hf, 0);
                     s_snapshot_due = 1;
+                } else if (type == PL_OTA_ENTER && len == PL_OTA_MAGIC_LEN &&
+                           memcmp(p, PL_OTA_MAGIC_BYTES, PL_OTA_MAGIC_LEN) == 0) {
+                    synth_ota_request_reboot();
                 }
                 got = pl_rx_next(&rx, &type, &p, &len);
             }
@@ -503,6 +507,9 @@ static void link_task(void *arg)
         if (s_snapshot_due) {
             s_snapshot_due = 0;
             send_snapshot();
+            pl_sys_info_t sinfo;
+            synth_ota_fill_sys_info(&sinfo);
+            send(PL_SYS_INFO, &sinfo, sizeof sinfo);
             due = (1u << ACID_USER_PAGES) - 1; // за снимком - свои страницы, модуляторы и сцены
             mdue = (1u << ACID_MODS) - 1;
             s_scene_due = 1;
