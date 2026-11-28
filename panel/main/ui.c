@@ -38,7 +38,7 @@
 #define BIG_D 210   // большая дуга захваченной ручки
 #define KNOBS 15    // энкодеры 2..16 (ячейки 0..14)
 #define DRUM_H 40   // полоса барабанов под вкладками (SOUND и SEQ)
-#define DRUM_CARDS 12 // карточек на SOUND: 3 столбца по 4 ряда
+#define DRUM_CARDS PL_DRUM_CARDS // карточек на SOUND: 3 столбца по 4 ряда
 #define FLASH_MS 150
 #define LOAD_WARN 85
 #define LOAD_STALE_MS 2000
@@ -250,8 +250,11 @@ static int in_drums_sound_view(void)
 // Страница и энкодер карточки слота 0..14 на текущем экране: 1 - слот есть.
 static int view_slot(int slot, int *page, int *enc)
 {
+    if (slot < 0 || slot >= KNOBS) {
+        return 0;
+    }
     if (in_drums_sound_view()) {
-        return pl_drum_knob(u.drum, slot + DRUM_CARDS * u.drum_pg, page, enc);
+        return pl_drum_page_knob(u.drum, u.drum_pg, slot, page, enc);
     }
     *page = view_page();
     *enc = slot + 1;
@@ -1409,16 +1412,13 @@ static void build(void)
 // На SOUND сетка ужимается под полосу барабанов: 4 ряда по 3 карточки, лишние ручки прячутся.
 static void layout_cards(void)
 {
-    int sound = drums_sound_tab();
+    int sound = in_drums_sound_view();
     int key = sound ? 1 + u.drum + 8 * u.drum_pg : 0;
     if (u.drum_layout == key) {
         return;
     }
     u.drum_layout = key;
-    int visible = sound ? pl_drum_count(u.drum) - DRUM_CARDS * u.drum_pg : KNOBS;
-    if (visible > DRUM_CARDS) {
-        visible = DRUM_CARDS;
-    }
+    int visible = sound ? pl_drum_page_count(u.drum, u.drum_pg) : KNOBS;
     for (int i = 0; i < KNOBS; i++) {
         knob_t *k = &u.knob[i];
         int x, y;
@@ -2408,6 +2408,9 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
                 u.mod = m->goto_page - PL_PAGE_MOD1;
             }
             if (drum >= 0) {
+                if (drum != u.drum) {
+                    u.drum_pg = 0;
+                }
                 u.drum = drum;
             }
             select_tab(m, g, t, ms, 1);
@@ -2602,7 +2605,9 @@ void ui_step2(pl_model_t *m, int n_touch, int x1, int y1, int x2, int y2, uint32
         ui_show(u.qmod_btn, qmod_vis);
     }
     int show_drums = !ovl && !u.dish && drums_strip_on();
-    layout_cards();
+    if (show_grid) {
+        layout_cards();
+    }
     int drum_active = dseq_active_mask(m);
     int dkey = u.drum | (u.drum_pg << 3) | (drum_active << 4);
     if (u.drawn_drum != dkey) {

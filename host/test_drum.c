@@ -90,6 +90,47 @@ TEST(test_ia_find_drums)
     CHECK(pl_ia_find(PL_PAGE_MIX_DRUMS, -1, &g, &t, &d) && g == PL_GRP_DRUMS && t == 2 && d == -1);
 }
 
+TEST(test_drum_page_slots)
+{
+    CHECK(PL_DRUM_CARDS == 12);
+    CHECK(pl_drum_page_count(PL_DRUM_KICK, 0) == 4 && pl_drum_page_count(PL_DRUM_KICK, 1) == 0);
+    CHECK(pl_drum_page_count(PL_DRUM_CYM, 0) == 10 && pl_drum_page_count(PL_DRUM_CYM, 1) == 0);
+    CHECK(pl_drum_page_count(PL_DRUM_TOMS, 0) == 12 && pl_drum_page_count(PL_DRUM_TOMS, 1) == 3 &&
+          pl_drum_page_count(PL_DRUM_TOMS, 2) == 0);
+    CHECK(pl_drum_page_count(PL_DRUM_RIM, 0) == 12 && pl_drum_page_count(PL_DRUM_RIM, 1) == 1 &&
+          pl_drum_page_count(PL_DRUM_RIM, 2) == 0);
+    CHECK(pl_drum_page_count(PL_DRUM_BELL, 0) == 12 && pl_drum_page_count(PL_DRUM_BELL, 1) == 1 &&
+          pl_drum_page_count(PL_DRUM_BELL, 2) == 0);
+    CHECK(pl_drum_page_count(-1, 0) == 0 && pl_drum_page_count(PL_DRUMS, 0) == 0);
+    CHECK(pl_drum_page_count(PL_DRUM_KICK, -1) == 0 && pl_drum_page_count(PL_DRUM_TOMS, -1) == 0);
+
+    for (int d = 0; d < PL_DRUMS; d++) {
+        for (int pg = 0; pg <= 1; pg++) {
+            int n = pl_drum_page_count(d, pg);
+            for (int slot = 0; slot < n; slot++) {
+                int p0 = -1, e0 = -1, p1 = -2, e1 = -2;
+                CHECK(pl_drum_page_knob(d, pg, slot, &p0, &e0));
+                CHECK(pl_drum_knob(d, pg * PL_DRUM_CARDS + slot, &p1, &e1));
+                CHECK(p0 == p1 && e0 == e1);
+            }
+            for (int slot = n; slot < 15; slot++) {
+                int p = -1, e = -1;
+                CHECK(!pl_drum_page_knob(d, pg, slot, &p, &e));
+            }
+            CHECK(!pl_drum_page_knob(d, pg, -1, NULL, NULL));
+        }
+    }
+
+    int page = -1, enc = -1;
+    CHECK(!pl_drum_page_knob(PL_DRUM_TOMS, 0, 12, &page, &enc));
+    for (int slot = 0; slot < 3; slot++) {
+        CHECK(pl_drum_page_knob(PL_DRUM_TOMS, 1, slot, &page, &enc));
+        CHECK(page == 3 && enc == 13 + slot);
+    }
+    CHECK(!pl_drum_page_knob(PL_DRUM_TOMS, 1, 3, &page, &enc));
+    CHECK(!pl_drum_page_knob(PL_DRUM_TOMS, -1, 0, &page, &enc));
+}
+
 int main(void)
 {
     RUN(test_drum_names_and_pages);
@@ -97,5 +138,6 @@ int main(void)
     RUN(test_every_label_has_one_drum);
     RUN(test_find_by_encoder);
     RUN(test_ia_find_drums);
+    RUN(test_drum_page_slots);
     TEST_MAIN_END();
 }

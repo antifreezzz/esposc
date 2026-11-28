@@ -35,6 +35,15 @@ int pl_drum_count(int drum)
     return drum >= 0 && drum < PL_DRUMS ? COUNT[drum] : 0;
 }
 
+int pl_drum_page_count(int drum, int pg)
+{
+    if (drum < 0 || drum >= PL_DRUMS || pg < 0) {
+        return 0;
+    }
+    int left = COUNT[drum] - pg * PL_DRUM_CARDS;
+    return left <= 0 ? 0 : left > PL_DRUM_CARDS ? PL_DRUM_CARDS : left;
+}
+
 int pl_drum_knob(int drum, int slot, int *page, int *enc)
 {
     if (drum < 0 || drum >= PL_DRUMS || slot < 0 || slot >= COUNT[drum]) {
@@ -47,6 +56,14 @@ int pl_drum_knob(int drum, int slot, int *page, int *enc)
         *enc = KNOB[drum][slot];
     }
     return 1;
+}
+
+int pl_drum_page_knob(int drum, int pg, int slot, int *page, int *enc)
+{
+    if (pg < 0 || slot < 0 || slot >= PL_DRUM_CARDS) {
+        return 0;
+    }
+    return pl_drum_knob(drum, pg * PL_DRUM_CARDS + slot, page, enc);
 }
 
 int pl_drum_find(int page, int enc)
