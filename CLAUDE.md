@@ -58,6 +58,14 @@
   8 паттернов по 32 шага, песня 8 строк по 8 ячеек, `GRIDS GEN` (`pl_dseq_stamp_grids`) заливает бочку, малый,
   хэты и тарелки. Ключ NVS `STORE_DSEQ` (`"dseq"`, магия `DQ1\x01`), кадры UART `42..47` (`PL_DSEQ_*`).
   `ui_dseq.c` держит не больше 6 объектов `ui_box`, играющая клетка и рамка песни рисуются в `LV_EVENT_DRAW_MAIN`.
+- Настройки и WiFi OTA (`OVL_SYS`, `PL_NAV_SYS`, `pl_sys_ui.c`, `pl_ota.c`): тап по `C1/C0` (`SYS`) в шапке открывает настройки
+  (яркость в NVS, режим WiFi `AUTO`/`AP`, сброс сети, вход в OTA удержанием 1 с); аварийный вход - удержание касания 3 с при старте
+  (`ota_boot_hold_check`). WiFi включается только в выделенном режиме `ota_mode_run` (`panel/main/ota_mode.c`, `sys_cfg.c`);
+  синт без WiFi, принимает прошивку в чистом режиме `synth_ota_check_and_run` (`main/synth_ota.c`) через панель по UART1
+  (кадры `PL_SYS_INFO` 48, `PL_OTA_ENTER` 49, далее бинарный протокол `pl_ota.h` с CRC-32). У обеих плат слоты `ota_0`/`ota_1`
+  и `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`; `samples` (`0x210000`) и `pstore` (`0x310000`) на прежних местах.
+  На панели включён `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y`, чтобы статический `.bss` библиотек WiFi/LWIP/WPA уходил в PSRAM,
+  не отнимая внутреннюю RAM у LVGL и чашки Петри.
 
 ## Как пользователь работает с BSP
 
@@ -70,7 +78,7 @@
 ## Команды
 
 ```sh
-# хост-тесты (73 набора)
+# хост-тесты (75 наборов)
 cmake -S host -B host/build && cmake --build host/build && ctest --test-dir host/build
 # прошивка
 . ~/esp/esp-idf-v6.1/export.sh && idf.py -p /dev/ttyACM0 flash
@@ -84,6 +92,8 @@ idf.py -B build-modelbench -DESPOSC_MODEL_BENCH=1 -p /dev/ttyACM0 flash
 esptool.py --chip esp32s3 -p /dev/ttyACM0 write_flash 0x210000 cymbals.bin
 # прошивка тач-панели (её USB-C, CH340)
 idf.py -C panel -p /dev/ttyUSB0 -b 460800 flash
+# прошивка обеих плат по WiFi OTA (сначала синт, затем панель)
+python3 tools/ota.py --host <ip> both
 # тесты сборщика образа
 python3 -m unittest discover -s tools/samples
 ```
