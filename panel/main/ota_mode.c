@@ -1543,7 +1543,7 @@ void agent_mode_run(void)
     int64_t exit_hold_start = 0;
     int tx = 0, ty = 0;
     int ota_confirmed = 0;
-    uint32_t last_ui = 0;
+    int last_linked = -1;
     while (display_touch(&tx, &ty)) {
         vTaskDelay(pdMS_TO_TICKS(20));
     }
@@ -1581,10 +1581,12 @@ void agent_mode_run(void)
         if (s_link_model && !s_link_paused) {
             link_poll(s_link_model, ms);
         }
-        if (!s_ctx->busy && ms - last_ui >= 1000u) {
-            last_ui = ms;
+        if (!s_ctx->busy) {
             int linked = s_link_model && pl_model_linked(s_link_model, ms);
-            ui_set_status(linked ? "READY: LINK UP, LOGS ON 3333" : "READY: WAITING FOR SYNTH, TCP 3333", 0, 0, 0, 0);
+            if (linked != last_linked) {
+                last_linked = linked;
+                ui_set_status(linked ? "READY: LINK UP, LOGS ON 3333" : "READY: WAITING FOR SYNTH, TCP 3333", 0, 0, 0, 0);
+            }
         }
 
         int down = display_touch(&tx, &ty);
