@@ -73,12 +73,18 @@ void app_main(void)
     sys_cfg_init();
     ESP_ERROR_CHECK(display_start());
     display_set_backlight(sys_cfg_backlight());
-    if (sys_ota_flag_consume() || ota_boot_hold_check()) {
+    if (sys_ota_flag_consume()) {
         ota_mode_run();
         return;
     }
+    // AGENT раньше аварийного удержания: палец еще лежит на кнопке после перезагрузки,
+    // иначе AGENT MODE превращался бы в OTA. Аварийный вход остается после снятия питания.
     if (sys_agent_flag()) {
         agent_mode_run();
+        return;
+    }
+    if (ota_boot_hold_check()) {
+        ota_mode_run();
         return;
     }
     ESP_ERROR_CHECK(link_start());
