@@ -22,6 +22,10 @@ void sys_cfg_set_backlight(int duty);
 int sys_cfg_proj(void);
 void sys_cfg_proj_set(int slot);
 
+// AGENT в NVS: агент обновляет панель и хочет после перезагрузки/USB-прошивки снова попасть в мост.
+int sys_cfg_agent_boot(void);
+void sys_cfg_agent_boot_set(int on);
+
 uint32_t sys_cfg_rev(void);
 
 // Проверяет и сбрасывает флаг RTC входа в WiFi OTA (срабатывает только после программного перезапуска).

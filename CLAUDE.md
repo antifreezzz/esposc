@@ -82,7 +82,10 @@
   (`pl_log.h`, нагрузка 128 байт, первый байт - длина) через `panel_log.c` (кольцо PSRAM, vprintf-хук, разбор в
   `link_task`), логи панели и синта отдает `panel/main/netlog.c`. Прошивка синта: `synth_uart_flash` на время
   останавливает `link_poll` (`s_link_paused`), шлет `PL_OTA_ENTER` и после записи делает `link_reset`. Выход:
-  `POST /api/agent/exit`, удержание `EXIT` или питание. Флаг переживает OTA панели и возвращает в AGENT. Логи не
+  `POST /api/agent/exit`, удержание `EXIT` или питание. Флаг AGENT живет в RTC (кнопка настроек) и в NVS
+  `agent_boot` (ставится `/ota/panel` в AGENT и `POST /api/agent/persist`): после обновления панели агентом
+  или USB-прошивки она снова поднимается в AGENT; `agent-exit` снимает оба. На питании с NVS-флагом
+  аварийное удержание 3 с еще открывает OTA. Логи не
   пишутся во flash; без TCP-клиента хранится только хвост в PSRAM. `modelbench` стартует до `panel_uart` и пока
   остается на USB.
 

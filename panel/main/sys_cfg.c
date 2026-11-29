@@ -20,6 +20,7 @@
 #define KEY_PASS "wifi_pass"
 #define KEY_BL "bl"
 #define KEY_PROJ "proj"
+#define KEY_AGENT "agent_boot"
 #define PROJ_SLOTS 16
 #define BL_DEFAULT 200
 #define BL_MIN 40
@@ -42,6 +43,7 @@ static struct {
     char pass[65];
     int backlight;
     int proj;
+    int agent_boot;
     uint32_t rev;
     int nvs_ok;
 } s_cfg;
@@ -103,6 +105,7 @@ void sys_cfg_init(void)
     s_cfg.pass[0] = '\0';
     s_cfg.backlight = BL_DEFAULT;
     s_cfg.proj = -1;
+    s_cfg.agent_boot = 0;
     s_cfg.rev = 1;
 
     esp_err_t err = nvs_flash_init();
@@ -128,6 +131,9 @@ void sys_cfg_init(void)
     }
     if (nvs_get_u8(h, KEY_BL, &u) == ESP_OK) {
         s_cfg.backlight = clamp_bl(u);
+    }
+    if (nvs_get_u8(h, KEY_AGENT, &u) == ESP_OK) {
+        s_cfg.agent_boot = u ? 1 : 0;
     }
     int8_t pj = -1;
     if (nvs_get_i8(h, KEY_PROJ, &pj) == ESP_OK && pj >= 0 && pj < PROJ_SLOTS) {
@@ -264,6 +270,23 @@ int sys_cfg_proj(void)
     return s_cfg.proj;
 }
 
+// Флаг в NVS: агент ставит его перед обновлением панели, чтобы после перезагрузки или USB-прошивки
+// снова подняться в AGENT. Выход из AGENT его снимает.
+int sys_cfg_agent_boot(void)
+{
+    return s_cfg.agent_boot;
+}
+
+void sys_cfg_agent_boot_set(int on)
+{
+    int v = on ? 1 : 0;
+    if (v == s_cfg.agent_boot) {
+        return;
+    }
+    s_cfg.agent_boot = v;
+    save_u8(KEY_AGENT, (uint8_t)v);
+}
+
 void sys_cfg_proj_set(int slot)
 {
     if (slot < 0 || slot >= PROJ_SLOTS) {
@@ -341,6 +364,7 @@ void sys_agent_exit_and_reboot(void)
     ESP_LOGI(TAG, "leaving agent bridge mode");
     display_set_backlight(0);
     sys_agent_clear_flag();
+    sys_cfg_agent_boot_set(0);
     vTaskDelay(pdMS_TO_TICKS(20));
     esp_restart();
 }

@@ -1224,6 +1224,11 @@ static esp_err_t handle_ota_panel(httpd_req_t *req)
         return ESP_OK;
     }
 
+    // Агент обновляет панель: после перезагрузки возвращаемся в мост, даже если RTC-флаг потерялся.
+    if (s_ctx->agent) {
+        sys_cfg_agent_boot_set(1);
+    }
+
     ui_set_status("PANEL UPDATED! REBOOTING...", 0, 100, total, total);
     char esc_ver[64];
     json_escape(ver, esc_ver, sizeof esc_ver);
@@ -1368,7 +1373,24 @@ static esp_err_t handle_agent_exit(httpd_req_t *req)
     }
     send_json(req, NULL, "{\"ok\":true,\"rebooting\":true}");
     sys_agent_clear_flag();
+    sys_cfg_agent_boot_set(0);
     ctx_schedule_reboot(REBOOT_NORMAL, 300000LL);
+    return ESP_OK;
+}
+
+static esp_err_t handle_agent_persist(httpd_req_t *req)
+{
+    if (!s_ctx->agent) {
+        send_json(req, "400 Bad Request", "{\"ok\":false,\"error\":\"Not in agent mode\"}");
+        return ESP_OK;
+    }
+    if (!ctx_busy_acquire()) {
+        send_json(req, "409 Conflict", "{\"ok\":false,\"error\":\"Busy\"}");
+        return ESP_OK;
+    }
+    sys_cfg_agent_boot_set(1);
+    ctx_busy_release();
+    send_json(req, NULL, "{\"ok\":true,\"agent_boot\":1}");
     return ESP_OK;
 }
 
@@ -1376,7 +1398,7 @@ static void http_start(void)
 {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 8192;
-    cfg.max_uri_handlers = 10;
+    cfg.max_uri_handlers = 12;
     cfg.recv_wait_timeout = 5;
     cfg.send_wait_timeout = 60;
     cfg.lru_purge_enable = true;
@@ -1395,6 +1417,7 @@ static void http_start(void)
         {.uri = "/ota/synth", .method = HTTP_POST, .handler = handle_ota_synth},
         {.uri = "/api/reboot", .method = HTTP_POST, .handler = handle_reboot},
         {.uri = "/api/agent/exit", .method = HTTP_POST, .handler = handle_agent_exit},
+        {.uri = "/api/agent/persist", .method = HTTP_POST, .handler = handle_agent_persist},
     };
     for (size_t i = 0; i < sizeof routes / sizeof routes[0]; i++) {
         ESP_ERROR_CHECK(httpd_register_uri_handler(srv, &routes[i]));
@@ -1537,6 +1560,9 @@ void agent_mode_run(void)
     http_start();
     netlog_start_server();
     ui_set_status("READY: WIFI, OTA AND TCP 3333", 0, 0, 0, 0);
+    ESP_LOGI(TAG, "agent ready: internal free=%u largest=%u",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 
     int was_down = 0, x0 = 0, y0 = 0, lx = 0, ly = 0;
     int exit_hold = 0;
@@ -1544,6 +1570,7 @@ void agent_mode_run(void)
     int tx = 0, ty = 0;
     int ota_confirmed = 0;
     int last_linked = -1;
+    uint32_t last_stats = 0;
     while (display_touch(&tx, &ty)) {
         vTaskDelay(pdMS_TO_TICKS(20));
     }
@@ -1581,6 +1608,15 @@ void agent_mode_run(void)
         }
         if (s_link_model && !s_link_paused) {
             link_poll(s_link_model, ms);
+        }
+        if (ms - last_stats >= 10000u) {
+            last_stats = ms;
+            int f = 0, mean = 0, worst = 0;
+            display_stats(&f, &mean, &worst);
+            int sc[8];
+            display_scan_stats(sc);
+            ESP_LOGI(TAG, "agent 10 s: frames %d, redraw mean %d worst %d us; scan late %d (worst %d, over 300 us: %d)",
+                     f, mean, worst, sc[1], sc[2], sc[3]);
         }
         if (!s_ctx->busy) {
             int linked = s_link_model && pl_model_linked(s_link_model, ms);

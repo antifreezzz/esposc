@@ -117,6 +117,7 @@ def main():
     sub.add_parser("reboot", help="Reboot the panel (stays in AGENT if its flag is set)")
 
     sub.add_parser("agent-exit", help="Leave the agent bridge and reboot the panel to normal UI")
+    sub.add_parser("agent-persist", help="Return to the agent bridge after the next panel reboot or USB flash")
 
     args = p.parse_args()
     args.host = normalize_host(args.host)
@@ -169,6 +170,11 @@ def main():
             if code != 200 or not res.get("ok"):
                 raise RuntimeError(f"HTTP {code}: {res}")
             print("Panel is leaving the agent bridge and rebooting to normal UI.")
+        elif args.cmd == "agent-persist":
+            code, res = http_json(f"http://{args.host}/api/agent/persist", method="POST", body=b"", timeout=10)
+            if code != 200 or not res.get("ok"):
+                raise RuntimeError(f"HTTP {code}: {res}")
+            print("Panel will boot into the agent bridge after the next panel reboot or USB flash.")
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1

@@ -25,15 +25,33 @@ static uint8_t *s_mem;
 static vprintf_like_t s_orig;
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static int s_init;
-static int s_synth_line = 1;
+static char s_p_line[LOG_LINE_MAX];
+static size_t s_p_len;
+static char s_s_line[LOG_LINE_MAX];
+static size_t s_s_len;
 
-static void ring_write(const void *data, size_t len)
+// Собрать полную строку и отдать ее в кольцо одним куском с префиксом.
+// Так строки панели и синта не рвутся друг другом и префикс не встает в середину.
+static void line_feed_locked(const char tag[3], char *buf, size_t *used, const char *text, size_t len)
 {
-    if (!s_init || !data || len == 0) {
+    for (size_t i = 0; i < len; i++) {
+        char c = text[i];
+        buf[(*used)++] = c;
+        if (c == '\n' || *used == LOG_LINE_MAX) {
+            pl_logbuf_write(&s_ring, tag, 3);
+            pl_logbuf_write(&s_ring, buf, *used);
+            *used = 0;
+        }
+    }
+}
+
+static void panel_line_feed(const char *text, size_t len)
+{
+    if (!s_init || !text || len == 0) {
         return;
     }
     portENTER_CRITICAL(&s_lock);
-    pl_logbuf_write(&s_ring, data, len);
+    line_feed_locked("P: ", s_p_line, &s_p_len, text, len);
     portEXIT_CRITICAL(&s_lock);
 }
 
@@ -50,9 +68,7 @@ static int log_hook(const char *fmt, va_list args)
 
     if (n > 0) {
         size_t len = (size_t)n < sizeof line ? (size_t)n : sizeof line - 1;
-        static const char pfx[3] = {'P', ':', ' '};
-        ring_write(pfx, sizeof pfx);
-        ring_write(line, len);
+        panel_line_feed(line, len);
     }
     return ret;
 }
@@ -79,12 +95,7 @@ void netlog_synth(const char *text, size_t len)
         return;
     }
     portENTER_CRITICAL(&s_lock);
-    if (s_synth_line) {
-        static const char pfx[3] = {'S', ':', ' '};
-        pl_logbuf_write(&s_ring, pfx, sizeof pfx);
-    }
-    pl_logbuf_write(&s_ring, text, len);
-    s_synth_line = (text[len - 1] == '\n');
+    line_feed_locked("S: ", s_s_line, &s_s_len, text, len);
     portEXIT_CRITICAL(&s_lock);
 }
 

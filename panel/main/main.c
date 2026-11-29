@@ -1,6 +1,7 @@
 #include "display.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -79,8 +80,13 @@ void app_main(void)
     }
 #if !defined(UI_BENCH) && !defined(SEQ_UI_BENCH) && !defined(PETRI_BENCH)
     // AGENT раньше аварийного удержания: палец еще лежит на кнопке после перезагрузки,
-    // иначе AGENT MODE превращался бы в OTA. Аварийный вход остается после снятия питания.
-    if (sys_agent_flag()) {
+    // иначе AGENT MODE превращался бы в OTA. На питании аварийный вход оставляем.
+    int agent_boot = sys_agent_flag() || sys_cfg_agent_boot();
+    if (agent_boot) {
+        if (esp_reset_reason() == ESP_RST_POWERON && ota_boot_hold_check()) {
+            ota_mode_run();
+            return;
+        }
         agent_mode_run();
         return;
     }
