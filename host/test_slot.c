@@ -1,4 +1,6 @@
 #include "acid.h"
+#include "acid_draw.h"
+#include "acid_draw_page.h"
 #include "test.h"
 
 #include <math.h>
@@ -532,6 +534,27 @@ TEST(test_blob_v4_still_imports)
     CHECK(acid_synth_knob(&b, 0, 1) == acid_synth_knob(&d, 0, 1));
 }
 
+TEST(test_slot_draw_user_bank)
+{
+    live();
+    static _Alignas(4) uint8_t page[ACID_DRAW_PAGE_SIZE];
+    acid_draw_t d;
+    acid_draw_init(&d);
+    acid_draw_page_build(&d, page);
+    acid_plaits_set_user_data(page);
+    type(13);
+    CHECK(s.slot[0].type == 13);
+    on(BASS, 45, 100);
+    float r = rms(4800);
+    if (!(r > 0.005f)) {
+        printf("    draw slot rms %f\n", r);
+    }
+    CHECK(r > 0.005f);
+    off(BASS, 45);
+    acid_plaits_set_user_data(NULL);
+    acid_synth_init(&s, SR);
+}
+
 int main(void)
 {
     RUN(test_slot_defaults);
@@ -549,6 +572,7 @@ int main(void)
     RUN(test_slot_plaits_sleeps_after_note);
     RUN(test_slot_303_sleeps_after_note);
     RUN(test_slot_save_flag);
+    RUN(test_slot_draw_user_bank);
     RUN(test_slot_export_import);
     RUN(test_tonal_blob_roundtrip);
     RUN(test_blob_old_magic_rejected);
