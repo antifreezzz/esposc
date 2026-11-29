@@ -77,12 +77,14 @@ void app_main(void)
         ota_mode_run();
         return;
     }
+#if !defined(UI_BENCH) && !defined(SEQ_UI_BENCH) && !defined(PETRI_BENCH)
     // AGENT раньше аварийного удержания: палец еще лежит на кнопке после перезагрузки,
     // иначе AGENT MODE превращался бы в OTA. Аварийный вход остается после снятия питания.
     if (sys_agent_flag()) {
         agent_mode_run();
         return;
     }
+#endif
     if (ota_boot_hold_check()) {
         ota_mode_run();
         return;
