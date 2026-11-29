@@ -17,7 +17,7 @@
 #define NETLOG_RING (32 * 1024)
 #define NETLOG_PORT 3333
 #define LOG_LINE_MAX 256
-#define SEND_CHUNK 2048
+#define SEND_CHUNK 1024
 
 static const char *TAG = "netlog";
 static pl_logbuf_t s_ring;

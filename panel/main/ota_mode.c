@@ -458,6 +458,8 @@ static void ota_screen_draw(lv_event_t *e)
     if (s_ctx->total_bytes > 0) {
         snprintf(line, sizeof line, "%lu / %lu KB (%d%%)", (unsigned long)(s_ctx->done_bytes / 1024u),
                  (unsigned long)(s_ctx->total_bytes / 1024u), pct);
+    } else if (s_ctx->agent) {
+        snprintf(line, sizeof line, "TCP LOGS ON PORT 3333");
     } else {
         snprintf(line, sizeof line, "WAITING FOR FIRMWARE...");
     }
