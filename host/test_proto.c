@@ -290,6 +290,18 @@ TEST(test_seq_frames)
     }
 }
 
+TEST(test_wave_frame)
+{
+    CHECK(sizeof(pl_wave_frame_t) == 130 && PL_WAVE_POINTS == 128 && PL_WAVE_SLOTS == 4);
+    static uint8_t pl[PL_PAYLOAD_MAX], f[PL_FRAME_MAX];
+    start();
+    feed(f, pl_encode(PL_WAVE, pl, sizeof(pl_wave_frame_t), f));
+    CHECK(frames == 1 && got_type == PL_WAVE && got_len == sizeof(pl_wave_frame_t));
+    start();
+    feed(f, pl_encode(PL_WAVE, pl, sizeof(pl_wave_frame_t) + 1, f));
+    CHECK(frames == 0);
+}
+
 TEST(test_grids_pat_frames)
 {
     CHECK(sizeof(pl_grids_pat_frame_t) == 99);
@@ -430,6 +442,7 @@ int main(void)
     RUN(test_sys_info_and_ota_enter);
     RUN(test_dseq_frames);
     RUN(test_scene_data_and_proj_ctl);
+    RUN(test_wave_frame);
     RUN(test_grids_pat_frames);
     RUN(test_roundtrip);
     RUN(test_bad_crc_dropped);

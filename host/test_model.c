@@ -12,6 +12,33 @@ static void knob(int page, int enc, int value, int src, int pos, int held, uint3
     pl_model_apply(&m, PL_KNOB, (const uint8_t *)&k, sizeof k, ms);
 }
 
+TEST(test_wave_frame)
+{
+    pl_model_init(&m);
+    static pl_wave_frame_t f;
+    memset(&f, 0, sizeof f);
+    for (int i = 0; i < PL_WAVE_POINTS; i++) {
+        f.pt[i] = (uint8_t)(i ^ 0x55);
+    }
+    f.slot = 2;
+    f.used = 1;
+    pl_model_apply(&m, PL_WAVE, (const uint8_t *)&f, sizeof f, 10);
+    CHECK(m.mod_draw_have == (1 << 2) && m.mod_draw_used == 1);
+    for (int i = 0; i < PL_WAVE_POINTS; i++) {
+        CHECK(m.mod_draw[2][i] == (uint8_t)(i ^ 0x55));
+    }
+    f.slot = PL_WAVE_SLOTS;
+    pl_model_apply(&m, PL_WAVE, (const uint8_t *)&f, sizeof f, 11);
+    CHECK(m.mod_draw_have == (1 << 2));
+    f.slot = 0;
+    f.used = 2;
+    pl_model_apply(&m, PL_WAVE, (const uint8_t *)&f, sizeof f, 12);
+    CHECK(!(m.mod_draw_have & 1));
+    f.used = 0;
+    pl_model_apply(&m, PL_WAVE, (const uint8_t *)&f, sizeof f - 1, 13);
+    CHECK(!(m.mod_draw_have & 1));
+}
+
 TEST(test_model_snapshot_replaces_all)
 {
     pl_model_init(&m);
@@ -734,6 +761,7 @@ int main(void)
     RUN(test_load_frame_stored);
     RUN(test_grids_step_frame);
     RUN(test_load_wrong_len_ignored);
+    RUN(test_wave_frame);
     RUN(test_model_snapshot_replaces_all);
     RUN(test_knob_updates_value);
     RUN(test_toast_only_from_bsp);

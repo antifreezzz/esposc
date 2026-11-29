@@ -59,6 +59,9 @@ typedef struct {
     uint8_t mod_phase[PL_MOD_PAGES]; // место в периоде из PL_MOD_POS: фаза 0..255, у огибающей стадия
     int mod_have;         // бит модулятора: кадр PL_MOD пришёл
     uint32_t mod_pos_ms;  // когда пришёл последний PL_MOD_POS
+    uint8_t mod_draw[PL_MOD_PAGES][PL_WAVE_POINTS]; // свои формы DRAW1..DRAW4
+    uint8_t mod_draw_have;                          // бит модулятора: форма пришла
+    uint8_t mod_draw_used;                          // форму правил пользователь: user-банк WAVETABLE включён
     uint8_t layer_route[2];
     pl_sys_info_t sys_info;
     int have_sys_info;
@@ -100,6 +103,8 @@ int pl_model_seq_lock(pl_model_t *m, int synth, int pat, int step, int enc, int 
 int pl_model_grids_cell(pl_model_t *m, int slot, int part, int step, int lv);
 int pl_model_grids_pat(pl_model_t *m, int slot, const pl_grids_pat_t *pat);
 int pl_model_layer_route(pl_model_t *m, int layer_idx, int route);
+// Своя форма модулятора: правка своей копии сразу, не дожидаясь синта. 0 - снимка ещё нет или вне границ.
+int pl_model_wave_set(pl_model_t *m, int mod, const uint8_t pt[PL_WAVE_POINTS], int used);
 
 
 int pl_model_seq_lock_value(const pl_model_t *m, int synth, int pat, int step, int enc);

@@ -28,6 +28,7 @@ void pl_model_init(pl_model_t *m)
     memset(m->dseq.rep, 1, sizeof m->dseq.rep);
     m->layer_route[0] = 0;
     m->layer_route[1] = 1;
+    memset(m->mod_draw, 128, sizeof m->mod_draw); // до снимка - ровная линия, настоящие формы придут с синта
 }
 
 static int is_user(int page)
@@ -197,6 +198,16 @@ void pl_model_apply(pl_model_t *m, uint8_t type, const uint8_t *payload, size_t 
         memcpy(m->mod_out, payload, PL_MOD_PAGES);
         memcpy(m->mod_phase, payload + PL_MOD_PAGES, PL_MOD_PAGES);
         m->mod_pos_ms = ms;
+    } else if (type == PL_WAVE && len == sizeof(pl_wave_frame_t)) {
+        pl_wave_frame_t f;
+        memcpy(&f, payload, sizeof f);
+        if (f.slot < PL_WAVE_SLOTS && f.used <= 1) {
+            memcpy(m->mod_draw[f.slot], f.pt, PL_WAVE_POINTS);
+            m->mod_draw_have |= (uint8_t)(1u << f.slot);
+            if (f.used) {
+                m->mod_draw_used = 1;
+            }
+        }
     } else if (type == PL_SCENE_STATE && len == sizeof(pl_scene_state_t)) {
         memcpy(&m->scene, payload, sizeof m->scene);
         m->scene_data_have &= m->scene.used;
@@ -574,6 +585,19 @@ int pl_model_layer_route(pl_model_t *m, int layer_idx, int route)
     }
     m->layer_route[layer_idx] = (uint8_t)route;
     return route;
+}
+
+int pl_model_wave_set(pl_model_t *m, int mod, const uint8_t pt[PL_WAVE_POINTS], int used)
+{
+    if (!m->have || mod < 0 || mod >= PL_WAVE_SLOTS || !pt || used < 0 || used > 1) {
+        return 0;
+    }
+    memcpy(m->mod_draw[mod], pt, PL_WAVE_POINTS);
+    m->mod_draw_have |= (uint8_t)(1u << mod);
+    if (used) {
+        m->mod_draw_used = 1;
+    }
+    return 1;
 }
 
 static int dseq_ok(const pl_model_t *m, int pat)

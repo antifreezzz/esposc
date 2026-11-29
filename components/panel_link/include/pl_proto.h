@@ -98,7 +98,18 @@ enum {
     PL_SYS_INFO = 48,      // синт -> панель: слот OTA, статус проверки и версия прошивки (pl_sys_info_t)
     PL_OTA_ENTER = 49,     // панель -> синт: перезагрузиться в чистый режим приёма прошивки по UART (PL_OTA_MAGIC_BYTES)
     PL_LOG = 50,           // синт -> панель: кусок текста лога (pl_log.h, PL_LOG_CHUNK)
+    PL_WAVE = 51,          // обе стороны: своя форма модулятора (pl_wave_frame_t), после PL_HELLO все 4
 };
+
+#define PL_WAVE_POINTS 128
+#define PL_WAVE_SLOTS 4
+
+// Своя форма модулятора: номер 0..3, флаг «правил пользователь» и 128 точек (128 - ноль).
+typedef struct {
+    uint8_t slot;
+    uint8_t used;
+    uint8_t pt[PL_WAVE_POINTS];
+} pl_wave_frame_t;
 
 #define PL_VER_LEN 24
 #define PL_OTA_MAGIC_LEN 4
