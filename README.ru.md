@@ -652,7 +652,7 @@ esptool.py --chip esp32s3 -p /dev/ttyACM0 write_flash 0x210000 cymbals.bin   # �
 
 ```sh
 cmake -S host -B host/build && cmake --build host/build
-ctest --test-dir host/build                # 75 наборов
+ctest --test-dir host/build                # 78 наборов
 python3 -m unittest discover -s tools/samples   # тесты сборщика набора
 host/build/acid_render [--song metal] out.wav 180 [cymbals.bin]   # демо в WAV (без --song - акид), с образом - с тарелками
 ```

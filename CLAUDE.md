@@ -97,7 +97,7 @@
 ## Команды
 
 ```sh
-# хост-тесты (75 наборов)
+# хост-тесты (78 наборов)
 cmake -S host -B host/build && cmake --build host/build && ctest --test-dir host/build
 # прошивка
 . ~/esp/esp-idf-v6.1/export.sh && idf.py -p /dev/ttyACM0 flash
