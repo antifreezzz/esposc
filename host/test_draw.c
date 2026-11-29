@@ -4,6 +4,10 @@
 #include "test.h"
 
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <ucontext.h>
+#include <unistd.h>
 
 static acid_draw_t d;
 
@@ -154,6 +158,57 @@ TEST(test_wavetable_page)
     }
 }
 
+// Синт собирает страницу в задаче с 4096 Б стека (synth_task): большие локальные массивы там роняют
+// прошивку по стеку. Сборку гоняем на своём стеке в 6 КБ с защитной страницей снизу: переполнение
+// даёт SIGSEGV в дочернем процессе, а не тихую порчу.
+#define BUILD_STACK 6144
+#define GUARD_PAGE 4096
+
+static ucontext_t s_ctx_back, s_ctx_build;
+
+static void build_trampoline(void)
+{
+    _Alignas(4) static uint8_t page[ACID_DRAW_PAGE_SIZE];
+    acid_draw_page_build(&d, page);
+}
+
+TEST(test_page_build_small_stack)
+{
+    acid_draw_init(&d);
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (pid < 0) {
+        return;
+    }
+    if (pid == 0) {
+        char *map = mmap(NULL, GUARD_PAGE + BUILD_STACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (map == MAP_FAILED) {
+            _exit(3);
+        }
+        if (mprotect(map, GUARD_PAGE, PROT_NONE) != 0) {
+            _exit(4);
+        }
+        if (getcontext(&s_ctx_build) != 0) {
+            _exit(5);
+        }
+        s_ctx_build.uc_stack.ss_sp = map + GUARD_PAGE;
+        s_ctx_build.uc_stack.ss_size = BUILD_STACK;
+        s_ctx_build.uc_link = &s_ctx_back;
+        makecontext(&s_ctx_build, build_trampoline, 0);
+        if (swapcontext(&s_ctx_back, &s_ctx_build) != 0) {
+            _exit(6);
+        }
+        _exit(0);
+    }
+    int st = 0;
+    CHECK(waitpid(pid, &st, 0) == pid);
+    if (!(WIFEXITED(st) && WEXITSTATUS(st) == 0)) {
+        printf("    page build child: signal %d, exit %d\n", WIFSIGNALED(st) ? WTERMSIG(st) : 0,
+               WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+    }
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+}
+
 int main(void)
 {
     RUN(test_init_presets);
@@ -162,5 +217,6 @@ int main(void)
     RUN(test_clear_preset_smooth_normalize);
     RUN(test_blob);
     RUN(test_wavetable_page);
+    RUN(test_page_build_small_stack);
     TEST_MAIN_END();
 }

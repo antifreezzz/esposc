@@ -6,6 +6,14 @@
 #define WAVE_LEN 132 // 128 точек и 4 стража для Hermite
 #define MAP_LEN 64
 
+// Скретч сборки - статикой, не на стеке: синт зовёт сборку из задачи с 4096 Б стека, а локальные массивы
+// (было ~15.8 КБ) роняли прошивку по стеку. Зовётся только в фазе событий, когда рендер обоих ядер стоит.
+static float s_base[ACID_DRAW_SLOTS][ACID_DRAW_POINTS];
+static float s_fold[ACID_DRAW_SLOTS][ACID_DRAW_POINTS];
+static float s_wave[ACID_DRAW_POINTS];
+static float s_tmp[ACID_DRAW_POINTS];
+static int16_t s_out[WAVE_LEN];
+
 static void normalize(float w[ACID_DRAW_POINTS])
 {
     float mean = 0.0f;
@@ -31,16 +39,16 @@ static void normalize(float w[ACID_DRAW_POINTS])
 // Слишком большой размах (меандр) ужимается целиком, чтобы не резать int16.
 static void integrate(const float w[ACID_DRAW_POINTS], int16_t *out)
 {
-    float acc = 0.0f, max = 0.0f, tmp[ACID_DRAW_POINTS];
+    float acc = 0.0f, max = 0.0f;
     for (int i = 0; i < ACID_DRAW_POINTS; i++) {
         acc += w[i] * 1024.0f;
-        tmp[i] = acc;
+        s_tmp[i] = acc;
         float a = fabsf(acc);
         max = a > max ? a : max;
     }
     float scale = max > 30000.0f ? 30000.0f / max : 1.0f;
     for (int i = 0; i < ACID_DRAW_POINTS; i++) {
-        out[i] = (int16_t)lrintf(tmp[i] * scale);
+        out[i] = (int16_t)lrintf(s_tmp[i] * scale);
     }
     for (int i = 0; i < 4; i++) {
         out[ACID_DRAW_POINTS + i] = out[i];
@@ -55,56 +63,45 @@ static void mix2(float dst[ACID_DRAW_POINTS], const float a[ACID_DRAW_POINTS], c
     }
 }
 
-static void copy(float dst[ACID_DRAW_POINTS], const float src[ACID_DRAW_POINTS])
+// Таблица волны k из массива форм: без смеси или пополам с соседней. Пишет сразу в страницу.
+static void emit_wave(uint8_t *page, int k, const float (*src)[ACID_DRAW_POINTS], int from, int to)
 {
-    memcpy(dst, src, sizeof(float) * ACID_DRAW_POINTS);
+    const float *w = src[from];
+    if (from != to) {
+        mix2(s_wave, src[from], src[to], 0.5f);
+        w = s_wave;
+    }
+    integrate(w, s_out);
+    memcpy(page + MAP_LEN + (size_t)k * WAVE_LEN * sizeof(int16_t), s_out, sizeof s_out);
 }
 
 void acid_draw_page_build(const acid_draw_t *d, uint8_t *page)
 {
-    float base[ACID_DRAW_SLOTS][ACID_DRAW_POINTS];
-    float fold[ACID_DRAW_SLOTS][ACID_DRAW_POINTS];
-    float clean[8][ACID_DRAW_POINTS];
-    float folded[7][ACID_DRAW_POINTS];
-
     for (int s = 0; s < ACID_DRAW_SLOTS; s++) {
         for (int i = 0; i < ACID_DRAW_POINTS; i++) {
-            base[s][i] = ((float)d->pt[s][i] - 128.0f) * (1.0f / 127.0f);
+            s_base[s][i] = ((float)d->pt[s][i] - 128.0f) * (1.0f / 127.0f);
         }
-        normalize(base[s]);
+        normalize(s_base[s]);
         for (int i = 0; i < ACID_DRAW_POINTS; i++) {
-            fold[s][i] = tanhf(base[s][i] * 2.5f) * (1.0f / tanhf(2.5f));
+            s_fold[s][i] = tanhf(s_base[s][i] * 2.5f) * (1.0f / tanhf(2.5f));
         }
-        normalize(fold[s]);
+        normalize(s_fold[s]);
     }
-
-    // 8 положений TIMBRE: U1, U1/U2, U2, U2/U3, U3, U3/U4, U4, U4.
-    copy(clean[0], base[0]);
-    mix2(clean[1], base[0], base[1], 0.5f);
-    copy(clean[2], base[1]);
-    mix2(clean[3], base[1], base[2], 0.5f);
-    copy(clean[4], base[2]);
-    mix2(clean[5], base[2], base[3], 0.5f);
-    copy(clean[6], base[3]);
-    copy(clean[7], base[3]);
-
-    copy(folded[0], fold[0]);
-    mix2(folded[1], fold[0], fold[1], 0.5f);
-    copy(folded[2], fold[1]);
-    mix2(folded[3], fold[1], fold[2], 0.5f);
-    copy(folded[4], fold[2]);
-    mix2(folded[5], fold[2], fold[3], 0.5f);
-    copy(folded[6], fold[3]);
 
     memset(page, 0, ACID_DRAW_PAGE_SIZE);
-    int16_t tab[ACID_DRAW_PAGE_WAVES * WAVE_LEN];
+
+    // 8 положений TIMBRE: U1, U1/U2, U2, U2/U3, U3, U3/U4, U4, U4.
+    static const uint8_t CLEAN_FROM[8] = {0, 0, 1, 1, 2, 2, 3, 3};
+    static const uint8_t CLEAN_TO[8] = {0, 1, 1, 2, 2, 3, 3, 3};
     for (int k = 0; k < 8; k++) {
-        integrate(clean[k], &tab[k * WAVE_LEN]);
+        emit_wave(page, k, s_base, CLEAN_FROM[k], CLEAN_TO[k]);
     }
+    // 7 сложенных: U1, U1/U2, U2, U2/U3, U3, U3/U4, U4.
+    static const uint8_t FOLD_FROM[7] = {0, 0, 1, 1, 2, 2, 3};
+    static const uint8_t FOLD_TO[7] = {0, 1, 1, 2, 2, 3, 3};
     for (int k = 0; k < 7; k++) {
-        integrate(folded[k], &tab[(8 + k) * WAVE_LEN]);
+        emit_wave(page, 8 + k, s_fold, FOLD_FROM[k], FOLD_TO[k]);
     }
-    memcpy(page + MAP_LEN, tab, sizeof tab);
 
     // Банк 3 (HARMONICS 0.5): X - тембр, Y - чистый/сложенный. Свои волны - индексы 192..206.
     for (int y = 0; y < 8; y++) {
