@@ -6,6 +6,7 @@
 #include "driver/uart.h"
 #include "esp_check.h"
 #include "esp_log.h"
+#include "pl_log.h"
 
 #define PORT UART_NUM_1
 #define PIN_TX 2
@@ -14,6 +15,12 @@
 
 static const char *TAG = "link";
 static pl_rx_t s_rx;
+static link_log_cb_t s_log_cb;
+
+void link_set_log_cb(link_log_cb_t cb)
+{
+    s_log_cb = cb;
+}
 
 static void send(uint8_t type, const void *p, size_t n)
 {
@@ -45,7 +52,15 @@ void link_poll(pl_model_t *m, uint32_t ms)
             size_t len;
             int got = pl_rx_feed(&s_rx, buf[i], &type, &p, &len);
             while (got) {
-                pl_model_apply(m, type, p, len, ms);
+                if (type == PL_LOG) {
+                    char text[PL_LOG_CHUNK];
+                    size_t n = pl_log_unpack(p, len, text, sizeof text);
+                    if (s_log_cb && n > 0) {
+                        s_log_cb(text, n);
+                    }
+                } else {
+                    pl_model_apply(m, type, p, len, ms);
+                }
                 got = pl_rx_next(&s_rx, &type, &p, &len);
             }
         }

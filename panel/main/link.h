@@ -6,6 +6,9 @@
 
 // UART1 к синту: IO2 TX, IO40 RX, 1 Мбод. Опрос из цикла интерфейса, без своей задачи.
 esp_err_t link_start(void);
+// Куда отдавать текст PL_LOG (логи синта). Вызывается из link_poll.
+typedef void (*link_log_cb_t)(const char *text, size_t len);
+void link_set_log_cb(link_log_cb_t cb);
 // Разобрать пришедшее в модель, при нужде попросить снимок.
 void link_poll(pl_model_t *m, uint32_t ms);
 void link_set(int page, int enc, int v);
