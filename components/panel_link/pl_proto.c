@@ -1,6 +1,7 @@
 #include "pl_proto.h"
 
 #include "pl_load.h"
+#include "pl_log.h"
 
 #include <string.h>
 
@@ -90,6 +91,7 @@ static int payload_len(uint8_t type)
     case PL_DSEQ_POS: return (int)sizeof(pl_dseq_pos_t);
     case PL_SYS_INFO: return (int)sizeof(pl_sys_info_t);
     case PL_OTA_ENTER: return PL_OTA_MAGIC_LEN;
+    case PL_LOG: return PL_LOG_CHUNK;
     default: return -1;
     }
 }

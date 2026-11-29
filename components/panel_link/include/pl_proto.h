@@ -97,6 +97,7 @@ enum {
     PL_DSEQ_POS = 47,      // синт -> панель: позиция игры (pl_dseq_pos_t)
     PL_SYS_INFO = 48,      // синт -> панель: слот OTA, статус проверки и версия прошивки (pl_sys_info_t)
     PL_OTA_ENTER = 49,     // панель -> синт: перезагрузиться в чистый режим приёма прошивки по UART (PL_OTA_MAGIC_BYTES)
+    PL_LOG = 50,           // синт -> панель: кусок текста лога (pl_log.h, PL_LOG_CHUNK)
 };
 
 #define PL_VER_LEN 24
