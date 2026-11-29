@@ -64,7 +64,7 @@
   `ui_dseq.c` держит не больше 6 объектов `ui_box`, играющая клетка и рамка песни рисуются в `LV_EVENT_DRAW_MAIN`.
 - Настройки и WiFi OTA (`OVL_SYS`, `PL_NAV_SYS`, `pl_sys_ui.c`, `pl_ota.c`): тап по `C1/C0` (`SYS`) в шапке открывает настройки
   (яркость в NVS, режим WiFi `AUTO`/`AP`, сброс сети, вход в OTA удержанием 1 с); аварийный вход - удержание касания 3 с при старте
-  (`ota_boot_hold_check`). WiFi включается только в выделенном режиме `ota_mode_run` (`panel/main/ota_mode.c`, `sys_cfg.c`);
+  (`ota_boot_hold_check`). WiFi включается только в выделенных режимах `ota_mode_run`/`agent_mode_run` (`panel/main/ota_mode.c`, `sys_cfg.c`);
   синт без WiFi, принимает прошивку в чистом режиме `synth_ota_check_and_run` (`main/synth_ota.c`) через панель по UART1
   (кадры `PL_SYS_INFO` 48, `PL_OTA_ENTER` 49, далее бинарный протокол `pl_ota.h` с CRC-32). У обеих плат слоты `ota_0`/`ota_1`
   и `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`; `samples` (`0x210000`) и `pstore` (`0x310000`) на прежних местах.

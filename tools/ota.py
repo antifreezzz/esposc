@@ -114,7 +114,7 @@ def main():
 
     sub.add_parser("rollback", help="Roll back to the previous firmware after an unverified OTA")
 
-    sub.add_parser("reboot", help="Leave OTA mode and reboot the panel")
+    sub.add_parser("reboot", help="Reboot the panel (stays in AGENT if its flag is set)")
 
     sub.add_parser("agent-exit", help="Leave the agent bridge and reboot the panel to normal UI")
 
