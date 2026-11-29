@@ -73,6 +73,11 @@ static void seq_ui_bench(uint32_t ms, int *down, int *x, int *y)
 void app_main(void)
 {
     sys_cfg_init();
+    // Причина прошлого сброса в NVS: brownout на старте WiFi теряет лог, а после
+    // повторного включения видно, что именно сбросило панель.
+    ESP_LOGI("panel", "boot: reset %d, previous reset %d, mode tries %d",
+             (int)esp_reset_reason(), sys_cfg_last_reset(), sys_cfg_mode_try());
+    sys_cfg_last_reset_set((int)esp_reset_reason());
     // Какой WiFi-режим просят флаги: RTC (кнопка настроек) и NVS (агент, одна попытка).
     int want_ota = sys_ota_flag_consume() || sys_cfg_ota_boot();
 #if !defined(UI_BENCH) && !defined(SEQ_UI_BENCH) && !defined(PETRI_BENCH)
@@ -98,7 +103,11 @@ void app_main(void)
     }
 
     ESP_ERROR_CHECK(display_start());
-    display_set_backlight(want_ota || want_agent ? 0 : sys_cfg_backlight());
+    if (want_ota || want_agent) {
+        display_backlight_off(); // WiFi-режим: пока не поднялся, подсветка не ест 5 В
+    } else {
+        display_set_backlight(sys_cfg_backlight());
+    }
 
     if (want_ota) {
         ota_mode_run();

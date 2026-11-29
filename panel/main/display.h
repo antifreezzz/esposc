@@ -10,6 +10,8 @@ esp_err_t display_start(void);
 void display_rgb_restart(void);
 // Яркость подсветки (ШИМ 20..255).
 void display_set_backlight(int duty);
+// Полное гашение подсветки (ШИМ 0): на время подъема WiFi, когда важен каждый миллиампер.
+void display_backlight_off(void);
 // Касание: 1 - палец на экране, координаты в пикселях экрана.
 int display_touch(int *x, int *y);
 // До двух пальцев одновременно (мультитач GT911): возвращает число пальцев 0..2, палец 1 держится по track_id.

@@ -195,6 +195,14 @@ void display_set_backlight(int duty)
     ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
 }
 
+// Полное гашение подсветки: минимум ШИМ 20 (8 %) все еще светит и ест 5 В.
+// Нужно на время подъема WiFi, когда важен каждый миллиампер.
+void display_backlight_off(void)
+{
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 0);
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+}
+
 void display_rgb_restart(void)
 {
     if (s_panel) {

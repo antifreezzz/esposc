@@ -24,6 +24,7 @@
 #define KEY_OTA_ONCE "ota_boot"
 #define KEY_AGENT_ONCE "agent_once"
 #define KEY_MODE_TRY "mode_try"
+#define KEY_LAST_RST "last_rst"
 #define PROJ_SLOTS 16
 #define BL_DEFAULT 200
 #define BL_MIN 40
@@ -357,6 +358,20 @@ void sys_cfg_mode_try_set(int n)
         n = 255;
     }
     save_u8(KEY_MODE_TRY, (uint8_t)n);
+}
+
+// Прошлая причина сброса: brownout на старте WiFi перезагружает панель, и лог теряется.
+int sys_cfg_last_reset(void)
+{
+    return nvs_get_u8_val(KEY_LAST_RST);
+}
+
+void sys_cfg_last_reset_set(int reason)
+{
+    if (reason < 0 || reason > 255) {
+        reason = 0;
+    }
+    save_u8(KEY_LAST_RST, (uint8_t)reason);
 }
 
 void sys_cfg_proj_set(int slot)

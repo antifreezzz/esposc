@@ -39,6 +39,9 @@
 #define AP_SSID "esposc-ota"
 #define AP_PASS "esposc1234"
 #define STA_CONNECT_TIMEOUT_MS 12000
+// 20 = 5 dBm вместо 20 dBm: панель стоит рядом с роутером, а пик тока на общей 5 В шине
+// уводит ее в brownout. Для OTA и логов на паре метров мощности хватает с запасом.
+#define WIFI_TX_QDBM 20
 #define STA_MAX_RETRY 3
 
 #define BIT_GOT_IP BIT0
@@ -550,7 +553,7 @@ static void start_ap_mode(ota_ctx_t *ctx)
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap));
     ESP_ERROR_CHECK(esp_wifi_start());
-    esp_err_t txp = esp_wifi_set_max_tx_power(44);
+    esp_err_t txp = esp_wifi_set_max_tx_power(WIFI_TX_QDBM);
     if (txp != ESP_OK) {
         ESP_LOGW(TAG, "max tx power: %s", esp_err_to_name(txp));
     }
@@ -608,8 +611,8 @@ static void wifi_start(ota_ctx_t *ctx)
         ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
         ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta));
         ESP_ERROR_CHECK(esp_wifi_start());
-        // 11 dBm вместо 20 и 20 МГц: панель рядом с роутером, пик по питанию заметно ниже.
-        esp_err_t txp = esp_wifi_set_max_tx_power(44);
+        // 5 dBm вместо 20 и 20 МГц: панель рядом с роутером, пик по питанию заметно ниже.
+        esp_err_t txp = esp_wifi_set_max_tx_power(WIFI_TX_QDBM);
         if (txp != ESP_OK) {
             ESP_LOGW(TAG, "max tx power: %s", esp_err_to_name(txp));
         }
@@ -1452,7 +1455,7 @@ void ota_mode_run(void)
     lv_obj_invalidate(s_ctx->scr);
     lvgl_port_unlock();
 
-    display_set_backlight(0); // пока WiFi не поднялся, подсветка не ест 5 В вместе с его пиком
+    display_backlight_off(); // пока WiFi не поднялся, подсветка не ест 5 В вместе с его пиком
     uart_start();
     wifi_start(s_ctx);
     http_start();
@@ -1568,7 +1571,7 @@ void agent_mode_run(void)
     lv_obj_invalidate(s_ctx->scr);
     lvgl_port_unlock();
 
-    display_set_backlight(0); // пока WiFi не поднялся, подсветка не ест 5 В вместе с его пиком
+    display_backlight_off(); // пока WiFi не поднялся, подсветка не ест 5 В вместе с его пиком
     // UART1 уже настроен на те же пины и скорость, что нужны прошивке синта.
     ESP_ERROR_CHECK(link_start());
     link_set_log_cb(netlog_synth);

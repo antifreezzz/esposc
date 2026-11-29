@@ -39,6 +39,11 @@ void sys_cfg_agent_once_clear(void);
 int sys_cfg_mode_try(void);
 void sys_cfg_mode_try_set(int n);
 
+// Последняя причина сброса панели (esp_reset_reason): brownout виден после повторного включения,
+// когда кабель уже воткнут и лог читается.
+int sys_cfg_last_reset(void);
+void sys_cfg_last_reset_set(int reason);
+
 uint32_t sys_cfg_rev(void);
 
 // Проверяет и сбрасывает флаг RTC входа в WiFi OTA (срабатывает только после программного перезапуска).
