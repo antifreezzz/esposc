@@ -428,7 +428,10 @@ void um_draw(const pl_model_t *m, int page)
     md.decay = raw[7];
     md.phase = m->mod_phase[k];
     md.count = pl_mod_count(m, k);
-    memcpy(md.pt, m->mod_draw[k], sizeof md.pt);
+    if (memcmp(md.pt, m->mod_draw[k], sizeof md.pt) != 0) {
+        memcpy(md.pt, m->mod_draw[k], sizeof md.pt);
+        md.rev++;
+    }
 
     // По горизонтали - место в периоде с синта (PL_MOD_POS), не свой счётчик: точка идёт по кривой и при запусках,
     // и при синхронизации с клоком.
