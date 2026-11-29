@@ -59,7 +59,7 @@ typedef struct {
 
 int pl_proj_capture(pl_proj_blob_t *out, const pl_model_t *m);
 int pl_proj_valid(const pl_proj_blob_t *b);
-// Проект в нынешнем формате; старый PJ1\x01 поднимается на месте до PJ1\x02 (dseq пустой). 1 - годен.
+// Проект в нынешнем формате; PJ1\x01 и PJ1\x02 поднимаются на месте до PJ1\x03 (dseq и формы MOD - пустые). 1 - годен.
 int pl_proj_unpack(pl_proj_blob_t *b);
 // Где у прежних PJ1\x01 и PJ1\x02 лежал crc32: v1 кончается там, где начинается dseq, v2 - где mod_draw.
 #define PL_PROJ_V1_CRC_OFF (((offsetof(pl_proj_blob_t, mod_draw) + 3u) / 4u) * 4u)
