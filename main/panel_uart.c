@@ -10,6 +10,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "panel_log.h"
+#include "pl_log.h"
 #include "synth_ota.h"
 
 #define PORT UART_NUM_1
@@ -286,6 +288,22 @@ static void send(uint8_t type, const void *p, size_t n)
     uint8_t f[PL_FRAME_MAX];
     size_t len = pl_encode(type, p, n, f);
     uart_write_bytes(PORT, f, len);
+}
+
+// Логи копятся в PSRAM (panel_log); панель получает их кусками по 127 байт.
+// Не больше четырех кадров за проход, чтобы не задерживать снимок и ручки.
+static void send_logs(void)
+{
+    uint8_t text[PL_LOG_TEXT_MAX];
+    uint8_t payload[PL_LOG_CHUNK];
+    for (int i = 0; i < 4; i++) {
+        size_t n = panel_log_read(text, sizeof text);
+        if (n == 0) {
+            return;
+        }
+        pl_log_pack((const char *)text, n, payload);
+        send(PL_LOG, payload, sizeof payload);
+    }
 }
 
 static void send_sys_info(void)
@@ -741,6 +759,7 @@ static void link_task(void *arg)
             pl_knob_t k = {ev.page, ev.enc, ev.value, ev.src, ev.bsp_pos, ev.held};
             send(PL_KNOB, &k, sizeof k);
         }
+        send_logs();
     }
 }
 

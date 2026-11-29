@@ -17,6 +17,7 @@
 #include "freertos/task.h"
 #include "midi_in.h"
 #include "nvs.h"
+#include "panel_log.h"
 #include "panel_uart.h"
 #include "pl_load.h"
 #include "samples_part.h"
@@ -1026,6 +1027,7 @@ void app_main(void)
     if (synth_ota_check_and_run()) {
         return;
     }
+    panel_log_start();
     s_ota_pending = (uint8_t)synth_ota_is_pending();
     ESP_ERROR_CHECK(store_start());
     boot_count();
