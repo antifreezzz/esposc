@@ -25,6 +25,8 @@ typedef struct acid_plaits acid_plaits_t;
 
 // Выделяет память (один раз при старте, не из рендера) и инициализирует голос.
 acid_plaits_t *acid_plaits_create(void);
+// Только для тестов: голос на памяти, залитой байтом fill, как куча после перезагрузки.
+acid_plaits_t *acid_plaits_test_create_dirty(int fill);
 void acid_plaits_init(acid_plaits_t *p);
 // Страница user data для модели WAVETABLE (13): 64 байта карты и 15 интегрированных волн.
 // NULL - встроенный банк Plaits. Общая на все голоса; после смены страницы позвать reload.

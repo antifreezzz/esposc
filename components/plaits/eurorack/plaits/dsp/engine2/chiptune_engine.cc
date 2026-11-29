@@ -37,7 +37,9 @@ using namespace stmlib;
 
 void ChiptuneEngine::Init(BufferAllocator* allocator) {
   bass_.Init();
-  for (int i = 0; i < kChordNumNotes; ++i) {
+  // acid: голосов kChordNumVoices (на один больше числа нот), и в неаккордовом режиме звучат все.
+  // В прошивке движки статические, и лишний голос молчал нулями; у нас он из кучи и уводил фазу.
+  for (int i = 0; i < kChordNumVoices; ++i) {
     voice_[i].Init();
   }
   

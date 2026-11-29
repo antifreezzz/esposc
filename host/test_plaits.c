@@ -4,6 +4,9 @@
 #include "test.h"
 
 #include <math.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #define BLK ACID_PLAITS_BLOCK
 
@@ -145,6 +148,50 @@ TEST(test_plaits_dx7_retrigger_smooth)
     CHECK(worst < 0.1f);
 }
 
+// Дрон: chiptune играет все пять kChordNumVoices, а движок инициализирует только четыре ноты.
+// В прошивке Plaits движки лежат статикой (нули), у нас голос из кучи: неинициализированный пятый голос
+// уводил фазу в бесконечность и рендер зависал. Голос с мусорной памятью обязан звучать как обычный.
+static void chiptune_drone_child(void)
+{
+    acid_plaits_t *dirty = acid_plaits_test_create_dirty(0x5a);
+    acid_plaits_t *clean = acid_plaits_create();
+    static float other[48000];
+    acid_plaits_params_t pp = params(7); // CHIP
+    pp.sustained = 1;
+    pp.trigger = 1;
+    for (int i = 0; i < 48000; i += BLK) {
+        acid_plaits_render(dirty, &pp, buf + i, BLK);
+        acid_plaits_render(clean, &pp, other + i, BLK);
+    }
+    if (!all_finite(buf, 48000)) {
+        _exit(2);
+    }
+    if (memcmp(buf, other, sizeof other) != 0) {
+        _exit(3);
+    }
+    _exit(0);
+}
+
+TEST(test_plaits_chiptune_drone_finite)
+{
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (pid < 0) {
+        return;
+    }
+    if (pid == 0) {
+        alarm(5); // зависший рендер убьёт SIGALRM, тест увидит сигнал
+        chiptune_drone_child();
+    }
+    int st = 0;
+    CHECK(waitpid(pid, &st, 0) == pid);
+    if (!(WIFEXITED(st) && WEXITSTATUS(st) == 0)) {
+        printf("    chiptune drone child: signal %d, exit %d\n", WIFSIGNALED(st) ? WTERMSIG(st) : 0,
+               WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+    }
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+}
+
 TEST(test_plaits_output_is_float)
 {
     // Модуль Plaits резал выход в 16 бит под свой ЦАП. У нас дальше float и перегруз: сетка 1/32768 - лишний
@@ -229,6 +276,7 @@ int main(void)
     p = acid_plaits_create();
     RUN(test_plaits_all_models_sound);
     RUN(test_plaits_pitch);
+    RUN(test_plaits_chiptune_drone_finite);
     RUN(test_plaits_output_is_float);
     RUN(test_plaits_draw_user_data);
     RUN(test_plaits_fast_math_matches_division);

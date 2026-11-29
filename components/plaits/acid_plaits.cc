@@ -2,6 +2,7 @@
 #include "acid_plaits.h"
 
 #include <new>
+#include <string.h>
 
 #include "plaits/dsp/voice.h"
 #include "plaits/user_data.h"
@@ -15,13 +16,29 @@ struct acid_plaits {
     char ram[16384]; // общий буфер движков, как в прошивке Plaits
 };
 
+// В прошивке Plaits движки лежат статикой: всё, что Init не заполняет, молчит нулями. У нас голос из кучи,
+// и неинициализированное поле движка (chiptune не инициализирует пятый голос аккорда) давало мусор в фазах
+// осцилляторов и вечное зависание рендера. Зануляем до конструктора: vtable ставят сами конструкторы.
+static acid_plaits_t *create_with_fill(int fill)
+{
+    void *mem = ::operator new(sizeof(acid_plaits_t), std::nothrow);
+    if (!mem) {
+        return NULL;
+    }
+    memset(mem, fill, sizeof(acid_plaits_t));
+    acid_plaits_t *p = new (mem) acid_plaits_t;
+    acid_plaits_init(p);
+    return p;
+}
+
 extern "C" acid_plaits_t *acid_plaits_create(void)
 {
-    acid_plaits_t *p = new (std::nothrow) acid_plaits_t;
-    if (p) {
-        acid_plaits_init(p);
-    }
-    return p;
+    return create_with_fill(0);
+}
+
+extern "C" acid_plaits_t *acid_plaits_test_create_dirty(int fill)
+{
+    return create_with_fill(fill & 0xff);
 }
 
 extern "C" void acid_plaits_init(acid_plaits_t *p)
