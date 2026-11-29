@@ -42,7 +42,8 @@ _Static_assert(ACID_SEQ_REST == PL_SEQ_REST && ACID_SEQ_DEG == PL_SEQ_DEG && ACI
                "step sequencer byte format shared by synth and panel");
 _Static_assert(ACID_PAGE_MOD1 == PL_PAGE_MOD1 && ACID_BSP_MOD_FIRST == PL_BSP_MOD_FIRST &&
                    ACID_MODS == PL_MOD_PAGES && ACID_MOD_TARGETS == PL_MOD_TARGETS && ACID_MOD_NONE == PL_NONE &&
-                   ACID_SHAPE_ENV == PL_MOD_SHAPE_ENV,
+                   ACID_SHAPE_ENV == PL_MOD_SHAPE_ENV && ACID_DRAW_POINTS == PL_WAVE_POINTS &&
+                   ACID_DRAW_SLOTS == PL_WAVE_SLOTS,
                "modulator numbers shared by synth and panel");
 _Static_assert((int)PL_ROUTES == (int)ACID_ROUTES, "routes");
 _Static_assert(ACID_DSEQ_DRUMS == PL_DSEQ_DRUMS && ACID_DSEQ_PATS == PL_DSEQ_PATS &&
