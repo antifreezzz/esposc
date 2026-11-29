@@ -311,6 +311,12 @@ TEST(test_proj_blob_roundtrip_and_init)
     CHECK(dst.dseq.pat[3][7][2] == pl_dseq_make_step(PL_DSEQ_ACCENT, 1, 2));
     CHECK(dst.dseq.cell[4][5] == 3 && dst.dseq.rep[4] == 2 && dst.dseq.run == 1 && dst.dseq.edit == 3);
 
+    // Снимок загруженного проекта совпадает с сохранённым: иначе pstore_proj_dirty считал бы слот
+    // изменённым сразу после загрузки и предлагал SAVE FIRST на каждый тап.
+    static pl_proj_blob_t again;
+    CHECK(pl_proj_capture(&again, &dst));
+    CHECK(again.crc32 == blob.crc32);
+
     pl_proj_init_model(&dst);
     CHECK(dst.have);
     CHECK(dst.raw[PL_PAGE_LAYER1][1] == PL_LAYER_OFF);
