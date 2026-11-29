@@ -3,6 +3,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_random.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -49,19 +50,54 @@ uint32_t petri_task_frames(void)
     return s_frames;
 }
 
+// Одна сетка u (18,4 КБ) берётся до буферов экрана: после них во внутренней RAM не остаётся
+// двух кусков по 18,4 КБ (largest 31,7 КБ). Вторая сетка, struct и dk выделяются при первом PETRI.
+static int16_t *s_res_u;
+
+int petri_task_reserve(void)
+{
+    if (s_res_u) {
+        return 1;
+    }
+    const uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    const size_t nn = PETRI_N * PETRI_N;
+    int16_t *u = heap_caps_malloc(nn * 2, caps);
+    if (!u) {
+        ESP_LOGE(TAG, "no internal RAM to reserve the dish grid");
+        return 0;
+    }
+    s_res_u = u;
+    ESP_LOGI(TAG, "dish grid reserved; internal free %u, largest %u",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    return 1;
+}
+
+// Только до старта задачи (аварийный вход в OTA на загрузке): после старта сетка принадлежит чашке.
+void petri_task_release(void)
+{
+    heap_caps_free(s_res_u);
+    s_res_u = NULL;
+}
+
 static petri_t *alloc_dish(void)
 {
     const uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
     const size_t nn = PETRI_N * PETRI_N;
-    petri_t *p = heap_caps_malloc(sizeof *p, caps);
-    int16_t *u = heap_caps_malloc(nn * 2, caps), *v = heap_caps_malloc(nn * 2, caps);
+    // Сначала большой кусок (сетка v), потом мелкие: иначе мелкие разбирают единственный блок 31,7 КБ.
+    int16_t *v = heap_caps_malloc(nn * 2, caps);
     int8_t *dk = heap_caps_malloc(nn, caps);
+    petri_t *p = heap_caps_malloc(sizeof *p, caps);
+    int16_t *u = s_res_u ? s_res_u : heap_caps_malloc(nn * 2, caps);
     if (!(p && u && v && dk)) {
-        ESP_LOGE(TAG, "no internal RAM for the dish");
+        ESP_LOGE(TAG, "no internal RAM for the dish: p %p u %p v %p dk %p", (void *)p, (void *)u, (void *)v,
+                 (void *)dk);
         heap_caps_free(p);
-        heap_caps_free(u);
         heap_caps_free(v);
         heap_caps_free(dk);
+        if (!s_res_u) {
+            heap_caps_free(u);
+        }
         return NULL;
     }
     petri_bind(p, u, v, dk);
@@ -109,7 +145,19 @@ static void task(void *arg)
         while (xQueueReceive(s_drops, &d, 0) == pdTRUE) {
             petri_drop(p, d.x, d.y, DROP_R);
         }
+        int64_t ft0 = esp_timer_get_time();
         petri_frame(p, knobs.steps);
+        int64_t fdt = esp_timer_get_time() - ft0;
+        static int64_t ft_sum, ft_max;
+        static int ft_n;
+        ft_sum += fdt;
+        ft_max = fdt > ft_max ? fdt : ft_max;
+        if (++ft_n >= 200) {
+            ESP_LOGI(TAG, "petri 10 s: frame mean %lld worst %lld us; steps %d; internal free %u, largest %u",
+                     ft_sum / ft_n, ft_max, knobs.steps, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+            ft_sum = ft_max = ft_n = 0;
+        }
         petri_capture(p, tab, mods);
         pl_petri_split(tab, mods, p->jumps, seq++, out, len);
         link_petri(out, len);

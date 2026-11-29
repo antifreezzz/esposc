@@ -102,6 +102,13 @@ void app_main(void)
         }
     }
 
+    // Сетки чашки - до буферов экрана: после UI во внутренней RAM уже нет двух кусков по 18,4 КБ.
+    // В OTA/AGENT не резервируем: там внутренняя RAM нужна WiFi.
+#ifndef PETRI_BENCH
+    if (!want_ota && !want_agent) {
+        petri_task_reserve();
+    }
+#endif
     ESP_ERROR_CHECK(display_start());
     if (want_ota || want_agent) {
         display_backlight_off(); // WiFi-режим: пока не поднялся, подсветка не ест 5 В
@@ -127,6 +134,7 @@ void app_main(void)
     }
 #endif
     if (ota_boot_hold_check()) {
+        petri_task_release(); // палец на старте: OTA нужна внутренняя RAM, чашка подождёт
         ota_mode_run();
         return;
     }
