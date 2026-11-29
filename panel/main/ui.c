@@ -2380,6 +2380,10 @@ static void proj_tile(int slot, int hold, const pl_model_t *m, uint32_t ms)
         u.proj_dlg = PL_PROJ_DLG_LOAD;
     } else if (act == PL_PROJ_ACT_ASK_SAVE_FIRST) {
         u.proj_dlg = PL_PROJ_DLG_SAVE_FIRST;
+    } else if (is_cur) {
+        char b[24];
+        snprintf(b, sizeof b, "CURRENT P%02u", (unsigned)(slot & 15) + 1);
+        ovl_msg_set(b, 1, ms);
     } else if (!used) {
         ovl_msg_set("EMPTY SLOT", 0, ms);
     }
