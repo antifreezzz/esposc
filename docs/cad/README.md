@@ -41,3 +41,8 @@ python docs/cad/export_print.py --source /path/to/output --out /path/to/output/p
 ```
 
 Параметр `--insert blank` создаёт оба варианта с глухой вставкой. Генератор проверяет замкнутость деталей, контакт лапок и прижимов, пересечения в сборке и зазор под H1.
+
+## Другие версии
+
+- [openscad](openscad/README.md) - параметрический каркас v1 в OpenSCAD: главный файл `esposc_frame.scad`, детали в `parts/`, готовые STL в `stl/`, превью в `previews/`.
+- [esposc_parametric.py](esposc_parametric.py) - генератор параметрического документа FreeCAD: лист параметров `PARAMS` и тела печатных деталей в одном `.FCStd`, документ остаётся источником правды.
