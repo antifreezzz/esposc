@@ -63,6 +63,14 @@ inline void FLASH_ProgramWord(uint32_t address, uint32_t word) {
 
 namespace plaits {
 
+#ifdef TEST
+// Страница рисуемых форм для WAVETABLE (движок 13). Ставит acid_plaits_set_user_data.
+inline const uint8_t*& user_data_page() {
+  static const uint8_t* p = NULL;
+  return p;
+}
+#endif
+
 class UserData {
  public:
   enum {
@@ -75,7 +83,7 @@ class UserData {
 
 #ifdef TEST  
   inline const uint8_t* ptr(int slot) const {
-    return NULL;
+    return slot == 13 ? user_data_page() : NULL;
   }
 #else
   inline const uint8_t* ptr(int slot) const {

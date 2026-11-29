@@ -1,3 +1,5 @@
+#include "acid_draw.h"
+#include "acid_draw_page.h"
 #include "acid_plaits.h"
 #include "test.h"
 
@@ -170,6 +172,42 @@ TEST(test_plaits_output_is_float)
     CHECK(tail < 0.5f / 32768.0f);
 }
 
+TEST(test_plaits_draw_user_data)
+{
+    static _Alignas(4) uint8_t page[ACID_DRAW_PAGE_SIZE];
+    acid_draw_t d;
+    acid_draw_init(&d);
+    acid_draw_page_build(&d, page);
+
+    // Встроенный WAVETABLE - эталон уровня.
+    acid_plaits_set_user_data(NULL);
+    acid_plaits_init(p);
+    acid_plaits_params_t pp = params(13);
+    render(&pp, buf, 48000 * 2);
+    float ref = rms(buf, 48000 * 2);
+    CHECK(ref > 0.005f);
+
+    acid_plaits_set_user_data(page);
+    acid_plaits_init(p);
+    render(&pp, buf, 48000 * 2);
+    CHECK(all_finite(buf, 48000 * 2));
+    float r = rms(buf, 48000 * 2);
+    if (!(r > ref * 0.25f && r < ref * 4.0f)) {
+        printf("    draw rms %f, builtin %f\n", r, ref);
+    }
+    CHECK(r > ref * 0.25f && r < ref * 4.0f);
+    double hz = sine_hz(buf, 48000 * 2);
+    double want = 440.0 * pow(2.0, (45.0 - 69.0) / 12.0);
+    double cents = 1200.0 * log2(hz / want);
+    if (!(fabs(cents) < 2.0)) {
+        printf("    draw pitch %.2f Hz, want %.2f, %+.2f cents\n", hz, want, cents);
+    }
+    CHECK(fabs(cents) < 2.0);
+
+    acid_plaits_set_user_data(NULL);
+    acid_plaits_init(p);
+}
+
 TEST(test_plaits_fast_math_matches_division)
 {
     // Плата делит float программно, корень - тоже вызов: в посэмпловых циклах Plaits стоят замены на умножениях.
@@ -192,6 +230,7 @@ int main(void)
     RUN(test_plaits_all_models_sound);
     RUN(test_plaits_pitch);
     RUN(test_plaits_output_is_float);
+    RUN(test_plaits_draw_user_data);
     RUN(test_plaits_fast_math_matches_division);
     RUN(test_plaits_gate_off_silences);
     RUN(test_plaits_dx7_retrigger_smooth);

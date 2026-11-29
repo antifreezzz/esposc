@@ -1,5 +1,7 @@
 #pragma once
 // C-обёртка голоса Plaits (Mutable Instruments, MIT): модель, ручки, гейт.
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -24,6 +26,10 @@ typedef struct acid_plaits acid_plaits_t;
 // Выделяет память (один раз при старте, не из рендера) и инициализирует голос.
 acid_plaits_t *acid_plaits_create(void);
 void acid_plaits_init(acid_plaits_t *p);
+// Страница user data для модели WAVETABLE (13): 64 байта карты и 15 интегрированных волн.
+// NULL - встроенный банк Plaits. Общая на все голоса; после смены страницы позвать reload.
+void acid_plaits_set_user_data(const uint8_t *page);
+void acid_plaits_reload_user_data(acid_plaits_t *p);
 // n == ACID_PLAITS_BLOCK, выход примерно -1..1.
 void acid_plaits_render(acid_plaits_t *p, const acid_plaits_params_t *pp, float *out, int n);
 

@@ -4,6 +4,7 @@
 #include <new>
 
 #include "plaits/dsp/voice.h"
+#include "plaits/user_data.h"
 
 // Plaits считает высоту от частоты кодека своего железа (kCorrectedSampleRate 47872.34 Гц), мы играем на
 // честных 48000: без поправки все его модели на 4.6 цента выше 303 и PETRI. 12 * log2(48000 / 47872.34).
@@ -27,6 +28,18 @@ extern "C" void acid_plaits_init(acid_plaits_t *p)
 {
     stmlib::BufferAllocator alloc(p->ram, sizeof p->ram);
     p->voice.Init(&alloc);
+}
+
+extern "C" void acid_plaits_set_user_data(const uint8_t *page)
+{
+    plaits::user_data_page() = page;
+}
+
+extern "C" void acid_plaits_reload_user_data(acid_plaits_t *p)
+{
+    if (p) {
+        p->voice.ReloadUserData();
+    }
 }
 
 extern "C" void acid_plaits_render(acid_plaits_t *p, const acid_plaits_params_t *pp, float *out, int n)

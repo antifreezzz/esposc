@@ -25,6 +25,9 @@
 - `plaits/dsp/voice.*`, `fx/low_pass_gate.h`: `Voice::Render` отдаёт float -1..1 (`ProcessFloat`), без 16-битной сетки
   под ЦАП модуля.
 - `resonator.h`: `ResonatorSvf::Process` собран без превращения копий состояния в вызовы `memcpy`.
+- `plaits/user_data.h`: в `TEST` вместо пустого указателя отдаёт страницу рисуемых форм для движка 13
+  (`acid_plaits_set_user_data`, `acid_plaits_reload_user_data`). Формат - штатный: 64 байта карты и 15 волн
+  по 132 `int16`; строит `components/acid/acid_draw_page.c`.
 
 `acid_plaits.cc` - C-обёртка (строй: нота сдвинута на -0.0461 полутона, Plaits считает высоту от 47872.34 Гц своего
 кодека, а играем на 48000): гейт ведёт LPG через level, триггер запускает внутреннюю огибающую.

@@ -241,7 +241,7 @@ int pl_proj_capture(pl_proj_blob_t *out, const pl_model_t *m)
 
 int pl_proj_valid(const pl_proj_blob_t *b)
 {
-    if (!b || memcmp(b->magic, PJ_MAGIC, sizeof PJ_MAGIC) != 0 || b->used != 1) {
+    if (!b || memcmp(b->magic, PJ_MAGIC, sizeof PJ_MAGIC) != 0 || b->used != 1 || b->mod_draw_used > 1) {
         return 0;
     }
     return pl_crc32(b, offsetof(pl_proj_blob_t, crc32)) == b->crc32;

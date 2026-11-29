@@ -95,5 +95,6 @@ float pl_wave_value(const uint8_t pt[PL_WAVE_POINTS], float phase)
     float f = x - (float)i;
     int a = pt[i & (PL_WAVE_POINTS - 1)];
     int b = pt[(i + 1) & (PL_WAVE_POINTS - 1)];
-    return ((float)a + ((float)b - (float)a) * f - 128.0f) * (1.0f / 127.0f);
+    float v = ((float)a + ((float)b - (float)a) * f - 128.0f) * (1.0f / 127.0f);
+    return v < -1.0f ? -1.0f : v > 1.0f ? 1.0f : v;
 }

@@ -35,6 +35,17 @@ TEST(test_model_raw)
     CHECK(pl_model_raw(&m, PL_PAGE_MIX_DRUMS) == NULL && pl_model_raw(&m, PL_PAGE_MOD1 + 6) == NULL && pl_model_raw(&m, -1) == NULL);
 }
 
+TEST(test_draw_shape_label_dot)
+{
+    setup();
+    m.mod_knob[0][1] = PL_MOD_SHAPE_DRAW;
+    pl_cell_t c;
+    pl_view_cell(&m, PL_PAGE_MOD1, 1, &c);
+    CHECK(c.label && !strcmp(c.label, "SHAPE") && !strcmp(c.text, "DRAW") && c.v == PL_MOD_SHAPE_DRAW);
+    CHECK(pl_mod_dot(PL_MOD_SHAPE_DRAW, 90, 77, 20, 40) == 77);
+    CHECK(pl_mod_dot(PL_MOD_SHAPE_DRAW, -90, 300, 20, 40) == 255);
+}
+
 TEST(test_view_cell_mod_page)
 {
     setup();
@@ -199,9 +210,31 @@ TEST(test_edit_mod_needs_frame_and_back)
     CHECK(e.state == PL_EDIT_SLOTS);
 }
 
+TEST(test_wave_edit_model)
+{
+    setup();
+    uint8_t pt[PL_WAVE_POINTS];
+    for (int i = 0; i < PL_WAVE_POINTS; i++) {
+        pt[i] = (uint8_t)i;
+    }
+    CHECK(!m.mod_draw_used);
+    CHECK(pl_model_wave_point(&m, 2, 5, 200));
+    CHECK(m.mod_draw[2][5] == 200 && m.mod_draw_used && (m.mod_draw_have & (1 << 2)));
+    CHECK(pl_model_wave_set(&m, 1, pt, 1));
+    CHECK(m.mod_draw_used && m.mod_draw[1][127] == 127);
+    CHECK(!pl_model_wave_point(&m, PL_MOD_PAGES, 0, 0));
+    CHECK(!pl_model_wave_point(&m, 0, PL_WAVE_POINTS, 0));
+    CHECK(!pl_model_wave_set(&m, 0, NULL, 1));
+    pl_model_t cold;
+    pl_model_init(&cold);
+    CHECK(!pl_model_wave_point(&cold, 0, 0, 0) && !pl_model_wave_set(&cold, 0, pt, 1));
+}
+
 int main(void)
 {
     RUN(test_model_raw);
+    RUN(test_draw_shape_label_dot);
+    RUN(test_wave_edit_model);
     RUN(test_view_cell_mod_page);
     RUN(test_view_cell_eff);
     RUN(test_pickable_pages);

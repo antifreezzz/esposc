@@ -1,5 +1,6 @@
 // Свои формы модуляторов: пресеты, правка, сглаживание, нормализация, blob.
 #include "acid_draw.h"
+#include "acid_draw_page.h"
 #include "test.h"
 
 #include <string.h>
@@ -119,6 +120,40 @@ TEST(test_blob)
     CHECK(!acid_draw_import(&e, bad, sizeof bad));
 }
 
+TEST(test_wavetable_page)
+{
+    acid_draw_init(&d);
+    _Alignas(4) static uint8_t page[ACID_DRAW_PAGE_SIZE];
+    acid_draw_page_build(&d, page);
+    for (int y = 0; y < 8; y++) {
+        for (int x = 0; x < 8; x++) {
+            int k = (y < 4 ? 0 : 8) + (x < 7 ? x : 6);
+            CHECK(page[y * 8 + x] == 192 + k);
+        }
+    }
+    const int16_t *tab = (const int16_t *)(page + 64);
+    for (int k = 0; k < ACID_DRAW_PAGE_WAVES; k++) {
+        int nz = 0;
+        for (int i = 0; i < 128; i++) {
+            CHECK(tab[k * 132 + i] >= -32768 && tab[k * 132 + i] <= 32767);
+            nz += tab[k * 132 + i] != 0;
+        }
+        CHECK(nz > 32);
+        for (int i = 0; i < 4; i++) {
+            CHECK(tab[k * 132 + 128 + i] == tab[k * 132 + i]);
+        }
+    }
+    // Тишина даёт тишину, а не мусор.
+    acid_draw_clear(&d, 0);
+    for (int s = 1; s < ACID_DRAW_SLOTS; s++) {
+        acid_draw_clear(&d, s);
+    }
+    acid_draw_page_build(&d, page);
+    for (int i = 0; i < 15 * 132; i++) {
+        CHECK(tab[i] == 0);
+    }
+}
+
 int main(void)
 {
     RUN(test_init_presets);
@@ -126,5 +161,6 @@ int main(void)
     RUN(test_put_and_set);
     RUN(test_clear_preset_smooth_normalize);
     RUN(test_blob);
+    RUN(test_wavetable_page);
     TEST_MAIN_END();
 }

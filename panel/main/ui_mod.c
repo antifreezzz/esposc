@@ -377,9 +377,11 @@ int um_input(pl_model_t *m, int page, int down, int x, int y, int x0, int y0, in
         return 0;
     }
     if (!md.edit) {
-        if (tap && in_wave(x0, y0) && !um_targets_at(x0, y0)) {
-            ed_open(m, page);
-            return 1;
+        if (in_wave(x0, y0) && !um_targets_at(x0, y0)) {
+            if (tap) {
+                ed_open(m, page);
+            }
+            return 1; // полоска формы не отдаёт касание карточкам под ней
         }
         return 0;
     }

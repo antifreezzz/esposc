@@ -5,6 +5,7 @@
 #include "acid.h"
 #include "acid_demo.h"
 #include "acid_draw.h"
+#include "acid_draw_page.h"
 #include "acid_link.h"
 #include "acid_prof.h"
 #include "acid_scene.h"
@@ -87,8 +88,24 @@ static acid_custom_t s_custom;   // свои страницы: пережива�
 static acid_mod_t s_mod;         // модуляторы: так же, во flash (STORE_MOD)
 static acid_draw_t s_draw;       // свои формы MOD1..4: во flash (STORE_DRAW)
 static int s_draw_save;          // правили форму: записать в тишине
+static uint8_t s_draw_page[ACID_DRAW_PAGE_SIZE] __attribute__((aligned(4))); // user data для WAVETABLE
 static acid_scene_t s_scene;     // сцены: так же
 static const acid_bank_t *s_bank; // тарелки из флэша, NULL - молчат
+
+// Страница user data WAVETABLE из четырёх форм MOD1..4. Звать в фазе событий: рендер обоих ядер стоит.
+static void draw_page_apply(void)
+{
+    if (s_draw.used) {
+        acid_draw_page_build(&s_draw, s_draw_page);
+        acid_plaits_set_user_data(s_draw_page);
+    } else {
+        acid_plaits_set_user_data(NULL); // чистая прошивка: встроенный банк, демо бит в бит
+    }
+    for (int k = 0; k < ACID_SLOTS; k++) {
+        acid_plaits_reload_user_data(s_synth.slot[k].plaits);
+        acid_plaits_reload_user_data(s_synth.layer[k].plaits);
+    }
+}
 
 // Ядро 0 на каждый кусок c: тарелки и перкуссия куска c (ядро 1 тем временем считает синт 1 и ударку c),
 // затем синт 2 и оба слоя на кусок вперёд (c + 1, пока ядро 1 сводит c). События MIDI до синта 2 и слоёв доходят на кусок
@@ -201,6 +218,7 @@ static void reset_project_state(void)
     acid_dseq_init(&s_dseq);
     acid_draw_init(&s_draw);
     s_draw_save = 1;
+    draw_page_apply();
     acid_mod_init(&s_mod, (float)CHUNK / (float)SR);
     acid_mod_use_draw(&s_mod, &s_draw);
     pl_grids_user_init(s_gpat);
@@ -364,10 +382,15 @@ static void grids_frames(void)
 static void draw_frames(void)
 {
     pl_wave_frame_t f;
+    int got = 0;
     while (panel_uart_receive_wave(&f)) {
         if (f.slot < ACID_DRAW_SLOTS && f.used <= 1) {
             s_draw_save |= acid_draw_set(&s_draw, f.slot, f.pt, f.used);
+            got = 1;
         }
+    }
+    if (got) {
+        draw_page_apply();
     }
 }
 
@@ -639,6 +662,7 @@ static void load_user_data(void)
         acid_draw_import(&s_draw, s_wblob, sizeof s_wblob)) {
         ESP_LOGI(TAG, "draw shapes restored");
     }
+    draw_page_apply();
     acid_mod_init(&s_mod, (float)CHUNK / (float)SR);
     acid_mod_use_draw(&s_mod, &s_draw);
     if (store_load(STORE_MOD, s_mblob, sizeof s_mblob) == ACID_MOD_BLOB &&
