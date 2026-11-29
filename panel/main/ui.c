@@ -2562,7 +2562,11 @@ static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap
                         snprintf(b, sizeof b, "SAVED U%02u", (unsigned)(slot & 15) + 1);
                         ovl_msg_set(b, 1, ms);
                     }
-                } else if (pstore_patch_used(slot)) {
+                } else if (!pstore_patch_used(slot)) {
+                    ovl_msg_set("EMPTY SLOT", 0, ms);
+                } else if (!m || !pl_model_linked(m, ms)) {
+                    ovl_msg_set("NO SYNTH LINK", 0, ms);
+                } else {
                     pl_patch_t pt;
                     if (pstore_patch_load(slot, &pt) && pl_patch_apply_model(m, &pt, u.patch_voice)) {
                         int sp = u.patch_voice < 2 ? PL_PAGE_SYNTH1 + u.patch_voice : PL_PAGE_LAYER1 + (u.patch_voice - 2);
@@ -2577,8 +2581,6 @@ static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap
                         }
                         u.overlay = OVL_NONE;
                     }
-                } else {
-                    ovl_msg_set("EMPTY SLOT", 0, ms);
                 }
             }
         }
@@ -2605,16 +2607,16 @@ static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap
                         snprintf(b, sizeof b, "SAVED K%02u", (unsigned)(slot & 15) + 1);
                         ovl_msg_set(b, 1, ms);
                     }
-                } else if (pstore_kit_used(slot)) {
+                } else if (!pstore_kit_used(slot)) {
+                    ovl_msg_set("EMPTY SLOT", 0, ms);
+                } else if (!m || !pl_model_linked(m, ms)) {
+                    ovl_msg_set("NO SYNTH LINK", 0, ms);
+                } else {
                     pl_kit_t kt;
                     if (pstore_kit_load(slot, &kt) && pl_kit_apply_model(m, &kt)) {
-                        if (pl_model_linked(m, ms)) {
-                            pl_kit_sync_start(&u.ksync, &kt);
-                        }
+                        pl_kit_sync_start(&u.ksync, &kt);
                         u.overlay = OVL_NONE;
                     }
-                } else {
-                    ovl_msg_set("EMPTY SLOT", 0, ms);
                 }
             }
         }
