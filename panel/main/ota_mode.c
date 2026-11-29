@@ -1577,6 +1577,7 @@ void agent_mode_run(void)
         if (!ota_confirmed && ms >= 2000) {
             ota_confirmed = 1;
             sys_ota_mark_valid();
+            s_ctx->panel_pending = sys_ota_pending();
         }
         if (s_link_model && !s_link_paused) {
             link_poll(s_link_model, ms);

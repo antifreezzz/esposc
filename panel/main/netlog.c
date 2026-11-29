@@ -138,6 +138,7 @@ static void server_task(void *arg)
         setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
         int one = 1;
         setsockopt(c, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+        setsockopt(c, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof one);
         ESP_LOGI(TAG, "log client connected");
 
         uint8_t buf[SEND_CHUNK];
