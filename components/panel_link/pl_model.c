@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include "pl_wave.h"
+
 #include "pl_labels.h"
 #include "pl_mix.h"
 
@@ -28,7 +30,7 @@ void pl_model_init(pl_model_t *m)
     memset(m->dseq.rep, 1, sizeof m->dseq.rep);
     m->layer_route[0] = 0;
     m->layer_route[1] = 1;
-    memset(m->mod_draw, 128, sizeof m->mod_draw); // до снимка - ровная линия, настоящие формы придут с синта
+    pl_wave_init(m->mod_draw); // до снимка - пресеты, настоящие формы придут с синта
 }
 
 static int is_user(int page)
@@ -597,6 +599,17 @@ int pl_model_wave_set(pl_model_t *m, int mod, const uint8_t pt[PL_WAVE_POINTS], 
     if (used) {
         m->mod_draw_used = 1;
     }
+    return 1;
+}
+
+int pl_model_wave_point(pl_model_t *m, int mod, int idx, int v)
+{
+    if (!m->have || mod < 0 || mod >= PL_WAVE_SLOTS || idx < 0 || idx >= PL_WAVE_POINTS) {
+        return 0;
+    }
+    m->mod_draw[mod][idx] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+    m->mod_draw_have |= (uint8_t)(1u << mod);
+    m->mod_draw_used = 1;
     return 1;
 }
 

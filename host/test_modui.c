@@ -44,7 +44,7 @@ TEST(test_view_cell_mod_page)
     m.mod_held[1][4] = 1;
     pl_cell_t c;
     pl_view_cell(&m, PL_PAGE_MOD1 + 1, 1, &c);
-    CHECK(c.label && !strcmp(c.label, "SHAPE") && !strcmp(c.text, "TRI") && c.v == 1 && c.lo == 0 && c.hi == 7 && c.held == 0);
+    CHECK(c.label && !strcmp(c.label, "SHAPE") && !strcmp(c.text, "TRI") && c.v == 1 && c.lo == 0 && c.hi == 8 && c.held == 0);
     CHECK(c.color != 0 && c.src == NULL && c.eff == -1);
     pl_view_cell(&m, PL_PAGE_MOD1 + 1, 2, &c);
     CHECK(!strcmp(c.label, "RATE") && c.v == 100 && c.lo == 0 && c.hi == 127 && !c.bipolar);

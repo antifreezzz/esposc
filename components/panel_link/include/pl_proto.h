@@ -42,6 +42,7 @@
 // (форма PL_MOD_SHAPE_ENV) стадия: 0 молчит, 1 атака, 2 спад.
 #define PL_MOD_POS_LEN (2 * PL_MOD_PAGES)
 #define PL_MOD_SHAPE_ENV 7
+#define PL_MOD_SHAPE_DRAW 8
 #define PL_TARGETS 4
 #define PL_NONE 0xFF
 #define PL_TYPE_PETRI 25 // тип синта (энкодер 2 страниц 6-7): чашка Петри, у слоя не бывает

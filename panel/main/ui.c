@@ -2951,6 +2951,8 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
                 us_input(m, down, x, y, x0, y0, ms);
             } else if (xy_on()) {
                 uc_xy_input(m, u.page, ev, down, x, y, x0, y0, ms);
+            } else if (is_mod(u.page) && um_input(m, u.page, down, x, y, x0, y0, tap, ms)) {
+                // редактор формы MOD забрал касание
             } else if (is_mod(u.page) && tap && um_targets_at(x0, y0) && um_targets_at(x1, y1)) {
                 if (m->mod_have >> (u.page - PL_PAGE_MOD1) & 1) {
                     pl_edit_mod_start(&u.ed, u.page - PL_PAGE_MOD1);

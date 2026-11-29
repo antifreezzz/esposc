@@ -70,7 +70,7 @@ static const char *const SCALE[8] = {"CHROM", "MAJOR", "MINOR", "DORIAN", "PHRYG
 // Страница модулятора (энкодеры 2-13), порядок значений - как в acid_mod.h.
 static const char *const MOD[16] = {NULL,     "SHAPE",   "RATE",    "SYNC",    "TRIG",    "PROB",    "ATTACK", "DECAY",
                                     "AMOUNT", "DEPTH 1", "DEPTH 2", "DEPTH 3", "DEPTH 4", NULL,      NULL,     NULL};
-static const char *const MOD_SHAPE[8] = {"SIN", "TRI", "SAW", "RAMP", "SQR", "S&H", "DRIFT", "ENV"};
+static const char *const MOD_SHAPE[9] = {"SIN", "TRI", "SAW", "RAMP", "SQR", "S&H", "DRIFT", "ENV", "DRAW"};
 static const char *const MOD_SYNC[9] = {"FREE", "1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BARS", "4 BARS", "8 BARS"};
 static const char *const MOD_TRIG[14] = {"FREE", "V1 NOTE", "V2 NOTE", "V1 ACC", "V2 ACC", "KICK", "SNARE",
                                          "HAT",  "CLAP",    "PERC",    "BEAT",   "BAR",    "4 BARS", "STEP"};
@@ -185,7 +185,7 @@ static int list_of(int page, int enc, const uint8_t *raw, const char *const **wo
     }
     if (is_mod_page(page)) {
         if (enc == 1) {
-            *words = MOD_SHAPE, *hi = 7;
+            *words = MOD_SHAPE, *hi = 8;
         } else if (enc == 3) {
             *words = MOD_SYNC, *hi = 8;
         } else if (enc == 4) {

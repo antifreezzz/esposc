@@ -84,6 +84,9 @@ void um_build(lv_obj_t *grid);
 void um_show(int on);
 void um_draw(const pl_model_t *m, int page);
 int um_targets_at(int x, int y);
+// Ввод страницы MOD: тап по форме разворачивает редактор, в редакторе - рисование и кнопки.
+// 1 - касание забрал редактор, 0 - отдать карточкам.
+int um_input(pl_model_t *m, int page, int down, int x, int y, int x0, int y0, int tap, uint32_t ms);
 
 // ui_petri.c: экран чашки Петри (сетка, орбита, жители; тап - капля). Ввод - без лока LVGL.
 void up_build(lv_obj_t *scr);

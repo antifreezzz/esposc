@@ -1,4 +1,5 @@
 #pragma once
+#include "acid_draw.h"
 #include "acid_dseq.h"
 #include "acid_link.h"
 #include "acid_scene.h"
@@ -21,6 +22,10 @@ esp_err_t panel_uart_start(const acid_synth_t *s, const acid_link_t *l, const ac
 int panel_uart_receive_seq(uint8_t *type, uint8_t p[PANEL_SEQ_MAX]);
 // Свои рисунки Grids [PL_GRIDS_USER] для кадров PL_GRIDS_PAT после PL_HELLO; звать до panel_uart_start.
 void panel_uart_use_grids(const pl_grids_pat_t *user);
+// Свои формы модуляторов для кадров PL_WAVE после PL_HELLO; звать до panel_uart_start.
+void panel_uart_use_draw(const acid_draw_t *d);
+// Кадр формы с панели (PL_WAVE): 1 если есть (без ожидания).
+int panel_uart_receive_wave(pl_wave_frame_t *out);
 // Кадр своих рисунков с панели (PL_GRIDS_PAT, PL_GRIDS_CELL): 1 если есть (без ожидания), нагрузка в p.
 #define PANEL_GRIDS_MAX sizeof(pl_grids_pat_frame_t)
 int panel_uart_receive_grids(uint8_t *type, uint8_t p[PANEL_GRIDS_MAX]);

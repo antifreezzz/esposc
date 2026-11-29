@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "acid_custom.h"
+#include "acid_draw.h"
 #include "acid_dseq.h"
 #include "acid_mod.h"
 #include "acid_scene.h"
@@ -18,7 +19,7 @@
 
 #define NS "acid"
 #define MAX3(a, b, c) ((a) > (b) ? ((a) > (c) ? (a) : (c)) : ((b) > (c) ? (b) : (c)))
-#define BLOB_MAX MAX3(MAX3(ACID_SYNTH_BLOB, ACID_CUSTOM_BLOB, ACID_SCENE_BLOB), MAX3(ACID_SEQ_BLOB, ACID_MOD_BLOB, PL_GRIDS_BLOB), MAX3(ACID_DSEQ_BLOB, 16, 0))
+#define BLOB_MAX MAX3(MAX3(ACID_SYNTH_BLOB, ACID_CUSTOM_BLOB, ACID_SCENE_BLOB), MAX3(ACID_SEQ_BLOB, ACID_MOD_BLOB, PL_GRIDS_BLOB), MAX3(ACID_DSEQ_BLOB, ACID_DRAW_BLOB, 16))
 
 static const char *TAG = "store";
 
@@ -38,6 +39,7 @@ static uint8_t s_buf_mod[ACID_MOD_BLOB];
 static uint8_t s_buf_mode[16];
 static uint8_t s_buf_grids[PL_GRIDS_BLOB];
 static uint8_t s_buf_dseq[ACID_DSEQ_BLOB];
+static uint8_t s_buf_draw[ACID_DRAW_BLOB];
 
 // Ключ без слота store_save молча не пишет: каждый ключ store.h - здесь.
 static slot_t s_slots[] = {
@@ -49,6 +51,7 @@ static slot_t s_slots[] = {
     {.key = STORE_MODE, .buf = s_buf_mode, .cap = sizeof s_buf_mode},
     {.key = STORE_GRIDS, .buf = s_buf_grids, .cap = sizeof s_buf_grids},
     {.key = STORE_DSEQ, .buf = s_buf_dseq, .cap = sizeof s_buf_dseq},
+    {.key = STORE_DRAW, .buf = s_buf_draw, .cap = sizeof s_buf_draw},
 };
 #define NSLOTS ((int)(sizeof s_slots / sizeof s_slots[0]))
 

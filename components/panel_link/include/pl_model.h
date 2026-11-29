@@ -105,6 +105,8 @@ int pl_model_grids_pat(pl_model_t *m, int slot, const pl_grids_pat_t *pat);
 int pl_model_layer_route(pl_model_t *m, int layer_idx, int route);
 // Своя форма модулятора: правка своей копии сразу, не дожидаясь синта. 0 - снимка ещё нет или вне границ.
 int pl_model_wave_set(pl_model_t *m, int mod, const uint8_t pt[PL_WAVE_POINTS], int used);
+// Одна точка формы: правка пользователя, включает user-банк. 0 - снимка нет или вне границ.
+int pl_model_wave_point(pl_model_t *m, int mod, int idx, int v);
 
 
 int pl_model_seq_lock_value(const pl_model_t *m, int synth, int pat, int step, int enc);

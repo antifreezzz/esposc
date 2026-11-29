@@ -21,6 +21,7 @@ typedef struct {
     acid_dseq_t dseq;
     acid_mod_t mod;
     pl_grids_pat_t gpat[PL_GRIDS_USER];
+    acid_draw_t draw;
     int n_steps;
     int begin_count, end_count, begin_alone, end_alone;
     int max_per_step;
@@ -33,7 +34,9 @@ static void reset_live(harness_t *h)
     acid_scene_init(&h->scene);
     acid_seq_init(&h->seq);
     acid_dseq_init(&h->dseq);
+    acid_draw_init(&h->draw);
     acid_mod_init(&h->mod, 96.0f / 48000.0f);
+    acid_mod_use_draw(&h->mod, &h->draw);
     pl_grids_user_init(h->gpat);
     acid_synth_use_seq(&h->synth, &h->seq);
     acid_synth_use_dseq(&h->synth, &h->dseq);
@@ -105,6 +108,13 @@ static void feed_frame(harness_t *h, uint8_t type, const uint8_t *p, size_t len)
             pl_grids_pat_frame_t fr;
             memcpy(&fr, p, sizeof fr);
             pl_grids_user_set(h->gpat, fr.slot, &fr.pat);
+        }
+        break;
+    case PL_WAVE:
+        if (len == sizeof(pl_wave_frame_t)) {
+            pl_wave_frame_t fr;
+            memcpy(&fr, p, sizeof fr);
+            acid_draw_set(&h->draw, fr.slot, fr.pt, fr.used);
         }
         break;
     case PL_SEQ_BPM:
@@ -268,6 +278,8 @@ TEST(test_proj_blob_roundtrip_and_init)
     src.user_val[0][2] = 66;
     src.mod_knob[1][1] = 3;
     src.mod_t[1][0] = (pl_mod_target_t){6, 2};
+    src.mod_draw[2][7] = 201;
+    src.mod_draw_used = 1;
     src.gpat[2].len = 12;
     src.gpat[2].lv[5] = 200;
     src.seq_have = 0x0F;
@@ -303,6 +315,7 @@ TEST(test_proj_blob_roundtrip_and_init)
     CHECK(dst.layer_route[0] == 4 && dst.layer_route[1] == 2);
     CHECK(dst.user_t[0][2][0].pe == (6 << 4 | 2) && dst.user_val[0][2] == 66);
     CHECK(dst.mod_knob[1][1] == 3 && dst.mod_t[1][0].page == 6 && dst.mod_t[1][0].enc == 2);
+    CHECK(dst.mod_draw[2][7] == 201 && dst.mod_draw_used == 1 && (dst.mod_draw_have & (1 << 2)));
     CHECK(dst.gpat[2].len == 12 && dst.gpat[2].lv[5] == 200);
     CHECK(dst.seq[0].bpm == 138 && dst.seq[2].pat[0][1] == (5 | PL_SEQ_ACC) && dst.seq[2].run == 1);
     CHECK(pl_model_seq_lock_value(&dst, 2, 0, 1, 2) == 100);
@@ -322,6 +335,7 @@ TEST(test_proj_blob_roundtrip_and_init)
     CHECK(dst.raw[PL_PAGE_LAYER1][1] == PL_LAYER_OFF);
     CHECK(dst.layer_route[0] == 0 && dst.layer_route[1] == 1);
     CHECK(dst.scene.used == 0);
+    CHECK(dst.mod_draw_used == 0 && (dst.mod_draw_have & (1 << 2)));
     CHECK(dst.seq[0].bpm == 120 && dst.seq[2].run == 0);
     CHECK(dst.dseq_have && dst.dseq.len[0] == 16 && dst.dseq.run == 0 && dst.dseq.cell[0][0] == PL_SEQ_EMPTY);
 }
@@ -370,6 +384,8 @@ TEST(test_proj_sync_end_to_end_live_synth)
     src.mod_knob[0][8] = 110;
     src.mod_knob[0][9] = 90;
     src.mod_t[0][0] = (pl_mod_target_t){6, 2};
+    src.mod_draw_used = 1;
+    src.mod_draw[2][3] = 222;
 
     // Grids U2
     src.gpat[1].grid = PL_GRIDS_12T;
@@ -482,6 +498,7 @@ TEST(test_proj_sync_end_to_end_live_synth)
     CHECK(acid_mod_knob(&live.mod, 0, ACID_MOD_SHAPE) == ACID_SHAPE_ENV);
     CHECK(acid_mod_knob(&live.mod, 0, ACID_MOD_DEPTH1) == 90);
     CHECK(live.mod.m[0].t[0].page == 6 && live.mod.m[0].t[0].enc == 2);
+    CHECK(live.draw.used && live.draw.pt[2][3] == 222);
 
     CHECK(live.gpat[1].grid == PL_GRIDS_12T && live.gpat[1].len == 12 && live.gpat[1].lv[3] == PL_GRIDS_LV_ACC);
 
@@ -650,7 +667,7 @@ TEST(test_proj_v1_upgrade)
     CHECK(pl_proj_valid(&v2));
 
     static uint8_t buf[sizeof(pl_proj_blob_t)];
-    const size_t cut = offsetof(pl_proj_blob_t, dseq); // общие поля кончаются здесь
+    const size_t cut = offsetof(pl_proj_blob_t, mod_draw); // общие поля кончаются здесь
     memset(buf, 0, sizeof buf);
     memcpy(buf, &v2, cut);
     memcpy(buf, "PJ1\x01", 4);
@@ -664,10 +681,11 @@ TEST(test_proj_v1_upgrade)
 
     pl_proj_blob_t *b = (pl_proj_blob_t *)buf;
     CHECK(pl_proj_unpack(b));
-    CHECK(memcmp(b->magic, "PJ1\x02", 4) == 0);
+    CHECK(memcmp(b->magic, "PJ1\x03", 4) == 0);
     CHECK(b->raw[0][1] == 111 && b->raw[PL_PAGE_SYNTH1][2] == 73 && b->reverb[2] == 91);
     CHECK(b->dseq.len[0] == 16 && b->dseq.run == 0 && b->dseq.edit == 0);
     CHECK(b->dseq.cell[0][0] == PL_SEQ_EMPTY && b->dseq.rep[0] == 1);
+    CHECK(b->mod_draw_used == 0 && b->mod_draw[0][32] == 228); // пресет SIN
     CHECK(pl_proj_valid(b));
 
     static pl_model_t dst;
@@ -676,9 +694,39 @@ TEST(test_proj_v1_upgrade)
     CHECK(dst.raw[0][1] == 111 && dst.dseq_have && dst.dseq.len[0] == 16);
 }
 
+TEST(test_proj_v2_upgrade)
+{
+    static pl_model_t m;
+    static pl_proj_blob_t v3;
+    pl_model_init(&m);
+    m.have = 1;
+    m.raw[0][1] = 111;
+    m.dseq.len[2] = 20;
+    m.dseq.pat[2][1][3] = pl_dseq_make_step(PL_DSEQ_HIT, 1, 0);
+    m.mod_draw_used = 0;
+    CHECK(pl_proj_capture(&v3, &m));
+
+    static uint8_t buf[sizeof(pl_proj_blob_t)];
+    memset(buf, 0, sizeof buf);
+    memcpy(buf, &v3, offsetof(pl_proj_blob_t, mod_draw)); // общие поля
+    memcpy(buf + offsetof(pl_proj_blob_t, mod_draw), &v3.dseq, sizeof v3.dseq); // у v2 dseq сразу за ними
+    memcpy(buf, "PJ1\x02", 4);
+    uint32_t crc = pl_crc32(buf, PL_PROJ_V2_CRC_OFF);
+    memcpy(buf + PL_PROJ_V2_CRC_OFF, &crc, sizeof crc);
+
+    pl_proj_blob_t *b = (pl_proj_blob_t *)buf;
+    CHECK(pl_proj_unpack(b));
+    CHECK(memcmp(b->magic, "PJ1\x03", 4) == 0);
+    CHECK(b->raw[0][1] == 111);
+    CHECK(b->dseq.len[2] == 20 && b->dseq.pat[2][1][3] == pl_dseq_make_step(PL_DSEQ_HIT, 1, 0));
+    CHECK(b->mod_draw_used == 0 && b->mod_draw[0][32] == 228);
+    CHECK(pl_proj_valid(b));
+}
+
 int main(void)
 {
     RUN(test_proj_v1_upgrade);
+    RUN(test_proj_v2_upgrade);
     RUN(test_patch_capture_validate_and_cross_voice);
     RUN(test_proj_blob_roundtrip_and_init);
     RUN(test_proj_sync_end_to_end_live_synth);

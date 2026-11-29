@@ -7,9 +7,11 @@
 #include "pl_labels.h"
 #include "pl_ota.h"
 #include "pl_pick.h"
+#include "pl_wave.h"
 
 static const uint8_t PT_MAGIC[4] = {'P', 'T', '1', 1};
-static const uint8_t PJ_MAGIC[4] = {'P', 'J', '1', 2};
+static const uint8_t PJ_MAGIC[4] = {'P', 'J', '1', 3};
+static const uint8_t PJ_MAGIC_V2[4] = {'P', 'J', '1', 2};
 static const uint8_t PJ_MAGIC_V1[4] = {'P', 'J', '1', 1};
 static const uint8_t KT_MAGIC[4] = {'K', 'T', '1', 1};
 
@@ -36,11 +38,36 @@ typedef struct {
     uint32_t crc32;
 } pl_proj_blob_v1_t;
 
+// Прежний проект с секвенсером ударки, но без своих форм MOD1..4.
+typedef struct {
+    uint8_t magic[4];
+    uint8_t used;
+    uint8_t bpm;
+    uint8_t layer_route[2];
+    uint8_t raw[PL_PAGES][PL_KNOBS];
+    uint8_t reverb[PL_REVERB_KNOBS];
+    uint8_t pitch[PL_PITCH_KNOBS];
+    pl_target_t user0_t[PL_KNOBS][PL_TARGETS];
+    uint8_t user0_val[PL_KNOBS];
+    uint8_t mod_knob[PL_MOD_PAGES][PL_KNOBS];
+    pl_mod_target_t mod_t[PL_MOD_PAGES][PL_MOD_TARGETS];
+    pl_grids_pat_t gpat[PL_GRIDS_USER];
+    pl_seq_dump_t seq[PL_SEQ_SYNTHS];
+    pl_proj_lock_t seq_locks[PL_SEQ_SYNTHS][PL_SEQ_PATS][64];
+    uint8_t seq_nlocks[PL_SEQ_SYNTHS][PL_SEQ_PATS];
+    uint8_t scene_used;
+    uint8_t scene_knob[PL_SCENES][PL_PAGES][PL_KNOBS - 1];
+    uint8_t scene_user0[PL_SCENES][PL_KNOBS - 1];
+    pl_dseq_dump_t dseq;
+    uint32_t crc32;
+} pl_proj_blob_v2_t;
+
 _Static_assert(offsetof(pl_proj_blob_v1_t, crc32) == PL_PROJ_V1_CRC_OFF,
                "v1 crc offset after the last common field");
-_Static_assert(offsetof(pl_proj_blob_t, dseq) <= PL_PROJ_V1_CRC_OFF &&
-                   PL_PROJ_V1_CRC_OFF - offsetof(pl_proj_blob_t, dseq) < 4,
-               "upgrade writes dseq over v1 padding and crc in place");
+_Static_assert(offsetof(pl_proj_blob_v2_t, crc32) == PL_PROJ_V2_CRC_OFF,
+               "v2 crc offset after the dseq field");
+_Static_assert(offsetof(pl_proj_blob_v2_t, dseq) == offsetof(pl_proj_blob_t, mod_draw),
+               "v2 dseq starts where v3 shapes start");
 
 enum {
     SYNC_IDLE = 0,
@@ -52,6 +79,7 @@ enum {
     SYNC_PITCH,
     SYNC_MOD,
     SYNC_GRIDS,
+    SYNC_WAVE,
     SYNC_SEQ_META,
     SYNC_SEQ_CHUNK,
     SYNC_SEQ_LOCK,
@@ -187,6 +215,8 @@ int pl_proj_capture(pl_proj_blob_t *out, const pl_model_t *m)
     memcpy(out->user0_val, m->user_val[0], sizeof out->user0_val);
     memcpy(out->mod_knob, m->mod_knob, sizeof out->mod_knob);
     memcpy(out->mod_t, m->mod_t, sizeof out->mod_t);
+    memcpy(out->mod_draw, m->mod_draw, sizeof out->mod_draw);
+    out->mod_draw_used = m->mod_draw_used ? 1 : 0;
     memcpy(out->gpat, m->gpat, sizeof out->gpat);
     for (int s = 0; s < PL_SEQ_SYNTHS; s++) {
         copy_seq_dump(&out->seq[s], &m->seq[s], s);
@@ -225,20 +255,31 @@ int pl_proj_unpack(pl_proj_blob_t *b)
     if (memcmp(b->magic, PJ_MAGIC, sizeof PJ_MAGIC) == 0) {
         return pl_proj_valid(b);
     }
-    if (memcmp(b->magic, PJ_MAGIC_V1, sizeof PJ_MAGIC_V1) != 0) {
+    int v2 = memcmp(b->magic, PJ_MAGIC_V2, sizeof PJ_MAGIC_V2) == 0;
+    int v1 = memcmp(b->magic, PJ_MAGIC_V1, sizeof PJ_MAGIC_V1) == 0;
+    if (!v1 && !v2) {
         return 0;
     }
-    const pl_proj_blob_v1_t *v1 = (const pl_proj_blob_v1_t *)b;
-    if (v1->used != 1 || pl_crc32(v1, offsetof(pl_proj_blob_v1_t, crc32)) != v1->crc32) {
-        return 0;
+    if (v2) {
+        const pl_proj_blob_v2_t *v = (const pl_proj_blob_v2_t *)b;
+        if (v->used != 1 || pl_crc32(v, offsetof(pl_proj_blob_v2_t, crc32)) != v->crc32) {
+            return 0;
+        }
+        memmove(&b->dseq, &v->dseq, sizeof v->dseq);
+    } else {
+        const pl_proj_blob_v1_t *v = (const pl_proj_blob_v1_t *)b;
+        if (v->used != 1 || pl_crc32(v, offsetof(pl_proj_blob_v1_t, crc32)) != v->crc32) {
+            return 0;
+        }
+        memset(&b->dseq, 0, sizeof b->dseq);
+        for (int p = 0; p < PL_DSEQ_PATS; p++) {
+            b->dseq.len[p] = 16;
+        }
+        memset(b->dseq.cell, PL_SEQ_EMPTY, sizeof b->dseq.cell);
+        memset(b->dseq.rep, 1, sizeof b->dseq.rep);
     }
-    memset((uint8_t *)b + offsetof(pl_proj_blob_t, dseq), 0,
-           offsetof(pl_proj_blob_t, crc32) - offsetof(pl_proj_blob_t, dseq));
-    for (int p = 0; p < PL_DSEQ_PATS; p++) {
-        b->dseq.len[p] = 16;
-    }
-    memset(b->dseq.cell, PL_SEQ_EMPTY, sizeof b->dseq.cell);
-    memset(b->dseq.rep, 1, sizeof b->dseq.rep);
+    pl_wave_init(b->mod_draw); // у прежних проектов своих форм не было: пресеты, user-банк выключен
+    b->mod_draw_used = 0;
     memcpy(b->magic, PJ_MAGIC, sizeof PJ_MAGIC);
     b->crc32 = pl_crc32(b, offsetof(pl_proj_blob_t, crc32));
     return 1;
@@ -269,6 +310,8 @@ void pl_proj_init_model(pl_model_t *m)
     m->load_ms = load_ms;
     m->user_have = 1;
     m->mod_have = (1 << PL_MOD_PAGES) - 1;
+    m->mod_draw_have = (1 << PL_WAVE_SLOTS) - 1;
+    m->mod_draw_used = 0;
     m->seq_have = (1 << PL_SEQ_SYNTHS) - 1;
     m->dseq_have = 1;
     m->gpat_have = (1 << PL_GRIDS_USER) - 1;
@@ -316,6 +359,8 @@ int pl_proj_apply_model(pl_model_t *m, const pl_proj_blob_t *b)
     memcpy(m->user_val[0], b->user0_val, sizeof b->user0_val);
     memcpy(m->mod_knob, b->mod_knob, sizeof b->mod_knob);
     memcpy(m->mod_t, b->mod_t, sizeof b->mod_t);
+    memcpy(m->mod_draw, b->mod_draw, sizeof b->mod_draw);
+    m->mod_draw_used = b->mod_draw_used ? 1 : 0;
     memcpy(m->gpat, b->gpat, sizeof b->gpat);
     uint8_t bpm = (b->bpm >= 60 && b->bpm <= 200) ? b->bpm : 120;
     for (int s = 0; s < PL_SEQ_SYNTHS; s++) {
@@ -748,7 +793,15 @@ int pl_proj_sync_step(pl_proj_sync_t *s, pl_proj_emit_fn emit, void *ctx)
             pl_grids_pat_frame_t fr = {.slot = (uint8_t)s->i, .pat = s->blob->gpat[s->i]};
             emit(PL_GRIDS_PAT, &fr, sizeof fr, ctx);
             sent++;
-            if (++s->i >= PL_GRIDS_USER) { s->stage = SYNC_SEQ_META; s->i = s->j = s->k = s->sub = 0; }
+            if (++s->i >= PL_GRIDS_USER) { s->stage = SYNC_WAVE; s->i = 0; }
+            break;
+        }
+        case SYNC_WAVE: {
+            pl_wave_frame_t fr = {.slot = (uint8_t)s->i, .used = s->blob->mod_draw_used ? 1 : 0};
+            memcpy(fr.pt, s->blob->mod_draw[s->i], PL_WAVE_POINTS);
+            emit(PL_WAVE, &fr, sizeof fr, ctx);
+            sent++;
+            if (++s->i >= PL_WAVE_SLOTS) { s->stage = SYNC_SEQ_META; s->i = s->j = s->k = s->sub = 0; }
             break;
         }
         case SYNC_SEQ_META:  sent += step_seq_meta(s, emit, ctx); break;

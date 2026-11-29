@@ -49,13 +49,13 @@ TEST(test_labels)
 
 TEST(test_value_lists_match_synth)
 {
-    static const char *const SHAPE[] = {"SIN", "TRI", "SAW", "RAMP", "SQR", "S&H", "DRIFT", "ENV"};
+    static const char *const SHAPE[] = {"SIN", "TRI", "SAW", "RAMP", "SQR", "S&H", "DRIFT", "ENV", "DRAW"};
     static const char *const SYNC[] = {"FREE", "1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BARS", "4 BARS", "8 BARS"};
     static const char *const TRIG[] = {"FREE", "V1 NOTE", "V2 NOTE", "V1 ACC", "V2 ACC", "KICK", "SNARE",
                                        "HAT",  "CLAP",    "PERC",    "BEAT",   "BAR",    "4 BARS", "STEP"};
     uint8_t raw[16] = {0};
     char buf[12];
-    CHECK(ACID_SHAPES == 8 && ACID_MOD_SYNCS == 9 && ACID_MOD_TRIGS == 14 && ACID_SHAPE_ENV == PL_MOD_SHAPE_ENV);
+    CHECK(ACID_SHAPES == 9 && ACID_MOD_SYNCS == 9 && ACID_MOD_TRIGS == 14 && ACID_SHAPE_ENV == PL_MOD_SHAPE_ENV);
     for (int v = 0; v < ACID_SHAPES; v++) {
         CHECK(!strcmp(pl_value_text(PL_PAGE_MOD1, ACID_MOD_SHAPE, v, raw, buf), SHAPE[v]));
     }
