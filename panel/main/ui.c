@@ -18,6 +18,7 @@
 #include "pl_nav.h"
 #include "pl_pick.h"
 #include "pl_preset.h"
+#include "pl_preset_ui.h"
 #include "pl_qmod.h"
 #include "pl_seq_ui.h"
 #include "pl_sys_ui.h"
@@ -76,6 +77,12 @@ static struct {
     int patch_voice;        // голос 0..3 для OVL_PATCH
     int proj_init_arm;      // подтверждение сброса INIT -> SURE?
     uint32_t proj_init_until;
+    int proj_dlg;           // открытый диалог PL_PROJ_DLG_*
+    int proj_target;        // слот, к которому относится диалог
+    int proj_ui_rev;        // серийник отрисовки сетки проектов и диалога
+    char ovl_msg[28];       // вспышка над сеткой пресетов (SAVED P03, NO SYNTH LINK)
+    int ovl_msg_ok;
+    uint32_t ovl_msg_until;
     pl_proj_sync_t psync;
     pl_kit_sync_t ksync;
     int page;               // открытая страница ручек (0..PL_VIEW_PAGES-1)
@@ -409,6 +416,11 @@ static void main_title(const pl_model_t *m, const char **title, char sub[24])
     }
 }
 
+static int ovl_msg_on(void)
+{
+    return u.ovl_msg[0] && (int32_t)(u.ovl_msg_until - u.now) > 0;
+}
+
 static void overlay_title(const pl_model_t *m, char nav[40], uint32_t *nc, const char **act)
 {
     static const char *const STEP[] = {"", "EDIT: TAP A KNOB", "TARGETS", "PICK PAGE", "PICK KNOB", "RANGE"};
@@ -445,19 +457,33 @@ static void overlay_title(const pl_model_t *m, char nav[40], uint32_t *nc, const
         snprintf(u.qm_act, sizeof u.qm_act, "M%u PAGE", (unsigned)(u.qm_mod & 3) + 1);
         *act = u.qm_act;
     } else if (u.overlay == OVL_PROJ) {
-        if (u.cur_proj >= 0 && u.cur_proj < PL_PROJ_SLOTS) {
-            snprintf(nav, 40, "PROJECT P%02u - HOLD SAVE", (unsigned)(u.cur_proj & 15) + 1);
+        if (ovl_msg_on()) {
+            snprintf(nav, 40, "%s", u.ovl_msg);
+            *nc = u.ovl_msg_ok ? C_OK : C_WARN;
+        } else if (u.cur_proj >= 0 && u.cur_proj < PL_PROJ_SLOTS) {
+            snprintf(nav, 40, "P%02u TAP=LOAD HOLD=SAVE", (unsigned)(u.cur_proj & 15) + 1);
+            *nc = C_ACCENT;
         } else {
-            snprintf(nav, 40, "PROJECTS - HOLD SAVE");
+            snprintf(nav, 40, "PRJ TAP=LOAD HOLD=SAVE");
+            *nc = C_ACCENT;
         }
-        *nc = C_ACCENT;
         *act = (u.proj_init_arm && (int32_t)(u.proj_init_until - u.now) > 0) ? "SURE?" : "INIT";
     } else if (u.overlay == OVL_PATCH) {
-        snprintf(nav, 40, "V%u PATCH - HOLD SAVE", (unsigned)(u.patch_voice & 3) + 1);
-        *nc = group_color(PL_GRP_V1 + (u.patch_voice & 3));
+        if (ovl_msg_on()) {
+            snprintf(nav, 40, "%s", u.ovl_msg);
+            *nc = u.ovl_msg_ok ? C_OK : C_WARN;
+        } else {
+            snprintf(nav, 40, "V%u TAP=LOAD HOLD=SAVE", (unsigned)(u.patch_voice & 3) + 1);
+            *nc = group_color(PL_GRP_V1 + (u.patch_voice & 3));
+        }
     } else if (u.overlay == OVL_KIT) {
-        snprintf(nav, 40, "DRUM KITS - HOLD SAVE");
-        *nc = group_color(PL_GRP_DRUMS);
+        if (ovl_msg_on()) {
+            snprintf(nav, 40, "%s", u.ovl_msg);
+            *nc = u.ovl_msg_ok ? C_OK : C_WARN;
+        } else {
+            snprintf(nav, 40, "KITS TAP=LOAD HOLD=SAVE");
+            *nc = group_color(PL_GRP_DRUMS);
+        }
     } else if (u.overlay == OVL_MODE) {
         snprintf(nav, 40, "MODE");
         *nc = C_TEXT;
@@ -893,6 +919,76 @@ static void sys_ascii_fit(char *dst, size_t dst_sz, const char *src, size_t max)
     dst[n] = '\0';
 }
 
+// Подтверждение в сетке проектов: карточка поверх плиток, до трёх кнопок.
+static void proj_dlg_draw(lv_layer_t *layer)
+{
+    int n = pl_proj_dlg_count(u.proj_dlg);
+    if (n <= 0) {
+        return;
+    }
+    lv_draw_fill_dsc_t f;
+    lv_draw_fill_dsc_init(&f);
+    f.color = lv_color_hex(0x000000);
+    f.opa = LV_OPA_50;
+    lv_area_t scrim = {0, TOP_H, W - 1, W - 1};
+    lv_draw_fill(layer, &f, &scrim);
+
+    int x, y, w, h;
+    pl_proj_dlg_rect(&x, &y, &w, &h);
+    lv_area_t card = {x, y, x + w - 1, y + h - 1};
+    f.opa = LV_OPA_COVER;
+    f.radius = 12;
+    f.color = lv_color_hex(C_TILE);
+    lv_draw_fill(layer, &f, &card);
+    lv_draw_border_dsc_t b;
+    lv_draw_border_dsc_init(&b);
+    b.radius = 12;
+    b.width = 2;
+    b.color = lv_color_hex(C_ACCENT);
+    lv_draw_border(layer, &b, &card);
+
+    char title[32], sub[48];
+    int tgt = u.proj_target + 1;
+    if (u.proj_dlg == PL_PROJ_DLG_LOAD) {
+        snprintf(title, sizeof title, "LOAD P%02d?", tgt);
+        if (u.cur_proj >= 0) {
+            snprintf(sub, sizeof sub, "CURRENT P%02d", u.cur_proj + 1);
+        } else {
+            snprintf(sub, sizeof sub, "NO CURRENT PROJECT");
+        }
+    } else if (u.proj_dlg == PL_PROJ_DLG_OVERWRITE) {
+        snprintf(title, sizeof title, "OVERWRITE P%02d?", tgt);
+        snprintf(sub, sizeof sub, "THE SAVED PROJECT WILL BE REPLACED");
+    } else {
+        snprintf(title, sizeof title, "SAVE P%02d FIRST?", u.cur_proj >= 0 ? u.cur_proj + 1 : 0);
+        snprintf(sub, sizeof sub, "THEN LOAD P%02d", tgt);
+    }
+
+    lv_draw_label_dsc_t l;
+    lv_draw_label_dsc_init(&l);
+    l.text_local = 1;
+    l.align = LV_TEXT_ALIGN_CENTER;
+    l.font = &bc_22;
+    l.color = lv_color_hex(C_TEXT);
+    l.text = title;
+    lv_area_t ta = {x + 8, y + 24, x + w - 9, y + 56};
+    lv_draw_label(layer, &l, &ta);
+    l.font = &bc_15;
+    l.color = lv_color_hex(C_DIM);
+    l.text = sub;
+    lv_area_t sa = {x + 12, y + 64, x + w - 13, y + 104};
+    lv_draw_label(layer, &l, &sa);
+
+    for (int i = 0; i < n; i++) {
+        int bx, by, bw, bh;
+        pl_proj_dlg_btn_rect(u.proj_dlg, i, &bx, &by, &bw, &bh);
+        lv_area_t ba = {bx, by, bx + bw - 1, by + bh - 1};
+        int ans = pl_proj_dlg_ans(u.proj_dlg, i);
+        uint32_t c = ans == PL_PROJ_ANS_CANCEL ? C_TILE_BRD : ans == PL_PROJ_ANS_DISCARD ? C_WARN : C_ACCENT;
+        draw_pill(layer, &ba, pl_proj_dlg_btn(u.proj_dlg, i), ans != PL_PROJ_ANS_CANCEL, c, 10);
+    }
+}
+
 // Сетка оверлея: значения списка, выбор USER 1-6, выбор режима или выбор страницы цели в редакторе.
 static void pick_draw(lv_event_t *e)
 {
@@ -1153,11 +1249,12 @@ static void pick_draw(lv_event_t *e)
         int syncing = pl_proj_sync_active(&u.psync);
         for (int i = 0; i < PL_PROJ_SLOTS; i++) {
             int x, y, w, h, used = pstore_proj_used(i), on = i == u.cur_proj;
+            int ask = u.proj_dlg != PL_PROJ_DLG_NONE && i == u.proj_target;
             pl_pick_rect(PL_PROJ_SLOTS, i, &x, &y, &w, &h);
             lv_area_t a = {x, y, x + w - 1, y + h - 1};
             lv_draw_fill(layer, &f, &a);
-            b.width = on ? 2 : 1;
-            b.color = lv_color_hex(on ? C_ACCENT : C_TILE_BRD);
+            b.width = on || ask ? 2 : 1;
+            b.color = lv_color_hex(on ? C_ACCENT : ask ? C_WARN : C_TILE_BRD);
             lv_draw_border(layer, &b, &a);
             char title[12], sub[16];
             snprintf(title, sizeof title, "P%02u", (unsigned)(i & 15) + 1);
@@ -1179,6 +1276,7 @@ static void pick_draw(lv_event_t *e)
             lv_area_t sa = {a.x1 + 2, a.y1 + h / 2 + 8, a.x2 - 2, a.y2};
             lv_draw_label(layer, &l, &sa);
         }
+        proj_dlg_draw(layer);
         return;
     }
 
@@ -1648,6 +1746,8 @@ static void build(void)
 
     u.group = PL_GRP_PERF;
     u.cur_proj = -1;
+    u.proj_dlg = PL_PROJ_DLG_NONE;
+    u.proj_target = -1;
     snprintf(u.prj_btn, sizeof u.prj_btn, "PRJ");
     u.page = 1;
     u.drum = PL_DRUM_KICK;
@@ -2172,6 +2272,120 @@ static void edit_input(pl_model_t *m, int ev, int down, int x, int y, int x0, in
     }
 }
 
+static void ovl_msg_set(const char *txt, int ok, uint32_t ms)
+{
+    snprintf(u.ovl_msg, sizeof u.ovl_msg, "%s", txt);
+    u.ovl_msg_ok = ok;
+    u.ovl_msg_until = ms + 1800;
+}
+
+static void proj_set_current(int slot)
+{
+    u.cur_proj = slot;
+    u.proj_ui_rev++;
+    if (sys_cfg_proj() != slot) {
+        sys_cfg_proj_set(slot);
+    }
+}
+
+static void proj_save(int slot, const pl_model_t *m, uint32_t ms)
+{
+    u.proj_dlg = PL_PROJ_DLG_NONE;
+    char b[24];
+    if (!m || !pl_model_linked(m, ms)) {
+        ovl_msg_set("NO SYNTH LINK", 0, ms);
+    } else if (!pstore_proj_save(slot, m)) {
+        ovl_msg_set("SAVE FAILED", 0, ms);
+    } else {
+        proj_set_current(slot);
+        snprintf(b, sizeof b, "SAVED P%02u", (unsigned)(slot & 15) + 1);
+        ovl_msg_set(b, 1, ms);
+    }
+    u.proj_ui_rev++;
+}
+
+static void proj_load(int slot, pl_model_t *m, uint32_t ms)
+{
+    u.proj_dlg = PL_PROJ_DLG_NONE;
+    if (!m || !pl_model_linked(m, ms)) {
+        ovl_msg_set("NO SYNTH LINK", 0, ms);
+        u.proj_ui_rev++;
+        return;
+    }
+    // Слот читается в свой буфер pstore: идущая отправка в синт его не задевает.
+    const pl_proj_blob_t *b = pstore_proj_stage(slot);
+    if (!b || !pl_proj_apply_model(m, b)) {
+        ovl_msg_set("LOAD FAILED", 0, ms);
+        u.proj_ui_rev++;
+        return;
+    }
+    proj_set_current(slot);
+    u.proj_init_arm = 0;
+    pl_proj_sync_start(&u.psync, b);
+    u.overlay = OVL_NONE;
+}
+
+static void proj_dlg_answer(int ans, pl_model_t *m, uint32_t ms)
+{
+    int slot = u.proj_target, dlg = u.proj_dlg;
+    if (dlg == PL_PROJ_DLG_LOAD) {
+        if (ans == PL_PROJ_ANS_LOAD) {
+            proj_load(slot, m, ms);
+        } else {
+            u.proj_dlg = PL_PROJ_DLG_NONE;
+            u.proj_ui_rev++;
+        }
+    } else if (dlg == PL_PROJ_DLG_OVERWRITE) {
+        if (ans == PL_PROJ_ANS_OVERWRITE) {
+            proj_save(slot, m, ms);
+        } else {
+            u.proj_dlg = PL_PROJ_DLG_NONE;
+            u.proj_ui_rev++;
+        }
+    } else if (dlg == PL_PROJ_DLG_SAVE_FIRST) {
+        if (ans == PL_PROJ_ANS_SAVE) {
+            if (u.cur_proj < 0 || !m || !pl_model_linked(m, ms) || !pstore_proj_save(u.cur_proj, m)) {
+                u.proj_dlg = PL_PROJ_DLG_NONE;
+                ovl_msg_set(!m || !pl_model_linked(m, ms) ? "NO SYNTH LINK" : "SAVE FAILED", 0, ms);
+                u.proj_ui_rev++;
+            } else {
+                proj_load(slot, m, ms);
+            }
+        } else if (ans == PL_PROJ_ANS_DISCARD) {
+            proj_load(slot, m, ms);
+        } else {
+            u.proj_dlg = PL_PROJ_DLG_NONE;
+            u.proj_ui_rev++;
+        }
+    }
+}
+
+static void proj_tile(int slot, int hold, const pl_model_t *m, uint32_t ms)
+{
+    int used = pstore_proj_used(slot), is_cur = slot == u.cur_proj;
+    int dirty = 0;
+    if (!hold && used && !is_cur && u.cur_proj >= 0) {
+        dirty = pstore_proj_dirty(u.cur_proj, m);
+    }
+    int act = pl_proj_tile_action(hold, used, is_cur, dirty);
+    u.proj_target = slot;
+    u.proj_init_arm = 0;
+    if (act == PL_PROJ_ACT_SAVE) {
+        proj_save(slot, m, ms);
+        return;
+    }
+    if (act == PL_PROJ_ACT_ASK_OVERWRITE) {
+        u.proj_dlg = PL_PROJ_DLG_OVERWRITE;
+    } else if (act == PL_PROJ_ACT_ASK_LOAD) {
+        u.proj_dlg = PL_PROJ_DLG_LOAD;
+    } else if (act == PL_PROJ_ACT_ASK_SAVE_FIRST) {
+        u.proj_dlg = PL_PROJ_DLG_SAVE_FIRST;
+    } else if (!used) {
+        ovl_msg_set("EMPTY SLOT", 0, ms);
+    }
+    u.proj_ui_rev++;
+}
+
 static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap, int x0, int y0, int x1, int y1,
                           int nav, uint32_t ms)
 {
@@ -2283,6 +2497,20 @@ static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap
         return;
     }
     if (u.overlay == OVL_PROJ) {
+        if (u.proj_dlg != PL_PROJ_DLG_NONE) {
+            // Диалог забирает касания сетки целиком; тап мимо карточки отменяет.
+            if (tap) {
+                int b0 = pl_proj_dlg_at(u.proj_dlg, x0, y0);
+                int b1 = pl_proj_dlg_at(u.proj_dlg, x1, y1);
+                if (b0 >= 0 && b0 == b1) {
+                    proj_dlg_answer(pl_proj_dlg_ans(u.proj_dlg, b0), m, ms);
+                } else if (b0 == -1) {
+                    u.proj_dlg = PL_PROJ_DLG_NONE;
+                    u.proj_ui_rev++;
+                }
+            }
+            return;
+        }
         if (tap && y0 < TOP_H) {
             if (nav == PL_NAV_CLOSE) {
                 u.proj_init_arm = 0;
@@ -2290,10 +2518,10 @@ static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap
             } else if (nav == PL_NAV_ACTION) {
                 if (u.proj_init_arm && (int32_t)(u.proj_init_until - ms) > 0) {
                     u.proj_init_arm = 0;
-                    u.cur_proj = -1;
+                    proj_set_current(-1);
                     pl_proj_sync_start(&u.psync, NULL);
                     pl_proj_init_model(m);
-                    if (pl_model_linked(m, ms)) {
+                    if (m && pl_model_linked(m, ms)) {
                         link_proj_ctl(PL_PROJ_INIT);
                     }
                     u.overlay = OVL_NONE;
@@ -2304,27 +2532,11 @@ static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap
             }
             return;
         }
-        if (ev == PL_PRESS_HOLD) {
-            int slot = pl_pick_at(PL_PROJ_SLOTS, x0, y0);
-            if (slot >= 0 && m->have && pstore_proj_save(slot, m)) {
-                u.cur_proj = slot;
-                u.proj_init_arm = 0;
-                u.nav_touch = 1;
-            }
-            return;
-        }
+        // Запись - только на отпускании после 0.6 с, тап - загрузка через подтверждение.
         if (tap) {
             int slot = pl_pick_at(PL_PROJ_SLOTS, x0, y0);
-            if (slot >= 0 && slot == pl_pick_at(PL_PROJ_SLOTS, x1, y1) && pstore_proj_used(slot)) {
-                const pl_proj_blob_t *b = pstore_proj_stage(slot);
-                if (b && pl_proj_apply_model(m, b)) {
-                    u.cur_proj = slot;
-                    u.proj_init_arm = 0;
-                    if (pl_model_linked(m, ms)) {
-                        pl_proj_sync_start(&u.psync, b);
-                    }
-                    u.overlay = OVL_NONE;
-                }
+            if (slot >= 0 && slot == pl_pick_at(PL_PROJ_SLOTS, x1, y1)) {
+                proj_tile(slot, pl_preset_hold(ev, ms - u.press.t0), m, ms);
             }
         }
         return;
@@ -2336,29 +2548,37 @@ static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap
             }
             return;
         }
-        if (ev == PL_PRESS_HOLD) {
-            int slot = pl_pick_at(PL_PATCH_SLOTS, x0, y0);
-            if (slot >= 0 && m->have && pstore_patch_save(slot, m, u.patch_voice)) {
-                u.nav_touch = 1;
-            }
-            return;
-        }
+        // Запись - на отпускании после 0.6 с, тап - загрузка.
         if (tap) {
             int slot = pl_pick_at(PL_PATCH_SLOTS, x0, y0);
-            if (slot >= 0 && slot == pl_pick_at(PL_PATCH_SLOTS, x1, y1) && pstore_patch_used(slot)) {
-                pl_patch_t pt;
-                if (pstore_patch_load(slot, &pt) && pl_patch_apply_model(m, &pt, u.patch_voice)) {
-                    int sp = u.patch_voice < 2 ? PL_PAGE_SYNTH1 + u.patch_voice : PL_PAGE_LAYER1 + (u.patch_voice - 2);
-                    link_set(sp, 1, pt.type);
-                    for (int e = 2; e <= 15; e++) {
-                        if (pl_knob_label(sp, e, m->raw[sp]) && pl_pick_kind(sp, e, m->raw[sp]) != PL_PICK_TRIGGER) {
-                            link_set(sp, e, pt.sound[e]);
+            if (slot >= 0 && slot == pl_pick_at(PL_PATCH_SLOTS, x1, y1)) {
+                if (pl_preset_hold(ev, ms - u.press.t0)) {
+                    char b[24];
+                    if (!m || !pl_model_linked(m, ms)) {
+                        ovl_msg_set("NO SYNTH LINK", 0, ms);
+                    } else if (!pstore_patch_save(slot, m, u.patch_voice)) {
+                        ovl_msg_set("SAVE FAILED", 0, ms);
+                    } else {
+                        snprintf(b, sizeof b, "SAVED U%02u", (unsigned)(slot & 15) + 1);
+                        ovl_msg_set(b, 1, ms);
+                    }
+                } else if (pstore_patch_used(slot)) {
+                    pl_patch_t pt;
+                    if (pstore_patch_load(slot, &pt) && pl_patch_apply_model(m, &pt, u.patch_voice)) {
+                        int sp = u.patch_voice < 2 ? PL_PAGE_SYNTH1 + u.patch_voice : PL_PAGE_LAYER1 + (u.patch_voice - 2);
+                        link_set(sp, 1, pt.type);
+                        for (int e = 2; e <= 15; e++) {
+                            if (pl_knob_label(sp, e, m->raw[sp]) && pl_pick_kind(sp, e, m->raw[sp]) != PL_PICK_TRIGGER) {
+                                link_set(sp, e, pt.sound[e]);
+                            }
                         }
+                        if (u.patch_voice < 2) {
+                            link_set(PL_PAGE_PITCH, 1 + u.patch_voice, pt.glide);
+                        }
+                        u.overlay = OVL_NONE;
                     }
-                    if (u.patch_voice < 2) {
-                        link_set(PL_PAGE_PITCH, 1 + u.patch_voice, pt.glide);
-                    }
-                    u.overlay = OVL_NONE;
+                } else {
+                    ovl_msg_set("EMPTY SLOT", 0, ms);
                 }
             }
         }
@@ -2371,22 +2591,30 @@ static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap
             }
             return;
         }
-        if (ev == PL_PRESS_HOLD) {
-            int slot = pl_pick_at(PL_KIT_SLOTS, x0, y0);
-            if (slot >= 0 && m->have && pstore_kit_save(slot, m)) {
-                u.nav_touch = 1;
-            }
-            return;
-        }
+        // Запись - на отпускании после 0.6 с, тап - загрузка.
         if (tap) {
             int slot = pl_pick_at(PL_KIT_SLOTS, x0, y0);
-            if (slot >= 0 && slot == pl_pick_at(PL_KIT_SLOTS, x1, y1) && pstore_kit_used(slot)) {
-                pl_kit_t kt;
-                if (pstore_kit_load(slot, &kt) && pl_kit_apply_model(m, &kt)) {
-                    if (pl_model_linked(m, ms)) {
-                        pl_kit_sync_start(&u.ksync, &kt);
+            if (slot >= 0 && slot == pl_pick_at(PL_KIT_SLOTS, x1, y1)) {
+                if (pl_preset_hold(ev, ms - u.press.t0)) {
+                    char b[24];
+                    if (!m || !pl_model_linked(m, ms)) {
+                        ovl_msg_set("NO SYNTH LINK", 0, ms);
+                    } else if (!pstore_kit_save(slot, m)) {
+                        ovl_msg_set("SAVE FAILED", 0, ms);
+                    } else {
+                        snprintf(b, sizeof b, "SAVED K%02u", (unsigned)(slot & 15) + 1);
+                        ovl_msg_set(b, 1, ms);
                     }
-                    u.overlay = OVL_NONE;
+                } else if (pstore_kit_used(slot)) {
+                    pl_kit_t kt;
+                    if (pstore_kit_load(slot, &kt) && pl_kit_apply_model(m, &kt)) {
+                        if (pl_model_linked(m, ms)) {
+                            pl_kit_sync_start(&u.ksync, &kt);
+                        }
+                        u.overlay = OVL_NONE;
+                    }
+                } else {
+                    ovl_msg_set("EMPTY SLOT", 0, ms);
                 }
             }
         }
@@ -2582,6 +2810,9 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
                 } else if (nav == PL_NAV_PROJ) {
                     release_all(m);
                     u.proj_init_arm = 0;
+                    u.proj_dlg = PL_PROJ_DLG_NONE;
+                    u.proj_ui_rev++;
+                    u.ovl_msg[0] = '\0';
                     u.overlay = OVL_PROJ;
                 } else if (nav == PL_NAV_SYS) {
                     release_all(m);
@@ -2633,9 +2864,11 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
                     } else if (!strcmp(acts[a], "PATCH")) {
                         release_all(m);
                         u.patch_voice = u.group - PL_GRP_V1;
+                        u.ovl_msg[0] = '\0';
                         u.overlay = OVL_PATCH;
                     } else if (!strcmp(acts[a], "KIT")) {
                         release_all(m);
+                        u.ovl_msg[0] = '\0';
                         u.overlay = OVL_KIT;
                     } else if (!strcmp(acts[a], "+MOD")) {
                         u.mod_arm = !u.mod_arm;
@@ -2825,7 +3058,9 @@ static int pick_state_key(const pl_model_t *m)
         return (int)(0x700000 | (h & 0x0FFFFF));
     }
     if (u.overlay == OVL_PROJ) {
-        return 0x800000 | (int)((pstore_rev() & 0xFF) << 12) | ((u.cur_proj + 1) << 4) |
+        // Свой старший бит: вместе с диалогом и его слотом в прежние 24 бита не влезает.
+        return 0x40000000 | (int)((pstore_rev() & 0xFF) << 21) | ((u.proj_ui_rev & 0xFF) << 13) |
+               ((u.proj_dlg & 3) << 11) | ((u.proj_target & 15) << 7) | (((u.cur_proj + 1) & 0x1F) << 2) |
                (pl_proj_sync_active(&u.psync) << 1) | (u.proj_init_arm && (int32_t)(u.proj_init_until - u.now) > 0);
     }
     if (u.overlay == OVL_PATCH) {
@@ -2892,6 +3127,13 @@ void ui_start(void)
 {
     lvgl_port_lock(0);
     build();
+    // Активный проект помним между включениями. NVS-слот без записи во флеше считается пустым.
+    int pj = sys_cfg_proj();
+    if (pj >= 0 && pj < PL_PROJ_SLOTS && pstore_proj_used(pj)) {
+        u.cur_proj = pj;
+    } else if (pj >= 0) {
+        sys_cfg_proj_set(-1);
+    }
     lv_mem_monitor_t mon;
     lv_mem_monitor(&mon);
     ESP_LOGI("panel", "lvgl heap: used %d%%, free %u of %u, biggest %u; internal RAM free %u, largest %u", mon.used_pct,

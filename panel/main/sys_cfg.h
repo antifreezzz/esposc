@@ -18,6 +18,10 @@ void sys_cfg_forget_wifi(void);
 int sys_cfg_backlight(void);
 void sys_cfg_set_backlight(int duty);
 
+// Активный проект панели 0..15 или -1: подсвечивается в сетке и в шапке после перезагрузки.
+int sys_cfg_proj(void);
+void sys_cfg_proj_set(int slot);
+
 uint32_t sys_cfg_rev(void);
 
 // Проверяет и сбрасывает флаг RTC входа в WiFi OTA (срабатывает только после программного перезапуска).

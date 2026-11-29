@@ -81,8 +81,8 @@ void app_main(void)
     s_model = heap_caps_calloc(1, sizeof *s_model, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     ESP_ERROR_CHECK(s_model ? ESP_OK : ESP_ERR_NO_MEM);
     pl_model_init(s_model);
+    pstore_init(); // до ui_start: активный проект из NVS сверяется с записанными слотами
     ui_start();
-    pstore_init();
 #ifdef PETRI_BENCH
     petri_bench_start();
 #else

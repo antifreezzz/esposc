@@ -19,6 +19,8 @@
 #define KEY_SSID "wifi_ssid"
 #define KEY_PASS "wifi_pass"
 #define KEY_BL "bl"
+#define KEY_PROJ "proj"
+#define PROJ_SLOTS 16
 #define BL_DEFAULT 200
 #define BL_MIN 40
 #define BL_MAX 255
@@ -35,6 +37,7 @@ static struct {
     char ssid[33];
     char pass[65];
     int backlight;
+    int proj;
     uint32_t rev;
     int nvs_ok;
 } s_cfg;
@@ -63,6 +66,19 @@ static void save_u8(const char *key, uint8_t val)
     }
 }
 
+static void save_i8(const char *key, int8_t val)
+{
+    if (!s_cfg.nvs_ok) {
+        return;
+    }
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_i8(h, key, val);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
 static void save_str(const char *key, const char *val)
 {
     if (!s_cfg.nvs_ok) {
@@ -82,6 +98,7 @@ void sys_cfg_init(void)
     s_cfg.ssid[0] = '\0';
     s_cfg.pass[0] = '\0';
     s_cfg.backlight = BL_DEFAULT;
+    s_cfg.proj = -1;
     s_cfg.rev = 1;
 
     esp_err_t err = nvs_flash_init();
@@ -107,6 +124,10 @@ void sys_cfg_init(void)
     }
     if (nvs_get_u8(h, KEY_BL, &u) == ESP_OK) {
         s_cfg.backlight = clamp_bl(u);
+    }
+    int8_t pj = -1;
+    if (nvs_get_i8(h, KEY_PROJ, &pj) == ESP_OK && pj >= 0 && pj < PROJ_SLOTS) {
+        s_cfg.proj = pj;
     }
     size_t len = sizeof s_cfg.ssid;
     if (nvs_get_str(h, KEY_SSID, s_cfg.ssid, &len) != ESP_OK) {
@@ -232,6 +253,23 @@ void sys_cfg_set_backlight(int duty)
         ESP_LOGW(TAG, "backlight nvs_commit: %s", esp_err_to_name(err));
     }
     nvs_close(h);
+}
+
+int sys_cfg_proj(void)
+{
+    return s_cfg.proj;
+}
+
+void sys_cfg_proj_set(int slot)
+{
+    if (slot < 0 || slot >= PROJ_SLOTS) {
+        slot = -1;
+    }
+    if (slot == s_cfg.proj) {
+        return;
+    }
+    s_cfg.proj = slot;
+    save_i8(KEY_PROJ, (int8_t)slot);
 }
 
 uint32_t sys_cfg_rev(void)
