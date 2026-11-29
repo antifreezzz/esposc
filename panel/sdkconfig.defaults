@@ -36,6 +36,9 @@ CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 # PHY не держим в IRAM, кэш NVS в PSRAM: внутренняя RAM нужна буферу экрана и чашке Петри.
 CONFIG_ESP_PHY_IRAM_OPT=n
 CONFIG_NVS_ALLOCATE_CACHE_IN_SPIRAM=y
+# TCP/IP на ядре 0: ядро 1 занято отрисовкой и чашкой Петри, WiFi в режимах OTA/AGENT.
+CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
+# CONFIG_LWIP_TCPIP_TASK_AFFINITY_NO_AFFINITY is not set
 # Буферы WiFi только для режима OTA: экономим внутреннюю DMA-память рядом с bounce-буфером RGB и LVGL.
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
 CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6
