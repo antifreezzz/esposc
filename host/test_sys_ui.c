@@ -5,19 +5,19 @@
 
 TEST(test_sys_ui_layout_and_hits)
 {
-    int rx[7], ry[7], rw[7], rh[7];
-    for (int i = 0; i < 7; i++) {
+    int rx[8], ry[8], rw[8], rh[8];
+    for (int i = 0; i < 8; i++) {
         CHECK(pl_sys_ui_rect(i, &rx[i], &ry[i], &rw[i], &rh[i]) == 1);
         CHECK(rx[i] >= 0 && ry[i] >= PL_IA_TOP_H);
         CHECK(rx[i] + rw[i] <= 480 && ry[i] + rh[i] <= 480);
         CHECK(rw[i] >= 44 && rh[i] >= 44);
     }
     CHECK(pl_sys_ui_rect(-1, &rx[0], &ry[0], &rw[0], &rh[0]) == 0);
-    CHECK(pl_sys_ui_rect(7, &rx[0], &ry[0], &rw[0], &rh[0]) == 0);
+    CHECK(pl_sys_ui_rect(8, &rx[0], &ry[0], &rw[0], &rh[0]) == 0);
 
     // Ни одна пара прямоугольников не пересекается.
-    for (int i = 0; i < 7; i++) {
-        for (int j = i + 1; j < 7; j++) {
+    for (int i = 0; i < 8; i++) {
+        for (int j = i + 1; j < 8; j++) {
             int ox = rx[i] < rx[j] + rw[j] && rx[j] < rx[i] + rw[i];
             int oy = ry[i] < ry[j] + rh[j] && ry[j] < ry[i] + rh[i];
             CHECK(!(ox && oy));
@@ -29,7 +29,8 @@ TEST(test_sys_ui_layout_and_hits)
     CHECK(pl_sys_ui_at(rx[PL_SYS_WIFI_NET] + 20, ry[PL_SYS_WIFI_NET] + 20) == PL_SYS_NONE);
 
     // Интерактивные элементы попадаются своим центром.
-    const int interactive[] = {PL_SYS_BL, PL_SYS_WIFI_AUTO, PL_SYS_WIFI_AP, PL_SYS_WIFI_FORGET, PL_SYS_OTA_ENTER};
+    const int interactive[] = {PL_SYS_BL, PL_SYS_WIFI_AUTO, PL_SYS_WIFI_AP, PL_SYS_WIFI_FORGET, PL_SYS_OTA_ENTER,
+                               PL_SYS_AGENT};
     for (size_t k = 0; k < sizeof interactive / sizeof interactive[0]; k++) {
         int id = interactive[k];
         CHECK(pl_sys_ui_at(rx[id] + rw[id] / 2, ry[id] + rh[id] / 2) == id);

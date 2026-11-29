@@ -6,3 +6,6 @@ int ota_boot_hold_check(void);
 
 // Запускает выделенный режим WiFi OTA (экран статуса, WiFi STA/AP, HTTP-сервер, прошивка панели и синта по UART).
 void ota_mode_run(void);
+
+// Мост для агента: обычный синт продолжает играть, панель поднимает WiFi, HTTP-прошивку и TCP-логи.
+void agent_mode_run(void);

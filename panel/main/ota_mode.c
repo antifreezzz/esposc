@@ -22,6 +22,8 @@
 #include "freertos/task.h"
 
 #include "display.h"
+#include "link.h"
+#include "netlog.h"
 #include "ota_web.h"
 #include "pl_ota.h"
 #include "pl_proto.h"
@@ -79,11 +81,14 @@ typedef struct {
     volatile int busy;
     volatile int reboot_req;
     volatile int64_t reboot_at_us;
+    int agent; // мост для агента: синт играет, панель отдает WiFi OTA и логи
 } ota_ctx_t;
 
 static ota_ctx_t *s_ctx;
 static int s_boot_hold_pct;
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
+static pl_model_t *s_link_model;
+static volatile int s_link_paused;
 
 static void ctx_ui_lock(void)
 {
@@ -336,7 +341,7 @@ static void ota_screen_draw(lv_event_t *e)
     l.font = &bc_22;
     l.align = LV_TEXT_ALIGN_LEFT;
     l.color = lv_color_hex(C_ACCENT);
-    l.text = "WIFI OTA UPDATE";
+    l.text = s_ctx->agent ? "AGENT BRIDGE" : "WIFI OTA UPDATE";
     lv_area_t hta = {18, 9, 320, 36};
     lv_draw_label(layer, &l, &hta);
 
@@ -379,6 +384,9 @@ static void ota_screen_draw(lv_event_t *e)
     l.font = &bc_15;
     l.color = lv_color_hex(C_DIM);
     l.text = "2. OPEN IN BROWSER OR RUN tools/ota.py";
+    if (s_ctx->agent) {
+        l.text = "2. LOGS: TCP 3333, HTTP FOR FLASH";
+    }
     lv_area_t n3 = {32, 120, 446, 138};
     lv_draw_label(layer, &l, &n3);
 
@@ -407,6 +415,10 @@ static void ota_screen_draw(lv_event_t *e)
     if (s_ctx->have_synth_ver) {
         snprintf(line, sizeof line, "SYNTH:  UPDATED (%s)", s_ctx->synth_ver);
         l.color = lv_color_hex(C_OK);
+    } else if (s_ctx->agent && s_link_model) {
+        int linked = pl_model_linked(s_link_model, (uint32_t)(esp_timer_get_time() / 1000));
+        snprintf(line, sizeof line, "SYNTH:  %s", linked ? "LINKED, LOGS ON" : "WAITING...");
+        l.color = lv_color_hex(linked ? C_OK : C_DIM);
     } else {
         snprintf(line, sizeof line, "SYNTH:  READY ON UART1");
         l.color = lv_color_hex(C_DIM);
@@ -876,9 +888,9 @@ static esp_err_t handle_info(httpd_req_t *req)
     char buf[448];
     snprintf(buf, sizeof buf,
              "{\"panel_ver\":\"%s\",\"panel_slot\":\"%s\",\"panel_pending\":%d,\"wifi_mode\":%d,"
-             "\"wifi_ssid\":\"%s\",\"wifi_has_pass\":%d,\"ip\":\"%s\",\"ap_mode\":%d,\"busy\":%d}",
+             "\"wifi_ssid\":\"%s\",\"wifi_has_pass\":%d,\"ip\":\"%s\",\"ap_mode\":%d,\"busy\":%d,\"agent\":%d}",
              esc_ver, sname, s_ctx->panel_pending, sys_cfg_wifi_mode(), esc_ssid, has_pass, esc_ip,
-             s_ctx->ap_mode, s_ctx->busy);
+             s_ctx->ap_mode, s_ctx->busy, s_ctx->agent);
     send_json(req, NULL, buf);
     return ESP_OK;
 }
@@ -1055,7 +1067,8 @@ static esp_err_t handle_wifi_save(httpd_req_t *req)
     sys_cfg_set_wifi(use_ssid, use_pass, mode);
     send_json(req, NULL, "{\"ok\":true}");
     if (apply) {
-        ctx_schedule_reboot(REBOOT_OTA, 400000LL);
+        // В режиме моста возвращаемся в него же с новыми настройками, а не в OTA.
+        ctx_schedule_reboot(s_ctx->agent ? REBOOT_NORMAL : REBOOT_OTA, 400000LL);
     } else {
         ctx_busy_release();
     }
@@ -1280,7 +1293,18 @@ static esp_err_t handle_ota_synth(httpd_req_t *req)
     }
 
     char err_msg[96];
+    if (s_ctx->agent) {
+        // Остановить разбор связи: UART1 на время прошивки принадлежит OTA-протоколу.
+        s_link_paused = 1;
+        vTaskDelay(pdMS_TO_TICKS(40));
+        uart_flush_input(UART_PORT);
+        link_reset();
+    }
     int ok = synth_uart_flash(img, total, err_msg, sizeof err_msg);
+    if (s_ctx->agent) {
+        link_reset();
+        s_link_paused = 0;
+    }
     heap_caps_free(img);
     if (!ok) {
         ctx_busy_release();
@@ -1330,6 +1354,22 @@ static esp_err_t handle_reboot(httpd_req_t *req)
     return ESP_OK;
 }
 
+static esp_err_t handle_agent_exit(httpd_req_t *req)
+{
+    if (!s_ctx->agent) {
+        send_json(req, "400 Bad Request", "{\"ok\":false,\"error\":\"Not in agent mode\"}");
+        return ESP_OK;
+    }
+    if (!ctx_busy_acquire()) {
+        send_json(req, "409 Conflict", "{\"ok\":false,\"error\":\"Busy\"}");
+        return ESP_OK;
+    }
+    send_json(req, NULL, "{\"ok\":true,\"rebooting\":true}");
+    sys_agent_clear_flag();
+    ctx_schedule_reboot(REBOOT_NORMAL, 300000LL);
+    return ESP_OK;
+}
+
 static void http_start(void)
 {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
@@ -1352,6 +1392,7 @@ static void http_start(void)
         {.uri = "/ota/panel", .method = HTTP_POST, .handler = handle_ota_panel},
         {.uri = "/ota/synth", .method = HTTP_POST, .handler = handle_ota_synth},
         {.uri = "/api/reboot", .method = HTTP_POST, .handler = handle_reboot},
+        {.uri = "/api/agent/exit", .method = HTTP_POST, .handler = handle_agent_exit},
     };
     for (size_t i = 0; i < sizeof routes / sizeof routes[0]; i++) {
         ESP_ERROR_CHECK(httpd_register_uri_handler(srv, &routes[i]));
@@ -1457,5 +1498,131 @@ void ota_mode_run(void)
         }
         was_down = down;
         vTaskDelay(pdMS_TO_TICKS(20));
+    }
+}
+
+// Мост для агента: синт продолжает играть, панель поднимает WiFi, HTTP-прошивку и TCP-логи.
+// Полный интерфейс и чашка Петри не запускаются: на экране только статус.
+void agent_mode_run(void)
+{
+    s_ctx = calloc(1, sizeof *s_ctx);
+    ESP_ERROR_CHECK(s_ctx ? ESP_OK : ESP_ERR_NO_MEM);
+    s_ctx->agent = 1;
+    snprintf(s_ctx->status, sizeof s_ctx->status, "STARTING AGENT BRIDGE...");
+    int pending = sys_ota_pending();
+
+    lvgl_port_lock(0);
+    s_ctx->panel_pending = pending;
+    s_ctx->scr = lv_screen_active();
+    lv_obj_set_style_bg_color(s_ctx->scr, lv_color_hex(C_BG), 0);
+    lv_obj_set_scrollable(s_ctx->scr, false);
+    lv_obj_add_event_cb(s_ctx->scr, ota_screen_draw, LV_EVENT_DRAW_MAIN, NULL);
+    lv_obj_invalidate(s_ctx->scr);
+    lvgl_port_unlock();
+
+    // UART1 уже настроен на те же пины и скорость, что нужны прошивке синта.
+    ESP_ERROR_CHECK(link_start());
+    link_set_log_cb(netlog_synth);
+    s_link_model = heap_caps_calloc(1, sizeof *s_link_model, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (s_link_model) {
+        pl_model_init(s_link_model);
+    } else {
+        ESP_LOGE(TAG, "no PSRAM for link model");
+    }
+
+    netlog_init();
+    wifi_start(s_ctx);
+    http_start();
+    netlog_start_server();
+    ui_set_status("READY: WIFI, OTA AND TCP 3333", 0, 0, 0, 0);
+
+    int was_down = 0, x0 = 0, y0 = 0, lx = 0, ly = 0;
+    int exit_hold = 0;
+    int64_t exit_hold_start = 0;
+    int tx = 0, ty = 0;
+    int ota_confirmed = 0;
+    uint32_t last_ui = 0;
+    while (display_touch(&tx, &ty)) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+
+    for (;;) {
+        int rreq;
+        int64_t rat;
+        portENTER_CRITICAL(&s_lock);
+        rreq = s_ctx->reboot_req;
+        rat = s_ctx->reboot_at_us;
+        portEXIT_CRITICAL(&s_lock);
+        if (rreq != REBOOT_NONE && esp_timer_get_time() >= rat) {
+            if (rreq == REBOOT_ROLLBACK) {
+                sys_ota_rollback_and_reboot();
+                sys_ota_clear_flag();
+                vTaskDelay(pdMS_TO_TICKS(50));
+                esp_restart();
+            } else {
+                display_set_backlight(0);
+                if (rreq == REBOOT_OTA) {
+                    sys_ota_set_flag();
+                } else {
+                    sys_ota_clear_flag();
+                }
+                vTaskDelay(pdMS_TO_TICKS(50));
+                esp_restart();
+            }
+        }
+
+        uint32_t ms = (uint32_t)(esp_timer_get_time() / 1000);
+        if (!ota_confirmed && ms >= 2000) {
+            ota_confirmed = 1;
+            sys_ota_mark_valid();
+        }
+        if (s_link_model && !s_link_paused) {
+            link_poll(s_link_model, ms);
+        }
+        if (!s_ctx->busy && ms - last_ui >= 1000u) {
+            last_ui = ms;
+            int linked = s_link_model && pl_model_linked(s_link_model, ms);
+            ui_set_status(linked ? "READY: LINK UP, LOGS ON 3333" : "READY: WAITING FOR SYNTH, TCP 3333", 0, 0, 0, 0);
+        }
+
+        int down = display_touch(&tx, &ty);
+        int rb_x0, rb_w, ex_x0, ex_w;
+        btn_areas(&rb_x0, &rb_w, &ex_x0, &ex_w);
+        int in_exit = tx >= ex_x0 && tx < ex_x0 + ex_w && ty >= BTN_Y0 && ty < BTN_Y0 + BTN_H;
+
+        if (down) {
+            if (!was_down) {
+                x0 = tx;
+                y0 = ty;
+                if (in_exit) {
+                    exit_hold = 1;
+                    exit_hold_start = esp_timer_get_time();
+                }
+            }
+            lx = tx;
+            ly = ty;
+            if (exit_hold) {
+                if (!in_exit) {
+                    exit_hold = 0;
+                } else if (esp_timer_get_time() - exit_hold_start >= EXIT_HOLD_US) {
+                    sys_agent_exit_and_reboot();
+                }
+            }
+        } else if (was_down) {
+            exit_hold = 0;
+            if (!s_ctx->busy) {
+                int ox_exit = x0 >= ex_x0 && x0 < ex_x0 + ex_w && y0 >= BTN_Y0 && y0 < BTN_Y0 + BTN_H;
+                int lx_exit = lx >= ex_x0 && lx < ex_x0 + ex_w && ly >= BTN_Y0 && ly < BTN_Y0 + BTN_H;
+                int ox_roll = rb_w > 0 && x0 >= rb_x0 && x0 < rb_x0 + rb_w && y0 >= BTN_Y0 && y0 < BTN_Y0 + BTN_H;
+                int lx_roll = rb_w > 0 && lx >= rb_x0 && lx < rb_x0 + rb_w && ly >= BTN_Y0 && ly < BTN_Y0 + BTN_H;
+                if (ox_exit && lx_exit) {
+                    sys_agent_exit_and_reboot();
+                } else if (ox_roll && lx_roll) {
+                    sys_ota_rollback_and_reboot();
+                }
+            }
+        }
+        was_down = down;
+        vTaskDelay(pdMS_TO_TICKS(10));
     }
 }

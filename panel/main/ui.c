@@ -119,8 +119,8 @@ static struct {
     char prj_btn[8];
     int flash_cell;
     uint32_t flash_until, now;
-    int sys_bl_drag, sys_bl_val, sys_ota_hold;
-    uint32_t sys_ota_t0;
+    int sys_bl_drag, sys_bl_val, sys_ota_hold, sys_agent_hold;
+    uint32_t sys_ota_t0, sys_agent_t0;
 } u;
 
 static const pl_model_t *pick_m; // модель для отрисовки в событиях LV_EVENT_DRAW_MAIN
@@ -1517,38 +1517,46 @@ static void pick_draw(lv_event_t *e)
         lv_area_t fta = {x + 4, y + (h - 18) / 2, x + w - 5, y + h - 4};
         lv_draw_label(layer, &l, &fta);
 
-        // Кнопка перехода в режим обновления (удержание 1 с).
-        pl_sys_ui_rect(PL_SYS_OTA_ENTER, &x, &y, &w, &h);
-        lv_area_t oa = {x, y, x + w - 1, y + h - 1};
-        lv_draw_fill(layer, &f, &oa);
-        if (u.sys_ota_hold) {
-            uint32_t held = u.now >= u.sys_ota_t0 ? u.now - u.sys_ota_t0 : 0;
-            if (held > 1000) {
-                held = 1000;
+        // Две кнопки с удержанием 1 с: обновление по WiFi и мост для агента.
+        const int ids[2] = {PL_SYS_OTA_ENTER, PL_SYS_AGENT};
+        const char *titles[2] = {"WIFI UPDATE", "AGENT MODE"};
+        const char *subs[2] = {"HOLD 1s: OTA", "HOLD 1s: WIFI + LOGS"};
+        const int holds[2] = {u.sys_ota_hold, u.sys_agent_hold};
+        const uint32_t t0[2] = {u.sys_ota_t0, u.sys_agent_t0};
+        for (int k = 0; k < 2; k++) {
+            pl_sys_ui_rect(ids[k], &x, &y, &w, &h);
+            lv_area_t ba = {x, y, x + w - 1, y + h - 1};
+            lv_draw_fill(layer, &f, &ba);
+            if (holds[k]) {
+                uint32_t held = u.now >= t0[k] ? u.now - t0[k] : 0;
+                if (held > 1000) {
+                    held = 1000;
+                }
+                int hw = (int)(held * (uint32_t)(w - 12) / 1000u);
+                if (hw > 0) {
+                    lv_draw_fill_dsc_t ff;
+                    lv_draw_fill_dsc_init(&ff);
+                    ff.radius = 8;
+                    ff.color = lv_color_hex(ui_mix(C_ACCENT, C_BAR, 140));
+                    lv_area_t fill = {x + 6, y + 6, x + 6 + hw, y + h - 7};
+                    lv_draw_fill(layer, &ff, &fill);
+                }
             }
-            int hw = (int)(held * (uint32_t)(w - 12) / 1000u);
-            if (hw > 0) {
-                lv_draw_fill_dsc_t ff;
-                lv_draw_fill_dsc_init(&ff);
-                ff.radius = 8;
-                ff.color = lv_color_hex(ui_mix(C_ACCENT, C_BAR, 140));
-                lv_area_t fill = {x + 6, y + 6, x + 6 + hw, y + h - 7};
-                lv_draw_fill(layer, &ff, &fill);
-            }
+            b.width = holds[k] ? 2 : 1;
+            b.color = lv_color_hex(C_ACCENT);
+            lv_draw_border(layer, &b, &ba);
+            l.font = &bc_17;
+            l.align = LV_TEXT_ALIGN_CENTER;
+            l.color = lv_color_hex(C_ACCENT);
+            l.text = titles[k];
+            lv_area_t ta = {x + 6, y + 16, x + w - 7, y + 40};
+            lv_draw_label(layer, &l, &ta);
+            l.font = &bc_15;
+            l.color = lv_color_hex(C_DIM);
+            l.text = holds[k] ? "HOLDING..." : subs[k];
+            lv_area_t sa = {x + 6, y + 47, x + w - 7, y + h - 7};
+            lv_draw_label(layer, &l, &sa);
         }
-        b.width = u.sys_ota_hold ? 2 : 1;
-        b.color = lv_color_hex(C_ACCENT);
-        lv_draw_border(layer, &b, &oa);
-        l.font = &bc_22;
-        l.color = lv_color_hex(C_ACCENT);
-        l.text = "WIFI UPDATE MODE";
-        lv_area_t ota = {x + 8, y + 18, x + w - 9, y + 44};
-        lv_draw_label(layer, &l, &ota);
-        l.font = &bc_15;
-        l.color = lv_color_hex(C_DIM);
-        l.text = u.sys_ota_hold ? "HOLDING..." : "HOLD 1s TO REBOOT INTO OTA";
-        lv_area_t osa = {x + 8, y + 49, x + w - 9, y + h - 6};
-        lv_draw_label(layer, &l, &osa);
         return;
     }
 
@@ -2631,6 +2639,7 @@ static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap
             if (nav == PL_NAV_CLOSE) {
                 u.sys_bl_drag = 0;
                 u.sys_ota_hold = 0;
+                u.sys_agent_hold = 0;
                 u.overlay = OVL_NONE;
             }
             return;
@@ -2644,6 +2653,9 @@ static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap
             } else if (h0 == PL_SYS_OTA_ENTER) {
                 u.sys_ota_hold = 1;
                 u.sys_ota_t0 = u.press.t0;
+            } else if (h0 == PL_SYS_AGENT) {
+                u.sys_agent_hold = 1;
+                u.sys_agent_t0 = u.press.t0;
             }
         }
         if (down) {
@@ -2663,6 +2675,14 @@ static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap
                 }
                 return;
             }
+            if (u.sys_agent_hold) {
+                if (pl_sys_ui_at(x, y) != PL_SYS_AGENT) {
+                    u.sys_agent_hold = 0;
+                } else if (ms - u.sys_agent_t0 >= 1000u) {
+                    sys_agent_request_and_reboot();
+                }
+                return;
+            }
         }
         if (!down || ev == PL_PRESS_END || ev == PL_PRESS_RELEASE) {
             if (u.sys_bl_drag) {
@@ -2670,6 +2690,7 @@ static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap
                 u.sys_bl_drag = 0;
             }
             u.sys_ota_hold = 0;
+            u.sys_agent_hold = 0;
         }
         if (tap) {
             int h0 = pl_sys_ui_at(x0, y0);
@@ -2824,6 +2845,7 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
                     release_all(m);
                     u.sys_bl_drag = 0;
                     u.sys_ota_hold = 0;
+                    u.sys_agent_hold = 0;
                     u.sys_bl_val = sys_cfg_backlight();
                     u.overlay = OVL_SYS;
                 }
@@ -3093,6 +3115,10 @@ static int pick_state_key(const pl_model_t *m)
         if (u.sys_ota_hold) {
             uint32_t held = u.now >= u.sys_ota_t0 ? u.now - u.sys_ota_t0 : 0;
             h = (h ^ (1u + held / 60u)) * 16777619u;
+        }
+        if (u.sys_agent_hold) {
+            uint32_t held = u.now >= u.sys_agent_t0 ? u.now - u.sys_agent_t0 : 0;
+            h = (h ^ (2u + held / 60u)) * 16777619u;
         }
         h = (h ^ (uint32_t)sys_ota_pending()) * 16777619u;
         h = (h ^ (uint32_t)sys_cfg_wifi_mode()) * 16777619u;

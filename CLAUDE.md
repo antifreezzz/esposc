@@ -76,6 +76,15 @@
   После OTA панель может грузиться с `ESP_OTA_IMG_PENDING_VERIFY` (метка `TEST`): кнопка `ROLLBACK` на экране OTA и в веб-интерфейсе,
   `POST /api/rollback` или `python3 tools/ota.py rollback` возвращают прошлую прошивку. Пока работающее приложение
   не подтверждено, `esp_ota_begin` отказывается шить новый образ.
+- Мост для агента (`AGENT`, `agent_mode_run` в `ota_mode.c`): флаг в RTC (`sys_agent_*` в `sys_cfg.c`), вход удержанием
+  `AGENT MODE` в настройках. Панель поднимает WiFi, HTTP-прошивку и TCP-порт 3333, но не запускает `ui_start` и
+  `petri_task`: полный интерфейс и чашка не считаются, синт продолжает играть. Логи синта идут кадром `PL_LOG` 50
+  (`pl_log.h`, нагрузка 128 байт, первый байт - длина) через `panel_log.c` (кольцо PSRAM, vprintf-хук, разбор в
+  `link_task`), логи панели и синта отдает `panel/main/netlog.c`. Прошивка синта: `synth_uart_flash` на время
+  останавливает `link_poll` (`s_link_paused`), шлет `PL_OTA_ENTER` и после записи делает `link_reset`. Выход:
+  `POST /api/agent/exit`, удержание `EXIT` или питание. Флаг переживает OTA панели и возвращает в AGENT. Логи не
+  пишутся во flash; без TCP-клиента хранится только хвост в PSRAM. `modelbench` стартует до `panel_uart` и пока
+  остается на USB.
 
 ## Как пользователь работает с BSP
 

@@ -29,6 +29,12 @@ int sys_ota_flag_consume(void);
 void sys_ota_set_flag(void);
 void sys_ota_clear_flag(void);
 void sys_ota_request_and_reboot(void);
+// Флаг режима AGENT: живет в RTC до снятия питания или явного выхода, переживает OTA-перезагрузки.
+int sys_agent_flag(void);
+void sys_agent_set_flag(void);
+void sys_agent_clear_flag(void);
+void sys_agent_request_and_reboot(void);
+void sys_agent_exit_and_reboot(void);
 // Пометить текущую прошивку негодной и перезагрузиться в рабочий слот (откат после неудачного OTA).
 void sys_ota_rollback_and_reboot(void);
 

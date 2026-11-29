@@ -77,6 +77,10 @@ void app_main(void)
         ota_mode_run();
         return;
     }
+    if (sys_agent_flag()) {
+        agent_mode_run();
+        return;
+    }
     ESP_ERROR_CHECK(link_start());
     s_model = heap_caps_calloc(1, sizeof *s_model, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     ESP_ERROR_CHECK(s_model ? ESP_OK : ESP_ERR_NO_MEM);

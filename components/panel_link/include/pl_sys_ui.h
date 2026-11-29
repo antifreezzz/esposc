@@ -11,6 +11,7 @@ enum {
     PL_SYS_WIFI_NET = 4,    // неинтерактивная карточка сохранённой сети
     PL_SYS_WIFI_FORGET = 5, // кнопка очистки сохранённой сети
     PL_SYS_OTA_ENTER = 6,   // кнопка входа в режим обновления WiFi (удержание 1 с)
+    PL_SYS_AGENT = 7,       // кнопка входа в режим моста для агента: WiFi, OTA и логи (удержание 1 с)
 };
 
 int pl_sys_ui_rect(int item, int *x, int *y, int *w, int *h);

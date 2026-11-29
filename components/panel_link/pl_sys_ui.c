@@ -10,14 +10,15 @@ typedef struct {
     short interactive;
 } sys_rect_t;
 
-static const sys_rect_t RECTS[7] = {
+static const sys_rect_t RECTS[8] = {
     [PL_SYS_INFO_CARD] = {16, 54, 448, 98, 0},
     [PL_SYS_BL] = {16, 166, 448, 64, 1},
     [PL_SYS_WIFI_AUTO] = {16, 244, 218, 54, 1},
     [PL_SYS_WIFI_AP] = {246, 244, 218, 54, 1},
     [PL_SYS_WIFI_NET] = {16, 308, 312, 56, 0},
     [PL_SYS_WIFI_FORGET] = {338, 308, 126, 56, 1},
-    [PL_SYS_OTA_ENTER] = {16, 382, 448, 82, 1},
+    [PL_SYS_OTA_ENTER] = {16, 382, 220, 82, 1},
+    [PL_SYS_AGENT] = {244, 382, 220, 82, 1},
 };
 
 int pl_sys_ui_rect(int item, int *x, int *y, int *w, int *h)

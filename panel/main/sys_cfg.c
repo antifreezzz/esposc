@@ -25,12 +25,16 @@
 #define BL_MIN 40
 #define BL_MAX 255
 #define OTA_RTC_MAGIC 0x504F5441u // "POTA"
+#define AGENT_RTC_MAGIC 0x4147454Eu // "AGEN"
 
 static const char *TAG = "sys_cfg";
 
 // Флаг переживает esp_restart(), сбрасывается при снятии питания.
 RTC_NOINIT_ATTR static uint32_t s_ota_magic;
 RTC_NOINIT_ATTR static uint32_t s_ota_inv;
+// Режим AGENT: не сбрасывается при чтении, выход только по команде или питанию.
+RTC_NOINIT_ATTR static uint32_t s_agent_magic;
+RTC_NOINIT_ATTR static uint32_t s_agent_inv;
 
 static struct {
     int wifi_mode;
@@ -302,6 +306,41 @@ void sys_ota_request_and_reboot(void)
     ESP_LOGI(TAG, "rebooting into WiFi OTA mode");
     display_set_backlight(0);
     sys_ota_set_flag();
+    vTaskDelay(pdMS_TO_TICKS(20));
+    esp_restart();
+}
+
+int sys_agent_flag(void)
+{
+    return s_agent_magic == AGENT_RTC_MAGIC && s_agent_inv == ~AGENT_RTC_MAGIC;
+}
+
+void sys_agent_set_flag(void)
+{
+    s_agent_magic = AGENT_RTC_MAGIC;
+    s_agent_inv = ~AGENT_RTC_MAGIC;
+}
+
+void sys_agent_clear_flag(void)
+{
+    s_agent_magic = 0;
+    s_agent_inv = 0;
+}
+
+void sys_agent_request_and_reboot(void)
+{
+    ESP_LOGI(TAG, "rebooting into agent bridge mode");
+    display_set_backlight(0);
+    sys_agent_set_flag();
+    vTaskDelay(pdMS_TO_TICKS(20));
+    esp_restart();
+}
+
+void sys_agent_exit_and_reboot(void)
+{
+    ESP_LOGI(TAG, "leaving agent bridge mode");
+    display_set_backlight(0);
+    sys_agent_clear_flag();
     vTaskDelay(pdMS_TO_TICKS(20));
     esp_restart();
 }

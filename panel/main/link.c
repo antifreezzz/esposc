@@ -22,6 +22,11 @@ void link_set_log_cb(link_log_cb_t cb)
     s_log_cb = cb;
 }
 
+void link_reset(void)
+{
+    pl_rx_init(&s_rx);
+}
+
 static void send(uint8_t type, const void *p, size_t n)
 {
     uint8_t f[PL_FRAME_MAX];
