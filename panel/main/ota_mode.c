@@ -1456,9 +1456,11 @@ void ota_mode_run(void)
     lvgl_port_unlock();
 
     display_backlight_off(); // пока WiFi не поднялся, подсветка не ест 5 В вместе с его пиком
+    display_panel_on(0);     // и сама панель погашена: на экране черно, пока нет сети
     uart_start();
     wifi_start(s_ctx);
     http_start();
+    display_panel_on(1);
     display_set_backlight(pl_bootmode_backlight(sys_cfg_backlight(), 1));
     ui_set_status("READY FOR UPDATE", 0, 0, 0, 0);
 
@@ -1572,6 +1574,7 @@ void agent_mode_run(void)
     lvgl_port_unlock();
 
     display_backlight_off(); // пока WiFi не поднялся, подсветка не ест 5 В вместе с его пиком
+    display_panel_on(0);     // и сама панель погашена: на экране черно, пока нет сети
     // UART1 уже настроен на те же пины и скорость, что нужны прошивке синта.
     ESP_ERROR_CHECK(link_start());
     link_set_log_cb(netlog_synth);
@@ -1586,6 +1589,7 @@ void agent_mode_run(void)
     wifi_start(s_ctx);
     http_start();
     netlog_start_server();
+    display_panel_on(1);
     display_set_backlight(pl_bootmode_backlight(sys_cfg_backlight(), 1));
     ui_set_status("READY: WIFI, OTA AND TCP 3333", 0, 0, 0, 0);
     ESP_LOGI(TAG, "agent ready: internal free=%u largest=%u",

@@ -105,6 +105,7 @@ void app_main(void)
     ESP_ERROR_CHECK(display_start());
     if (want_ota || want_agent) {
         display_backlight_off(); // WiFi-режим: пока не поднялся, подсветка не ест 5 В
+        display_panel_on(0);     // и панель погашена, чтобы не светить статусом
     } else {
         display_set_backlight(sys_cfg_backlight());
     }

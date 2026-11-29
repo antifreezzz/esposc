@@ -417,7 +417,8 @@ void sys_ota_clear_flag(void)
 void sys_ota_request_and_reboot(void)
 {
     ESP_LOGI(TAG, "rebooting into WiFi OTA mode");
-    display_set_backlight(0);
+    display_panel_on(0); // панель гаснет до перезагрузки и остается черной, пока не поднимется WiFi
+    display_backlight_off();
     sys_ota_set_flag();
     vTaskDelay(pdMS_TO_TICKS(20));
     esp_restart();
@@ -446,7 +447,8 @@ void sys_agent_clear_flag(void)
 void sys_agent_request_and_reboot(void)
 {
     ESP_LOGI(TAG, "rebooting into agent bridge mode");
-    display_set_backlight(0);
+    display_panel_on(0); // панель гаснет до перезагрузки и остается черной, пока не поднимется WiFi
+    display_backlight_off();
     sys_agent_set_flag();
     vTaskDelay(pdMS_TO_TICKS(20));
     esp_restart();

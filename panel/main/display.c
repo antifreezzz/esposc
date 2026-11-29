@@ -203,6 +203,15 @@ void display_backlight_off(void)
     ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
 }
 
+// Погасить саму панель (команда DISPOFF по 3-wire SPI): даже если подсветка
+// осталась гореть, на экране черно, и панель не тратит ток на развертку.
+void display_panel_on(int on)
+{
+    if (s_panel) {
+        esp_lcd_panel_disp_on_off(s_panel, on ? true : false);
+    }
+}
+
 void display_rgb_restart(void)
 {
     if (s_panel) {
@@ -298,7 +307,8 @@ static esp_err_t screen_start(void)
         .flags.fb_in_psram = 1,
     };
     st7701_vendor_config_t vendor = {.init_cmds = INIT, .init_cmds_size = sizeof INIT / sizeof INIT[0],
-                                     .rgb_config = &rgb, .flags = {.mirror_by_cmd = 1, .auto_del_panel_io = 0}};
+                                     .rgb_config = &rgb,
+                                     .flags = {.mirror_by_cmd = 1, .auto_del_panel_io = 0}};
     esp_lcd_panel_dev_config_t dev = {.reset_gpio_num = GPIO_NUM_NC, .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,
                                       .bits_per_pixel = 16, .vendor_config = &vendor};
     esp_lcd_panel_handle_t panel;

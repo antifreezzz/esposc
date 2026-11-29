@@ -12,6 +12,8 @@ void display_rgb_restart(void);
 void display_set_backlight(int duty);
 // Полное гашение подсветки (ШИМ 0): на время подъема WiFi, когда важен каждый миллиампер.
 void display_backlight_off(void);
+// Включить или погасить панель командой DISPOFF (черный экран независимо от подсветки).
+void display_panel_on(int on);
 // Касание: 1 - палец на экране, координаты в пикселях экрана.
 int display_touch(int *x, int *y);
 // До двух пальцев одновременно (мультитач GT911): возвращает число пальцев 0..2, палец 1 держится по track_id.
