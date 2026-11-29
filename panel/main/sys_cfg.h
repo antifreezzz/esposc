@@ -26,6 +26,19 @@ void sys_cfg_proj_set(int slot);
 int sys_cfg_agent_boot(void);
 void sys_cfg_agent_boot_set(int on);
 
+// Одноразовые флаги входа в OTA/AGENT в NVS: переживают просадку питания при перезагрузке.
+// Режим снимает свой флаг через несколько секунд после старта WiFi.
+void sys_cfg_ota_boot_set(void);
+int sys_cfg_ota_boot(void);
+void sys_cfg_ota_boot_clear(void);
+void sys_cfg_agent_once_set(void);
+int sys_cfg_agent_once(void);
+void sys_cfg_agent_once_clear(void);
+
+// Счетчик неудачных попыток поднять WiFi-режим (OTA/AGENT): предел против петли brownout.
+int sys_cfg_mode_try(void);
+void sys_cfg_mode_try_set(int n);
+
 uint32_t sys_cfg_rev(void);
 
 // Проверяет и сбрасывает флаг RTC входа в WiFi OTA (срабатывает только после программного перезапуска).

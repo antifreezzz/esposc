@@ -25,6 +25,7 @@
 #include "link.h"
 #include "netlog.h"
 #include "ota_web.h"
+#include "pl_bootmode.h"
 #include "pl_ota.h"
 #include "pl_proto.h"
 #include "sys_cfg.h"
@@ -549,6 +550,11 @@ static void start_ap_mode(ota_ctx_t *ctx)
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap));
     ESP_ERROR_CHECK(esp_wifi_start());
+    esp_err_t txp = esp_wifi_set_max_tx_power(44);
+    if (txp != ESP_OK) {
+        ESP_LOGW(TAG, "max tx power: %s", esp_err_to_name(txp));
+    }
+    esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW20);
 
     esp_netif_ip_info_t ip = {0};
     char ip_buf[20];
@@ -602,6 +608,12 @@ static void wifi_start(ota_ctx_t *ctx)
         ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
         ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta));
         ESP_ERROR_CHECK(esp_wifi_start());
+        // 11 dBm вместо 20 и 20 МГц: панель рядом с роутером, пик по питанию заметно ниже.
+        esp_err_t txp = esp_wifi_set_max_tx_power(44);
+        if (txp != ESP_OK) {
+            ESP_LOGW(TAG, "max tx power: %s", esp_err_to_name(txp));
+        }
+        esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW20);
 
         EventBits_t bits = xEventGroupWaitBits(ctx->wifi_ev, BIT_GOT_IP | BIT_STA_FAIL, pdFALSE, pdFALSE,
                                                pdMS_TO_TICKS(STA_CONNECT_TIMEOUT_MS));
@@ -1440,9 +1452,11 @@ void ota_mode_run(void)
     lv_obj_invalidate(s_ctx->scr);
     lvgl_port_unlock();
 
+    display_set_backlight(0); // пока WiFi не поднялся, подсветка не ест 5 В вместе с его пиком
     uart_start();
     wifi_start(s_ctx);
     http_start();
+    display_set_backlight(pl_bootmode_backlight(sys_cfg_backlight(), 1));
     ui_set_status("READY FOR UPDATE", 0, 0, 0, 0);
 
     int was_down = 0, x0 = 0, y0 = 0, lx = 0, ly = 0;
@@ -1453,6 +1467,10 @@ void ota_mode_run(void)
         vTaskDelay(pdMS_TO_TICKS(20));
     }
 
+    // Флаг в NVS держим, пока WiFi не проживет несколько секунд: просадка питания на старте
+    // не должна выбрасывать из OTA. После этого режим считается поднятым, флаг снимаем.
+    int64_t started = esp_timer_get_time();
+    int boot_flag_cleared = 0;
     for (;;) {
         int rreq;
         int64_t rat;
@@ -1460,6 +1478,11 @@ void ota_mode_run(void)
         rreq = s_ctx->reboot_req;
         rat = s_ctx->reboot_at_us;
         portEXIT_CRITICAL(&s_lock);
+        if (!boot_flag_cleared && esp_timer_get_time() - started >= 5000000LL) {
+            boot_flag_cleared = 1;
+            sys_cfg_ota_boot_clear();
+            sys_cfg_mode_try_set(0); // режим поднялся: счетчик brownout-попыток обнулен
+        }
         if (rreq != REBOOT_NONE && esp_timer_get_time() >= rat) {
             if (rreq == REBOOT_ROLLBACK) {
                 sys_ota_rollback_and_reboot();
@@ -1545,6 +1568,7 @@ void agent_mode_run(void)
     lv_obj_invalidate(s_ctx->scr);
     lvgl_port_unlock();
 
+    display_set_backlight(0); // пока WiFi не поднялся, подсветка не ест 5 В вместе с его пиком
     // UART1 уже настроен на те же пины и скорость, что нужны прошивке синта.
     ESP_ERROR_CHECK(link_start());
     link_set_log_cb(netlog_synth);
@@ -1559,6 +1583,7 @@ void agent_mode_run(void)
     wifi_start(s_ctx);
     http_start();
     netlog_start_server();
+    display_set_backlight(pl_bootmode_backlight(sys_cfg_backlight(), 1));
     ui_set_status("READY: WIFI, OTA AND TCP 3333", 0, 0, 0, 0);
     ESP_LOGI(TAG, "agent ready: internal free=%u largest=%u",
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
@@ -1575,6 +1600,9 @@ void agent_mode_run(void)
         vTaskDelay(pdMS_TO_TICKS(20));
     }
 
+    // Одноразовый флаг AGENT снимаем, когда WiFi уже пожил: просадка питания не выбросит из моста.
+    int64_t started = esp_timer_get_time();
+    int boot_flag_cleared = 0;
     for (;;) {
         int rreq;
         int64_t rat;
@@ -1582,6 +1610,11 @@ void agent_mode_run(void)
         rreq = s_ctx->reboot_req;
         rat = s_ctx->reboot_at_us;
         portEXIT_CRITICAL(&s_lock);
+        if (!boot_flag_cleared && esp_timer_get_time() - started >= 5000000LL) {
+            boot_flag_cleared = 1;
+            sys_cfg_agent_once_clear();
+            sys_cfg_mode_try_set(0); // режим поднялся: счетчик brownout-попыток обнулен
+        }
         if (rreq != REBOOT_NONE && esp_timer_get_time() >= rat) {
             if (rreq == REBOOT_ROLLBACK) {
                 sys_ota_rollback_and_reboot();

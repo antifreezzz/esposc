@@ -9,6 +9,7 @@
 #include "ota_mode.h"
 #include "petri_bench.h"
 #include "petri_task.h"
+#include "pl_bootmode.h"
 #include "pstore.h"
 #include "sys_cfg.h"
 #include "ui.h"
@@ -72,17 +73,41 @@ static void seq_ui_bench(uint32_t ms, int *down, int *x, int *y)
 void app_main(void)
 {
     sys_cfg_init();
+    // Какой WiFi-режим просят флаги: RTC (кнопка настроек) и NVS (агент, одна попытка).
+    int want_ota = sys_ota_flag_consume() || sys_cfg_ota_boot();
+#if !defined(UI_BENCH) && !defined(SEQ_UI_BENCH) && !defined(PETRI_BENCH)
+    int want_agent = sys_agent_flag() || sys_cfg_agent_boot() || sys_cfg_agent_once();
+#else
+    int want_agent = 0;
+#endif
+    // Предел попыток: brownout на старте WiFi перезагружает панель, NVS-флаг снова ведет
+    // в тот же режим. Исчерпали попытки - отступаем в обычный UI, а не крутимся в петле.
+    if (want_ota || want_agent) {
+        int tries = sys_cfg_mode_try();
+        if (pl_bootmode_try(tries) == PL_BOOTMODE_FALLBACK) {
+            ESP_LOGE("panel", "wifi mode failed %d times, booting normal UI", tries);
+            sys_cfg_mode_try_set(0);
+            sys_ota_clear_flag();
+            sys_agent_clear_flag();
+            sys_cfg_agent_boot_set(0);
+            want_ota = 0;
+            want_agent = 0;
+        } else {
+            sys_cfg_mode_try_set(tries + 1);
+        }
+    }
+
     ESP_ERROR_CHECK(display_start());
-    display_set_backlight(sys_cfg_backlight());
-    if (sys_ota_flag_consume()) {
+    display_set_backlight(want_ota || want_agent ? 0 : sys_cfg_backlight());
+
+    if (want_ota) {
         ota_mode_run();
         return;
     }
 #if !defined(UI_BENCH) && !defined(SEQ_UI_BENCH) && !defined(PETRI_BENCH)
     // AGENT раньше аварийного удержания: палец еще лежит на кнопке после перезагрузки,
     // иначе AGENT MODE превращался бы в OTA. На питании аварийный вход оставляем.
-    int agent_boot = sys_agent_flag() || sys_cfg_agent_boot();
-    if (agent_boot) {
+    if (want_agent) {
         if (esp_reset_reason() == ESP_RST_POWERON && ota_boot_hold_check()) {
             ota_mode_run();
             return;

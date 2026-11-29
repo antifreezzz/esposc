@@ -353,6 +353,6 @@ esp_err_t display_start(void)
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     ESP_RETURN_ON_ERROR(s_screen_err, TAG, "screen");
     ESP_RETURN_ON_ERROR(touch_start(), TAG, "touch");
-    backlight(200);
+    // Подсветку ставит вызывающий: в WiFi-режиме она сначала выключена (пик тока на 5 В).
     return ESP_OK;
 }

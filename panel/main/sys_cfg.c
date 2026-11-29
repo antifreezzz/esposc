@@ -21,6 +21,9 @@
 #define KEY_BL "bl"
 #define KEY_PROJ "proj"
 #define KEY_AGENT "agent_boot"
+#define KEY_OTA_ONCE "ota_boot"
+#define KEY_AGENT_ONCE "agent_once"
+#define KEY_MODE_TRY "mode_try"
 #define PROJ_SLOTS 16
 #define BL_DEFAULT 200
 #define BL_MIN 40
@@ -287,6 +290,75 @@ void sys_cfg_agent_boot_set(int on)
     save_u8(KEY_AGENT, (uint8_t)v);
 }
 
+// Одноразовые флаги входа в OTA и AGENT: NVS переживает просадку питания при перезагрузке.
+// Флаг снимается самим режимом через несколько секунд, когда WiFi уже поднялся.
+static int nvs_get_u8_val(const char *key)
+{
+    if (!s_cfg.nvs_ok) {
+        return 0;
+    }
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK) {
+        return 0;
+    }
+    uint8_t v = 0;
+    int ok = nvs_get_u8(h, key, &v) == ESP_OK;
+    nvs_close(h);
+    return ok ? v : 0;
+}
+
+static int nvs_get_u8_key(const char *key)
+{
+    return nvs_get_u8_val(key) ? 1 : 0;
+}
+
+void sys_cfg_ota_boot_set(void)
+{
+    save_u8(KEY_OTA_ONCE, 1);
+}
+
+int sys_cfg_ota_boot(void)
+{
+    return nvs_get_u8_key(KEY_OTA_ONCE);
+}
+
+void sys_cfg_ota_boot_clear(void)
+{
+    save_u8(KEY_OTA_ONCE, 0);
+}
+
+void sys_cfg_agent_once_set(void)
+{
+    save_u8(KEY_AGENT_ONCE, 1);
+}
+
+int sys_cfg_agent_once(void)
+{
+    return nvs_get_u8_key(KEY_AGENT_ONCE);
+}
+
+void sys_cfg_agent_once_clear(void)
+{
+    save_u8(KEY_AGENT_ONCE, 0);
+}
+
+// Счетчик попыток поднять WiFi-режим. Brownout на старте WiFi перезагружает панель,
+// NVS-флаг снова ведет в тот же режим: без предела получается вечная петля.
+int sys_cfg_mode_try(void)
+{
+    return nvs_get_u8_val(KEY_MODE_TRY);
+}
+
+void sys_cfg_mode_try_set(int n)
+{
+    if (n < 0) {
+        n = 0;
+    } else if (n > 255) {
+        n = 255;
+    }
+    save_u8(KEY_MODE_TRY, (uint8_t)n);
+}
+
 void sys_cfg_proj_set(int slot)
 {
     if (slot < 0 || slot >= PROJ_SLOTS) {
@@ -316,12 +388,15 @@ void sys_ota_set_flag(void)
 {
     s_ota_magic = OTA_RTC_MAGIC;
     s_ota_inv = ~OTA_RTC_MAGIC;
+    save_u8(KEY_OTA_ONCE, 1); // NVS переживает просадку питания на перезагрузке
 }
 
 void sys_ota_clear_flag(void)
 {
     s_ota_magic = 0;
     s_ota_inv = 0;
+    save_u8(KEY_OTA_ONCE, 0);
+    save_u8(KEY_MODE_TRY, 0); // явный выход: попытки brownout не копятся между заходами
 }
 
 void sys_ota_request_and_reboot(void)
@@ -342,12 +417,15 @@ void sys_agent_set_flag(void)
 {
     s_agent_magic = AGENT_RTC_MAGIC;
     s_agent_inv = ~AGENT_RTC_MAGIC;
+    save_u8(KEY_AGENT_ONCE, 1); // NVS переживает просадку питания на перезагрузке
 }
 
 void sys_agent_clear_flag(void)
 {
     s_agent_magic = 0;
     s_agent_inv = 0;
+    save_u8(KEY_AGENT_ONCE, 0);
+    save_u8(KEY_MODE_TRY, 0); // явный выход: попытки brownout не копятся между заходами
 }
 
 void sys_agent_request_and_reboot(void)
