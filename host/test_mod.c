@@ -1,6 +1,7 @@
 // Модуляторы: формы, запуски, вероятность, огибающая, синхронизация, сдвиги целей, blob.
 #include <string.h>
 
+#include "acid_draw.h"
 #include "acid_mod.h"
 #include "acid_synth.h"
 #include "pl_labels.h"
@@ -53,6 +54,39 @@ TEST(test_lists_take_only_their_values)
 }
 
 // Свободный LFO: границы, период по ручке RATE, форма.
+TEST(test_draw_shape)
+{
+    acid_draw_t d;
+    acid_draw_init(&d);
+    fresh();
+    acid_mod_use_draw(&m, &d);
+    CHECK(acid_mod_set(&m, 0, ACID_MOD_SHAPE, ACID_SHAPE_DRAW));
+    CHECK(!acid_mod_set(&m, 0, ACID_MOD_SHAPE, ACID_SHAPES));
+    acid_mod_set(&m, 0, ACID_MOD_RATE, 127);
+    for (int i = 0; i < ACID_DRAW_POINTS; i++) {
+        d.pt[0][i] = 228;
+    }
+    acid_mod_run(&m, 0, 0);
+    CHECK_NEAR(acid_mod_out(&m, 0), 100.0f / 127.0f, 1e-5f);
+    CHECK(acid_mod_pos(&m, 0) >= 0 && acid_mod_pos(&m, 0) <= 255);
+    for (int i = 0; i < ACID_DRAW_POINTS; i++) {
+        d.pt[0][i] = 28;
+    }
+    acid_mod_run(&m, 0, 0);
+    CHECK_NEAR(acid_mod_out(&m, 0), -100.0f / 127.0f, 1e-5f);
+    // У каждого модулятора своя форма.
+    for (int i = 0; i < ACID_DRAW_POINTS; i++) {
+        d.pt[1][i] = 128;
+    }
+    acid_mod_set(&m, 1, ACID_MOD_SHAPE, ACID_SHAPE_DRAW);
+    acid_mod_run(&m, 0, 0);
+    CHECK_NEAR(acid_mod_out(&m, 1), 0.0f, 1e-5f);
+    // Без формы - тишина, а не мусор.
+    acid_mod_use_draw(&m, NULL);
+    acid_mod_run(&m, 0, 0);
+    CHECK_NEAR(acid_mod_out(&m, 0), 0.0f, 1e-5f);
+}
+
 TEST(test_free_shapes)
 {
     for (int shape = ACID_SHAPE_SIN; shape <= ACID_SHAPE_SQR; shape++) {
@@ -538,6 +572,7 @@ int main(void)
 {
     RUN(test_defaults);
     RUN(test_lists_take_only_their_values);
+    RUN(test_draw_shape);
     RUN(test_free_shapes);
     RUN(test_trigger_resets_phase);
     RUN(test_probability);

@@ -2,9 +2,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "acid_draw.h"
+
 // Модуляторы: 4 общих LFO или огибающих, у каждого до 4 целей (ручек синта) с глубиной со знаком.
 // Живут вне acid_synth_t (как секвенсер), шаг раз в кусок в фазе событий. В рендере их нет.
-// Спека: docs/superpowers/specs/2026-11-10-modulators-design.md.
+// Спека: docs/superpowers/specs/2026-11-10-modulators-design.md. Своя форма DRAW - acid_draw.h.
 
 #define ACID_MODS 4
 #define ACID_MOD_TARGETS 4
@@ -25,7 +27,7 @@ enum {
 };
 
 enum { ACID_SHAPE_SIN, ACID_SHAPE_TRI, ACID_SHAPE_SAW, ACID_SHAPE_RAMP, ACID_SHAPE_SQR, ACID_SHAPE_SH,
-       ACID_SHAPE_DRIFT, ACID_SHAPE_ENV, ACID_SHAPES };
+       ACID_SHAPE_DRIFT, ACID_SHAPE_ENV, ACID_SHAPE_DRAW, ACID_SHAPES };
 #define ACID_MOD_SYNCS 9  // FREE, 1/16, 1/8, 1/4, 1/2, 1, 2, 4, 8 тактов
 #define ACID_MOD_TRIGS 14 // FREE и 13 источников
 
@@ -62,6 +64,7 @@ typedef struct {
 
 typedef struct {
     acid_mod_one_t m[ACID_MODS];
+    const acid_draw_t *draw; // формы DRAW1..DRAW4: у модулятора k своя, NULL - тишина
     float dt;         // секунд на шаг
     float tick_s;     // оценка длины тика клока
     float since_tick; // секунд с последнего тика
@@ -77,6 +80,8 @@ typedef struct {
 struct acid_synth;
 
 void acid_mod_init(acid_mod_t *m, float dt);
+// Формы DRAW1..DRAW4: у модулятора k своя форма. Звать после init (init ставит NULL - тишина).
+void acid_mod_use_draw(acid_mod_t *m, const acid_draw_t *d);
 // Ручка enc 1..15 модулятора k. 1 - принято (списки берут только свои значения, как экран BSP).
 int acid_mod_set(acid_mod_t *m, int k, int enc, int v);
 int acid_mod_knob(const acid_mod_t *m, int k, int enc);

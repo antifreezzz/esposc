@@ -5,7 +5,8 @@
 #include "acid_math.h"
 #include "acid_synth.h"
 
-static const uint8_t MAGIC[4] = {'M', 'D', '1', 1};
+static const uint8_t MAGIC[4] = {'M', 'D', '1', 2};
+static const uint8_t MAGIC_V1[4] = {'M', 'D', '1', 1};
 static const uint16_t SYNC_TICKS[ACID_MOD_SYNCS] = {0, 6, 12, 24, 48, 96, 192, 384, 768};
 
 // Ручка 0..127 в секунды: 1 мс .. 10 с, экспонента.
@@ -39,6 +40,7 @@ void acid_mod_init(acid_mod_t *m, float dt)
 {
     memset(m, 0, sizeof *m);
     m->dt = dt;
+    m->draw = NULL;
     m->tick_s = 1.0f / 48.0f; // 120 уд/мин, пока клок не показал свой темп
     m->rnd = 0x2545F491u;
     for (int k = 0; k < ACID_MODS; k++) {
@@ -53,6 +55,11 @@ void acid_mod_init(acid_mod_t *m, float dt)
         }
         recalc(m, o);
     }
+}
+
+void acid_mod_use_draw(acid_mod_t *m, const acid_draw_t *d)
+{
+    m->draw = d;
 }
 
 int acid_mod_set(acid_mod_t *m, int k, int enc, int v)
@@ -125,7 +132,7 @@ static float shape_out(int shape, float p)
     }
 }
 
-static void run_one(acid_mod_t *m, acid_mod_one_t *o, unsigned trig, uint32_t pos)
+static void run_one(acid_mod_t *m, int k, acid_mod_one_t *o, unsigned trig, uint32_t pos)
 {
     int shape = o->knob[ACID_MOD_SHAPE], src = o->knob[ACID_MOD_TRIG], sync = o->knob[ACID_MOD_SYNC];
     int fired = src && (trig & (1u << (src - 1))) && (int)(rnd(m) % 127u) < o->knob[ACID_MOD_PROB];
@@ -170,7 +177,9 @@ static void run_one(acid_mod_t *m, acid_mod_one_t *o, unsigned trig, uint32_t po
         }
     }
     int fresh = src ? fired : wrap; // новое случайное значение: на запуск, а при FREE - раз в период
-    if (shape == ACID_SHAPE_SH) {
+    if (shape == ACID_SHAPE_DRAW) {
+        o->out = m->draw ? acid_draw_value(m->draw, k, o->phase) : 0.0f;
+    } else if (shape == ACID_SHAPE_SH) {
         if (fresh) {
             o->held = rnd_bi(m);
         }
@@ -198,7 +207,7 @@ void acid_mod_run(acid_mod_t *m, unsigned trig, uint32_t pos)
         m->since_tick = 0.0f;
     }
     for (int k = 0; k < ACID_MODS; k++) {
-        run_one(m, &m->m[k], trig, pos);
+        run_one(m, k, &m->m[k], trig, pos);
     }
     m->since_tick += m->dt;
 }
@@ -273,7 +282,7 @@ void acid_mod_export(const acid_mod_t *m, void *buf)
 int acid_mod_import(acid_mod_t *m, const void *buf, size_t len)
 {
     const uint8_t *b = buf;
-    if (len != ACID_MOD_BLOB || memcmp(b, MAGIC, sizeof MAGIC) != 0) {
+    if (len != ACID_MOD_BLOB || (memcmp(b, MAGIC, sizeof MAGIC) != 0 && memcmp(b, MAGIC_V1, sizeof MAGIC_V1) != 0)) {
         return 0;
     }
     const uint8_t *p = b + sizeof MAGIC;
