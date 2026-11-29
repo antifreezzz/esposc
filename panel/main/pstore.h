@@ -16,6 +16,9 @@ int pstore_patch_load(int slot, pl_patch_t *out);
 int pstore_proj_used(int slot);
 int pstore_proj_bpm(int slot);
 int pstore_proj_save(int slot, const pl_model_t *m);
+// Живое состояние отличается от сохранённого в слоте (CRC снимка). 0 - совпадает или слот пуст.
+int pstore_proj_dirty(int slot, const pl_model_t *m);
+// Слот для загрузки: свой буфер, живёт до следующего вызова (синхронизация читает его шагами).
 const pl_proj_blob_t *pstore_proj_stage(int slot);
 
 int pstore_kit_used(int slot);

@@ -15,7 +15,9 @@
 
 static const char *TAG = "pstore";
 static const esp_partition_t *s_part;
-static pl_proj_blob_t *s_stage;
+static pl_proj_blob_t *s_stage; // подготовка записи и снимок живого состояния
+static pl_proj_blob_t *s_load;  // слот для загрузки: его читает дозированная отправка в синт
+static pl_proj_blob_t *s_check; // сравнение с живым состоянием, чтобы не рвать идущую загрузку
 static uint8_t s_patch_used[PL_PATCH_SLOTS];
 static uint8_t s_patch_type[PL_PATCH_SLOTS];
 static uint8_t s_proj_used[PL_PROJ_SLOTS];
@@ -37,8 +39,10 @@ void pstore_init(void)
         return;
     }
     s_stage = heap_caps_malloc(sizeof *s_stage, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!s_stage) {
-        ESP_LOGE(TAG, "no PSRAM for staging buffer (%u bytes)", (unsigned)sizeof *s_stage);
+    s_load = heap_caps_malloc(sizeof *s_load, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_check = heap_caps_malloc(sizeof *s_check, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!s_stage || !s_load || !s_check) {
+        ESP_LOGE(TAG, "no PSRAM for project buffers (%u bytes each)", (unsigned)sizeof *s_stage);
         return;
     }
     pl_patch_t pt;
@@ -51,9 +55,9 @@ void pstore_init(void)
     }
     for (int i = 0; i < PL_PROJ_SLOTS; i++) {
         uint32_t off = PROJ_AREA_OFF + (uint32_t)i * PROJ_SLOT_STRIDE;
-        if (esp_partition_read(s_part, off, s_stage, sizeof *s_stage) == ESP_OK && pl_proj_unpack(s_stage)) {
+        if (esp_partition_read(s_part, off, s_load, sizeof *s_load) == ESP_OK && pl_proj_unpack(s_load)) {
             s_proj_used[i] = 1;
-            s_proj_bpm[i] = s_stage->bpm;
+            s_proj_bpm[i] = s_load->bpm;
         }
     }
     pl_kit_t kt;
@@ -152,18 +156,33 @@ int pstore_proj_save(int slot, const pl_model_t *m)
     return 1;
 }
 
+int pstore_proj_dirty(int slot, const pl_model_t *m)
+{
+    if (!s_part || !s_stage || !s_check || !m || slot < 0 || slot >= PL_PROJ_SLOTS || !s_proj_used[slot]) {
+        return 0;
+    }
+    uint32_t off = PROJ_AREA_OFF + (uint32_t)slot * PROJ_SLOT_STRIDE;
+    if (esp_partition_read(s_part, off, s_check, sizeof *s_check) != ESP_OK || !pl_proj_unpack(s_check)) {
+        return 0;
+    }
+    if (!pl_proj_capture(s_stage, m)) {
+        return 0;
+    }
+    return s_stage->crc32 != s_check->crc32;
+}
+
 const pl_proj_blob_t *pstore_proj_stage(int slot)
 {
-    if (!s_part || !s_stage || slot < 0 || slot >= PL_PROJ_SLOTS || !s_proj_used[slot]) {
+    if (!s_part || !s_load || slot < 0 || slot >= PL_PROJ_SLOTS || !s_proj_used[slot]) {
         return NULL;
     }
     uint32_t off = PROJ_AREA_OFF + (uint32_t)slot * PROJ_SLOT_STRIDE;
-    if (esp_partition_read(s_part, off, s_stage, sizeof *s_stage) != ESP_OK || !pl_proj_unpack(s_stage)) {
+    if (esp_partition_read(s_part, off, s_load, sizeof *s_load) != ESP_OK || !pl_proj_unpack(s_load)) {
         s_proj_used[slot] = 0;
         s_rev++;
         return NULL;
     }
-    return s_stage;
+    return s_load;
 }
 
 int pstore_kit_used(int slot)
