@@ -20,6 +20,7 @@ EXPORT_JOBS = [
     ("rear-panel.stl",    "rear_panel",    {}, 1, "наружной стороной вверх, 0 поддержек"),
     ("left-wall.stl",     "left_wall",     {}, 1, "плашмя, 0 поддержек"),
     ("right-wall.stl",    "right_wall",    {}, 1, "плашмя, 0 поддержек"),
+    ("side-wall-door.stl", "side_wall_door", {}, 2, "плашмя, кулачком вверх, 0 поддержек"),
     ("front-wall.stl",    "front_wall",    {}, 1, "плашмя, 0 поддержек"),
     ("lid.stl",           "lid",           {}, 1, "лицом вниз, 0 поддержек"),
     ("display-clamp.stl", "display_clamp", {}, 4, "плашмя, 0 поддержек"),
@@ -221,6 +222,8 @@ def run_collision_checks(preset: str | None) -> None:
         ("rear_panel",     "rear_panel()"),
         ("left_wall",      "left_wall()"),
         ("right_wall",     "right_wall()"),
+        ("left_wall_door", "left_wall_door_check()"),
+        ("right_wall_door", "right_wall_door_check()"),
         ("front_wall",     "front_wall()"),
         ("lid",            "lid()"),
         ("display_clamps", "display_clamps_assembled(0)"),
@@ -280,11 +283,13 @@ def render_previews(preview_dir: Path, preset: str | None, dims: dict[str, float
         (
             "01_assembly_iso.png",
             [*p_args, "-D", 'view_mode="assembly"', "-D", "explode=0", "-D", "show_electronics=true",
+             "-D", "show_lid=true", "-D", "show_walls=true",
              f"--camera={cx:g},{cy:g},22,55,0,325,410"],
         ),
         (
             "02_exploded.png",
             [*p_args, "-D", 'view_mode="assembly"', "-D", "explode=0.7", "-D", "show_electronics=true",
+             "-D", "show_lid=true", "-D", "show_walls=true",
              f"--camera={cx:g},{cy:g},28,58,0,325,540"],
         ),
         (
@@ -300,7 +305,14 @@ def render_previews(preview_dir: Path, preset: str | None, dims: dict[str, float
         (
             "05_rear_panel.png",
             [*p_args, "-D", 'view_mode="assembly"', "-D", "explode=0", "-D", "show_electronics=true",
+             "-D", "show_lid=true", "-D", "show_walls=true",
              f"--camera={cx:g},{rear_ty:g},22,82,0,180,350"],
+        ),
+        (
+            "06_side_door_open.png",
+            [*p_args, "-D", 'view_mode="assembly"', "-D", "explode=0", "-D", "show_electronics=true",
+             "-D", "show_lid=true", "-D", "show_walls=true", "-D", "side_wall_door_open=95",
+             f"--camera={cx:g},{cy:g},22,55,0,325,410"],
         ),
     ]
     for name, extra_args in previews:
@@ -325,6 +337,9 @@ def print_bom_and_sheets(dims: dict[str, float]) -> None:
     print("  8x  M3x10 (или M3x8)  DIN 7991 потай — 4 снизу в дно + 4 сверху в крышку")
     print("  4x  M3x10 (или M3x8)  — прижим экрана (в 4 стойки крышки)")
     print("  4x  M2.5x6 (или M2.5x5) — крепление макетки носителя DevKitC")
+    print("  На каждую боковую стенку с дверцей (side_wall_service):")
+    print("    1x  M3x6 DIN 7991 потай — защёлка дверцы (резьба в 3 мм стенки, заподлицо)")
+    print("    1x  филамент 1.75 мм, 21.5 мм — ось петли")
     print("  4x  Резиновые ножки ⌀10 x 2 мм в углубления на дне")
 
 

@@ -13,7 +13,7 @@
 
 /* [Сборка и отображение] */
 // Режим просмотра и экспорта
-view_mode = "assembly"; // [assembly:Сборка, print_all:Раскладка для печати, base_frame:Нижний каркас (печать), corner_post:Угловая стойка (печать x4), rear_panel:Задняя панель (печать), left_wall:Левая стенка (печать), right_wall:Правая стенка (печать), front_wall:Передняя стенка (печать), lid:Крышка (печать), display_clamp:Прижим экрана (печать x4), lid_underside:Крышка изнутри, stand_grid:Решётка-подставка (печать), stand_legs:Стойки подставки (печать), stand_print_all:Решётка + стойки (печать)]
+view_mode = "assembly"; // [assembly:Сборка, print_all:Раскладка для печати, base_frame:Нижний каркас (печать), corner_post:Угловая стойка (печать x4), rear_panel:Задняя панель (печать), left_wall:Левая стенка (печать), right_wall:Правая стенка (печать), side_wall_door:Дверца боковой стенки (печать), front_wall:Передняя стенка (печать), lid:Крышка (печать), display_clamp:Прижим экрана (печать x4), lid_underside:Крышка изнутри, stand_grid:Решётка-подставка (печать), stand_legs:Стойки подставки (печать), stand_print_all:Решётка + стойки (печать)]
 // Разнесение деталей (0 = собрано, 1 = разобрано)
 explode = 0.0; // [0:0.05:1]
 // Исполнение 3 стенок (печатные с заходными фасками или ровный лист 3 мм)
@@ -78,6 +78,25 @@ rear_t = 2.5;          // Толщина задней панели с разъё
 wall_clear = 0.25;     // Зазор на сторону в пазах направляющих и стоек
 wall_end_clear = 0.3;  // Торцевой зазор стенки/панели в пазу стойки
 wall_chamfer = 0.5;    // Заходная фаска на печатных стенках
+
+/* [Боковые стенки с дверцей доступа] */
+// Левая и правая стенки с окном и открывающейся дверцей (только wall_mode = printed).
+// Дверца держится одним винтом M3 снаружи; ось петли — филамент 1.75 мм.
+side_wall_service = true;
+// Угол открытия дверцы в превью и на сборке (0 — закрыта)
+side_wall_door_open = 0; // [0:5:110]
+// Окно доступа (локальные координаты стенки: X вдоль, Y вверх). Окно по центру.
+sw_win_w = 70.0;
+sw_win_y0 = 16.0;
+sw_win_y1 = 31.0;
+// Петля и защёлка считаются от краёв окна, чтобы деталь работала при любой длине стенки
+sw_hinge_gap = 6.0;    // от переднего края окна до оси петли
+sw_latch_gap = 8.0;    // от заднего края окна до свободного края дверцы
+sw_latch_offset = 3.5; // от заднего края окна до винта защёлки
+// Диаметр кулачка, зазор и отверстие под палец
+sw_knuckle_d = 5.0;
+sw_knuckle_clear = 0.25;
+sw_pin_hole_d = 2.2;
 
 post_size = 10.5;      // Сечение угловой стойки (все 4 стойки одинаковые)
 post_slot_depth = 2.3; // Глубина паза в стойке под стенки/панель
@@ -189,6 +208,7 @@ include <electronics.scad>
 include <parts/base_frame.scad>
 include <parts/corner_post.scad>
 include <parts/rear_panel.scad>
+include <parts/side_wall_door.scad>
 include <parts/walls.scad>
 include <parts/lid.scad>
 include <parts/display_clamp.scad>
@@ -210,6 +230,10 @@ module _assembly_contents() {
         color(wc) translate([-35 * ex, 0, 8 * ex]) left_wall();
         color(wc) translate([ 35 * ex, 0, 8 * ex]) right_wall();
         color(wc) translate([0, -35 * ex, 8 * ex]) front_wall();
+        if (side_wall_service && wall_mode == "printed") {
+            color(col_door) translate([-35 * ex, 0, 8 * ex]) left_wall_door();
+            color(col_door) translate([ 35 * ex, 0, 8 * ex]) right_wall_door();
+        }
     }
 
     if (show_lid) {
@@ -262,6 +286,7 @@ module print_all_view() {
     color(col_wall_3d) translate([wall_span_x + gap, frame_d + gap, 0]) front_wall_print();
     color(col_wall_3d) translate([0, frame_d + gap + wall_h + gap, 0]) left_wall_print();
     color(col_wall_3d) translate([wall_span_y + gap, frame_d + gap + wall_h + gap, 0]) right_wall_print();
+    color(col_door) translate([0, frame_d + gap + 2 * (wall_h + gap), 0]) side_wall_door_print();
 
     for (i = [0:3])
         color(col_post) translate([2 * wall_span_y + 2 * gap + i * (post_size + 5), frame_d + gap + wall_h + gap, 0])
@@ -287,6 +312,8 @@ if (view_mode == "assembly") {
     left_wall_print();
 } else if (view_mode == "right_wall") {
     right_wall_print();
+} else if (view_mode == "side_wall_door") {
+    side_wall_door_print();
 } else if (view_mode == "front_wall") {
     front_wall_print();
 } else if (view_mode == "lid") {
