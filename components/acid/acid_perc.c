@@ -271,6 +271,8 @@ static inline __attribute__((always_inline)) int sub_block(acid_perc_voice_t *v,
 {
     float pa = v->pa, pb = v->pb, env = v->env, penv = v->penv, cenv = v->cenv, lp = v->lp, fade = v->fade;
     const float fade_step = v->fade_step;
+    // Модальной модели фазы генераторов не нужны: их шаг и перенос через единицу уходят из цикла.
+    const int use_phase = model != ACID_PERC_MODAL;
     uint32_t rng = v->rng;
     float *z = &v->res[0][0];
     for (int i = i0; i < i1; i++) {
@@ -286,7 +288,9 @@ static inline __attribute__((always_inline)) int sub_block(acid_perc_voice_t *v,
             if (c->clip > 1.0f) {
                 y = acid_tanh(c->clip * y) * c->inv_clip;
             }
-            y += 0.7f * c->chr * env * fsin(pb); // обертон уходит быстрее корпуса
+            if (c->chr != 0.0f) {
+                y += 0.7f * c->chr * env * fsin(pb); // обертон уходит быстрее корпуса
+            }
         } else if (model == ACID_PERC_SQUARES) {
             float sq = (pa < 0.5f ? 1.0f : -1.0f) + (pb < 0.5f ? 1.0f : -1.0f);
             y = res_bp(z, &c->rs, sq) * c->rs.out;
@@ -295,13 +299,24 @@ static inline __attribute__((always_inline)) int sub_block(acid_perc_voice_t *v,
         } else if (model == ACID_PERC_MODAL) {
             float exc = (cenv == 1.0f ? 1.0f : 0.0f) + 0.5f * nz * cenv;
             lp += c->exc_lp * (exc - lp);
-            y = 0.0f;
-            for (int m = 0; m < ACID_PERC_MODES; m++) {
-                float o = c->b1[m] * z[2 * m] - c->b2[m] * z[2 * m + 1] + lp;
-                z[2 * m + 1] = z[2 * m];
-                z[2 * m] = o;
-                y += c->mo[m] * o;
-            }
+            // Четыре моды без цикла: индексы 2*m+1 и b1[m] становятся смещениями, а порядок сумм тот же.
+            float o0 = c->b1[0] * z[0] - c->b2[0] * z[1] + lp;
+            float o1 = c->b1[1] * z[2] - c->b2[1] * z[3] + lp;
+            float o2 = c->b1[2] * z[4] - c->b2[2] * z[5] + lp;
+            float o3 = c->b1[3] * z[6] - c->b2[3] * z[7] + lp;
+            z[1] = z[0];
+            z[0] = o0;
+            z[3] = z[2];
+            z[2] = o1;
+            z[5] = z[4];
+            z[4] = o2;
+            z[7] = z[6];
+            z[6] = o3;
+            float y0 = c->mo[0] * o0; // порядок сумм прежний, слева направо: звук бит в бит
+            y0 += c->mo[1] * o1;
+            y0 += c->mo[2] * o2;
+            y0 += c->mo[3] * o3;
+            y = y0;
         } else { // шум
             lp += 0.1f * (nz - lp);
             float src = nz * c->chr + 3.0f * lp * (1.0f - c->chr);
@@ -327,10 +342,12 @@ static inline __attribute__((always_inline)) int sub_block(acid_perc_voice_t *v,
         y *= fade;
         l[i] += c->gl * y;
         r[i] += c->gr * y;
-        pa += inc_a;
-        pa -= pa >= 1.0f ? 1.0f : 0.0f;
-        pb += inc_b;
-        pb -= pb >= 1.0f ? 1.0f : 0.0f;
+        if (use_phase) {
+            pa += inc_a;
+            pa -= pa >= 1.0f ? 1.0f : 0.0f;
+            pb += inc_b;
+            pb -= pb >= 1.0f ? 1.0f : 0.0f;
+        }
         env *= c->amp_coef;
         penv *= c->pitch_coef;
         cenv *= c->cenv_coef;
