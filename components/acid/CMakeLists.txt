@@ -6,6 +6,9 @@ idf_component_register(SRCS "acid_osc.c" "acid_env.c" "acid_filter.c"
                        LDFRAGMENTS "linker.lf"
                        REQUIRES plaits panel_link
                        PRIV_REQUIRES heap)
+# Быстрая математика: деления на константы и обратные величины без ловушек и errno. Арифметика та же,
+# младшие биты могут разойтись (плата и ПК уже расходятся из-за libm).
+target_compile_options(${COMPONENT_LIB} PRIVATE -freciprocal-math -fno-math-errno -fno-trapping-math)
 # Стенд замеров: разбивка рендера по участкам (acid_prof.h).
 if(ESPOSC_STRESS OR ESPOSC_SEQ_BENCH)
     target_compile_definitions(${COMPONENT_LIB} PUBLIC ACID_PROFILE)

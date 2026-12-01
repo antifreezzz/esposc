@@ -1,6 +1,7 @@
 // Стенд цены голосов (сборка -DESPOSC_MODEL_BENCH=1, каталог build-modelbench): без звука, по кругу считает
 // каждую модель Plaits, голос 303 через слот синта, перевод в PCM и ревёрб. В логе - мкс на блок 2 мс (96 сэмплов).
 // Замер без соседей по кэшу: годится сравнивать прошивки между собой, итог проверять стендом build-stress.
+#include <math.h>
 #include <stdio.h>
 
 #include "acid.h"
@@ -113,10 +114,71 @@ static uint32_t bench_reverb(void)
     return us_per_block(cycles, n);
 }
 
+// Проверка быстрых замен на кремнии: recip0.s/rsqrt0.s/floor.s живут только в сборке под S3, на ПК их нет.
+// Один прогон на старте стенда: 1/x и 1/sqrt(x) по всему ходу (плюс минус и отрицательные), PCM против lrintf.
+static void silicon_check(void)
+{
+    float wr_acid = 0.0f, wr_plaits = 0.0f, ws = 0.0f;
+    for (int i = 0; i <= 4000; i++) {
+        float x = 1e-4f * powf(10.0f, (float)i / 1000.0f); // 1e-4 .. 1e4
+        float e = fabsf(acid_rcp(x) * x - 1.0f);
+        wr_acid = e > wr_acid ? e : wr_acid;
+        e = fabsf(acid_rcp(-x) * -x - 1.0f);
+        wr_acid = e > wr_acid ? e : wr_acid;
+        e = fabsf(acid_plaits_test_rcp(x) * x - 1.0f);
+        wr_plaits = e > wr_plaits ? e : wr_plaits;
+        e = fabsf(acid_plaits_test_rcp(-x) * -x - 1.0f);
+        wr_plaits = e > wr_plaits ? e : wr_plaits;
+        e = fabsf(acid_plaits_test_rsqrt(x) * sqrtf(x) - 1.0f);
+        ws = e > ws ? e : ws;
+    }
+    // floor.s в acid_exp2: целая часть обязана совпасть с формулой (int)x плюс поправка (это же значение
+    // зашито в эталонный звук реверба и ударки).
+    float we = 0.0f;
+    for (float x = -20.0f; x <= 20.0f; x += 0.013f) {
+        int i = (int)x;
+        i -= x < (float)i;
+        float f = x - (float)i;
+        float m = 1.0f + f * (0.6931472f + f * (0.2402265f + f * (0.0555041f + f * 0.0096181f)));
+        union {
+            float f;
+            int32_t i;
+        } u = {m};
+        u.i += i * (1 << 23);
+        we = fmaxf(we, fabsf(acid_exp2(x) / u.f - 1.0f));
+    }
+    static const float edge[] = {-1.2f, -1.0f, -0.5f, -0.0001f, 0.0f, 0.0001f, 0.5f, 1.0f, 1.2f};
+    int pcm_bad = 0;
+    for (int i = 0; i < (int)(sizeof edge / sizeof *edge); i++) {
+        float l[1] = {edge[i]}, r[1] = {edge[i]};
+        int16_t o[2];
+        acid_pcm_lr_to_s16(l, r, o, 1);
+        float c = edge[i] > 1.0f ? 1.0f : edge[i] < -1.0f ? -1.0f : edge[i];
+        int16_t want = (int16_t)lrintf(c * 32767.0f);
+        pcm_bad += o[0] != want || o[1] != want;
+    }
+    for (int k = -2000; k <= 2000; k++) { // половины ступени: округление к чётному
+        float v = ((float)k + 0.5f) / 32767.0f;
+        float l[1] = {v}, r[1] = {-v};
+        int16_t o[2];
+        acid_pcm_lr_to_s16(l, r, o, 1);
+        int16_t want_l = (int16_t)lrintf(v * 32767.0f), want_r = (int16_t)lrintf(-v * 32767.0f);
+        pcm_bad += o[0] != want_l || o[1] != want_r;
+    }
+    if (wr_acid < 1e-6f && wr_plaits < 1e-6f && ws < 1e-6f && we < 1e-6f && pcm_bad == 0) {
+        ESP_LOGI(TAG, "SILICON CHECK PASS rcp %.2e %.2e rsqrt %.2e exp2 %.2e pcm %d bad", (double)wr_acid,
+                 (double)wr_plaits, (double)ws, (double)we, pcm_bad);
+    } else {
+        ESP_LOGE(TAG, "SILICON CHECK FAIL rcp %.2e %.2e rsqrt %.2e exp2 %.2e pcm %d bad", (double)wr_acid,
+                 (double)wr_plaits, (double)ws, (double)we, pcm_bad);
+    }
+}
+
 static void bench_task(void *arg)
 {
     (void)arg;
     acid_plaits_t *p = acid_plaits_create();
+    silicon_check();
     for (int pass = 0;; pass++) {
         char line[200];
         int n = 0;

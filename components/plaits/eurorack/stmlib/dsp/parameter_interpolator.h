@@ -54,7 +54,9 @@ class ParameterInterpolator {
   inline void Init(float* state, float new_value, size_t size) {
     state_ = state;
     value_ = *state;
-    increment_ = (new_value - *state) * EspRcp(static_cast<float>(size));  // acid: было деление
+    // acid: было деление; 12 - самый частый размер блока Plaits, там обратная величина точная.
+    const float inv = (size == 12) ? (1.0f / 12.0f) : EspRcp(static_cast<float>(size));
+    increment_ = (new_value - *state) * inv;
   }
 
   inline float Next() {

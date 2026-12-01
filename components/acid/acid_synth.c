@@ -557,6 +557,8 @@ static float tune_oct(const acid_synth_t *s, int note)
 
 static float note_log2(const acid_synth_t *s, int note)
 {
+    // Не заменять на log2(440) + полутоны: powf округляет иначе, 29 нот расходятся на ulp, фаза генератора
+    // уползает за трек (замер: разница демо -59 dBFS). powf+log2f тут только на нажатии ноты.
     float x = log2f(acid_midi_to_hz(note));
     return s->pitch_raw[2] ? x + tune_oct(s, note) : x;
 }
@@ -757,14 +759,15 @@ static void drum_on(acid_synth_t *s, int note, int vel)
     }
 }
 
-static float lin(int v, float a, float b)
+static inline float lin(int v, float a, float b)
 {
-    return a + (b - a) * (float)v / 127.0f;
+    return a + (b - a) * (float)v * (1.0f / 127.0f); // без деления на каждом вызове
 }
 
-static float expo(int v, float a, float b)
+// 2^x по дробной части; log2(b/a) у констант складывает компилятор (иначе libm на управляющей частоте).
+static inline __attribute__((always_inline)) float expo(int v, float a, float b)
 {
-    return a * exp2f((float)v / 127.0f * log2f(b / a));
+    return a * acid_exp2_acc((float)v * (1.0f / 127.0f) * log2f(b / a));
 }
 
 static void page_mix(acid_synth_t *s, int slot, int v)
@@ -881,9 +884,9 @@ static void page_drums2(acid_synth_t *s, int slot, int v)
     }
 }
 
-static float bip(int v)
+static inline float bip(int v)
 {
-    float x = (float)(v - 64) / 63.0f;
+    float x = (float)(v - 64) * (1.0f / 63.0f);
     return x < -1.0f ? -1.0f : x;
 }
 
@@ -2160,7 +2163,13 @@ static float control_update(acid_synth_t *s, acid_slot_t *v)
     float pitch = pitch_out(v);
     if (pitch != v->ctl_log2) {
         v->ctl_log2 = pitch;
+#ifdef __XTENSA__
+        // На плате точный полином (0.0005 цента) вместо libm. На ПК exp2f: демо сравнивается с эталоном,
+        // и любая работа над частотой сдвигает фазу генератора (замер: ряд Тейлора 3e-5 дал -14 dBFS).
+        v->ctl_hz = acid_exp2_acc(pitch);
+#else
         v->ctl_hz = exp2f(pitch);
+#endif
     }
     float hz = v->ctl_hz;
     acid_osc_set_freq(&v->osc, hz, slot_sr(s, v));

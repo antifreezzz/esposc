@@ -99,8 +99,15 @@ inline float Crossfade(float a, float b, float fade) {
 }
 
 // acid: у FPU ESP32-S3 нет деления и корня: `/` - программный вызов (~46 тактов и вызов), sqrtf - libm.
-// 1/x и 1/sqrt(x) битовым трюком и тремя шагами Ньютона: точность float, только умножения. x > 0.
+// На плате затравка recip0.s/rsqrt0.s и два шага Ньютона (точность float), на ПК - битовый трюк и три шага.
 inline float EspRcp(float x) {
+#ifdef __XTENSA__
+  float a = x < 0.0f ? -x : x, y;
+  __asm__("recip0.s %0, %1" : "=f"(y) : "f"(a));
+  y = y * (2.0f - a * y);
+  y = y * (2.0f - a * y);
+  return x < 0.0f ? -y : y;
+#else
   union { float f; uint32_t i; } u = { x };
   u.i = 0x7EF311C3u - u.i;
   float y = u.f;
@@ -108,9 +115,18 @@ inline float EspRcp(float x) {
   y = y * (2.0f - x * y);
   y = y * (2.0f - x * y);
   return y;
+#endif
 }
 
 inline float EspRsqrt(float x) {
+#ifdef __XTENSA__
+  float y;
+  __asm__("rsqrt0.s %0, %1" : "=f"(y) : "f"(x));
+  const float h = 0.5f * x;
+  y = y * (1.5f - h * y * y);
+  y = y * (1.5f - h * y * y);
+  return y;
+#else
   union { float f; uint32_t i; } u = { x };
   u.i = 0x5F375A86u - (u.i >> 1);
   float y = u.f;
@@ -119,6 +135,7 @@ inline float EspRsqrt(float x) {
   y = y * (1.5f - h * y * y);
   y = y * (1.5f - h * y * y);
   return y;
+#endif
 }
 
 inline float SoftLimit(float x) {
