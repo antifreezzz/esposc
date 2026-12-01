@@ -2,7 +2,22 @@
 #include <stdint.h>
 
 // Разбивка рендера по участкам в тактах, только в сборке стенда (ACID_PROFILE). Иначе макросы пустые.
-enum { ACID_PROF_CYM, ACID_PROF_PERC, ACID_PROF_SYNTH1, ACID_PROF_DRUMS, ACID_PROF_FX, ACID_PROF_N };
+// Ядро 0 пишет только CYM..LAYERS, ядро 1 - EVENTS..WAIT2: счётчики ядер не пересекаются.
+enum {
+    ACID_PROF_CYM,
+    ACID_PROF_PERC,
+    ACID_PROF_REVERB,
+    ACID_PROF_SLOT1,
+    ACID_PROF_LAYERS,
+    ACID_PROF_EVENTS,
+    ACID_PROF_SYNTH1,
+    ACID_PROF_DRUMS,
+    ACID_PROF_FX,
+    ACID_PROF_PCM,
+    ACID_PROF_WAIT1,
+    ACID_PROF_WAIT2,
+    ACID_PROF_N
+};
 
 #ifdef ACID_PROFILE
 #include "esp_cpu.h"

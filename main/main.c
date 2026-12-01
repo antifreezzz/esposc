@@ -80,7 +80,6 @@ static acid_seq_t s_seq;         // секвенсер: переживает с�
 static acid_seq_clk_t s_seq_clk; // внутренний клок секвенсера, когда клока BSP нет
 static int s_seq_save;           // правили секвенсер: записать в тишине
 static acid_dseq_t s_dseq;       // 8-дорожечный секвенсер ударки: переживает смену режима (STORE_DSEQ)
-static uint8_t s_dqblob[ACID_DSEQ_BLOB];
 static int s_dseq_save;          // правили секвенсер ударки: записать в тишине
 static pl_grids_pat_t s_gpat[PL_GRIDS_USER]; // свои рисунки Grids: переживают смену режима, во flash (STORE_GRIDS)
 static int s_gpat_save;          // правили свой рисунок: записать в тишине
@@ -184,11 +183,16 @@ static void slot1_task(void *arg)
         acid_synth_render_side(&s_synth, &s_side, CHUNK);
         int mix = s_slot1_next ^ 1;
         // Посыл прошлого куска лежит в соседнем буфере: свой буфер этого куска ядро 1 ещё только заполнит.
+        ACID_PROF_T(t_rev);
         acid_synth_render_reverb(&s_synth, s_rv_send[mix ^ 1], s_rv_wet_l[mix], s_rv_wet_r[mix], CHUNK);
+        ACID_PROF_ADD(ACID_PROF_REVERB, t_rev);
         xTaskNotifyGive(s_synth_task);
+        ACID_PROF_T(t_v);
         acid_synth_render_slot(&s_synth, 1, s_slot1[s_slot1_next], CHUNK);
+        ACID_PROF_ADD(ACID_PROF_SLOT1, t_v);
         acid_synth_render_layer(&s_synth, 0, s_layer0[s_slot1_next], CHUNK);
         acid_synth_render_layer(&s_synth, 1, s_layer1[s_slot1_next], CHUNK);
+        ACID_PROF_ADD(ACID_PROF_LAYERS, t_v);
         int64_t dt = esp_timer_get_time() - t0;
         s_slot1_worst_us = dt > s_slot1_worst_us ? dt : s_slot1_worst_us;
         s_slot1_sum_us += dt;
@@ -452,6 +456,7 @@ static void render_block(float *l, float *r)
     static acid_synth_src_t src;
     static int s_pending_proj_end;
     for (int off = 0; off < BLOCK; off += CHUNK) {
+        ACID_PROF_T(t_ev);
         acid_midi_event_t ev;
         acid_link_ev_t lev;
         while (midi_in_receive(&ev)) {
@@ -531,14 +536,19 @@ static void render_block(float *l, float *r)
             s_proj_loading = 0;
             s_proj_finalize = 1;
         }
+        ACID_PROF_ADD(ACID_PROF_EVENTS, t_ev);
         int ready = s_slot1_next;
         s_slot1_next ^= 1;
         xTaskNotifyGive(s_slot1_task);
         acid_synth_render_src(&s_synth, &src, CHUNK);
+        ACID_PROF_T(t_w1);
         ulTaskNotifyTake(pdFALSE, portMAX_DELAY); // тарелки и перкуссия готовы
+        ACID_PROF_ADD(ACID_PROF_WAIT1, t_w1);
         acid_synth_render_mix_lr(&s_synth, l + off, r + off, CHUNK, s_slot1[ready], s_layer0[ready], s_layer1[ready], &src, &s_side,
                                  s_rv_send[ready], s_rv_wet_l[ready], s_rv_wet_r[ready]);
+        ACID_PROF_T(t_w2);
         ulTaskNotifyTake(pdFALSE, portMAX_DELAY); // синт 2 следующего куска готов, ядро 0 свободно
+        ACID_PROF_ADD(ACID_PROF_WAIT2, t_w2);
     }
 }
 
@@ -619,13 +629,20 @@ static void keep_user_knobs(uint8_t *blob, int *blob_ok, int *save_pending)
     }
 }
 
-static uint8_t s_cblob[ACID_CUSTOM_BLOB];
-static uint8_t s_sblob[ACID_SCENE_BLOB];
-static uint8_t s_qblob[ACID_SEQ_BLOB];
-static uint8_t s_mblob[ACID_MOD_BLOB];
-static uint8_t s_wblob[ACID_DRAW_BLOB];
-static uint8_t s_wtblob[ACID_WT_BLOB];
-static uint8_t s_gblob[PL_GRIDS_BLOB];
+#define MAX2(a, b) ((a) > (b) ? (a) : (b))
+#define BLOB_TMP_MAX MAX2(MAX2(MAX2(ACID_CUSTOM_BLOB, ACID_SCENE_BLOB), MAX2(ACID_SEQ_BLOB, ACID_MOD_BLOB)), \
+                          MAX2(MAX2(ACID_DRAW_BLOB, ACID_WT_BLOB), MAX2(PL_GRIDS_BLOB, ACID_DSEQ_BLOB)))
+
+static uint8_t *s_blob_tmp;
+
+static uint8_t *alloc_psram_blob(size_t sz)
+{
+    uint8_t *p = heap_caps_malloc(sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!p) {
+        p = heap_caps_malloc(sz, MALLOC_CAP_8BIT);
+    }
+    return p;
+}
 
 #if MOD_BENCH
 static void stress_mods(void)
@@ -656,48 +673,51 @@ static void load_user_data(void)
 {
     acid_custom_init(&s_custom);
     acid_scene_init(&s_scene);
-    if (store_load(STORE_CUSTOM, s_cblob, sizeof s_cblob) == ACID_CUSTOM_BLOB &&
-        acid_custom_import(&s_custom, s_cblob, sizeof s_cblob)) {
-        ESP_LOGI(TAG, "custom pages restored");
-    }
-    size_t sn = store_load(STORE_SCENES, s_sblob, sizeof s_sblob); // старый blob короче: import его переносит
-    if (sn > 0 && acid_scene_import(&s_scene, s_sblob, sn)) {
-        ESP_LOGI(TAG, "scenes restored (%02x)", s_scene.used);
-    }
     acid_seq_init(&s_seq);
-    size_t qn = store_load(STORE_SEQ, s_qblob, sizeof s_qblob); // версия 1 короче: длину проверяет import
-    if (qn > 0 && acid_seq_import(&s_seq, s_qblob, qn)) {
-        ESP_LOGI(TAG, "sequencer restored");
-    }
     acid_dseq_init(&s_dseq);
-    size_t dn = store_load(STORE_DSEQ, s_dqblob, sizeof s_dqblob);
-    if (dn > 0 && acid_dseq_import(&s_dseq, s_dqblob, dn)) {
-        ESP_LOGI(TAG, "drum sequencer restored");
-    }
     acid_draw_init(&s_draw);
-    if (store_load(STORE_DRAW, s_wblob, sizeof s_wblob) == ACID_DRAW_BLOB &&
-        acid_draw_import(&s_draw, s_wblob, sizeof s_wblob)) {
-        ESP_LOGI(TAG, "draw shapes restored");
-    }
     acid_wt_init(&s_wt);
-    if (store_load(STORE_WT, s_wtblob, sizeof s_wtblob) == ACID_WT_BLOB &&
-        acid_wt_import(&s_wt, s_wtblob, sizeof s_wtblob)) {
-        ESP_LOGI(TAG, "draw wavetable restored");
-    }
-    wt_apply();
     acid_mod_init(&s_mod, (float)CHUNK / (float)SR);
     acid_mod_use_draw(&s_mod, &s_draw);
-    if (store_load(STORE_MOD, s_mblob, sizeof s_mblob) == ACID_MOD_BLOB &&
-        acid_mod_import(&s_mod, s_mblob, sizeof s_mblob)) {
-        ESP_LOGI(TAG, "modulators restored");
+    pl_grids_user_init(s_gpat);
+    s_blob_tmp = alloc_psram_blob(BLOB_TMP_MAX);
+    if (s_blob_tmp) {
+        if (store_load(STORE_CUSTOM, s_blob_tmp, ACID_CUSTOM_BLOB) == ACID_CUSTOM_BLOB &&
+            acid_custom_import(&s_custom, s_blob_tmp, ACID_CUSTOM_BLOB)) {
+            ESP_LOGI(TAG, "custom pages restored");
+        }
+        size_t sn = store_load(STORE_SCENES, s_blob_tmp, ACID_SCENE_BLOB); // старый blob короче: import его переносит
+        if (sn > 0 && acid_scene_import(&s_scene, s_blob_tmp, sn)) {
+            ESP_LOGI(TAG, "scenes restored (%02x)", s_scene.used);
+        }
+        size_t qn = store_load(STORE_SEQ, s_blob_tmp, ACID_SEQ_BLOB); // версия 1 короче: длину проверяет import
+        if (qn > 0 && acid_seq_import(&s_seq, s_blob_tmp, qn)) {
+            ESP_LOGI(TAG, "sequencer restored");
+        }
+        size_t dn = store_load(STORE_DSEQ, s_blob_tmp, ACID_DSEQ_BLOB);
+        if (dn > 0 && acid_dseq_import(&s_dseq, s_blob_tmp, dn)) {
+            ESP_LOGI(TAG, "drum sequencer restored");
+        }
+        if (store_load(STORE_DRAW, s_blob_tmp, ACID_DRAW_BLOB) == ACID_DRAW_BLOB &&
+            acid_draw_import(&s_draw, s_blob_tmp, ACID_DRAW_BLOB)) {
+            ESP_LOGI(TAG, "draw shapes restored");
+        }
+        if (store_load(STORE_WT, s_blob_tmp, ACID_WT_BLOB) == ACID_WT_BLOB &&
+            acid_wt_import(&s_wt, s_blob_tmp, ACID_WT_BLOB)) {
+            ESP_LOGI(TAG, "draw wavetable restored");
+        }
+        if (store_load(STORE_MOD, s_blob_tmp, ACID_MOD_BLOB) == ACID_MOD_BLOB &&
+            acid_mod_import(&s_mod, s_blob_tmp, ACID_MOD_BLOB)) {
+            ESP_LOGI(TAG, "modulators restored");
+        }
+        if (pl_grids_user_import(s_gpat, s_blob_tmp, store_load(STORE_GRIDS, s_blob_tmp, PL_GRIDS_BLOB))) {
+            ESP_LOGI(TAG, "grids patterns restored");
+        }
     }
+    wt_apply();
 #if MOD_BENCH
     stress_mods();
 #endif
-    pl_grids_user_init(s_gpat);
-    if (pl_grids_user_import(s_gpat, s_gblob, store_load(STORE_GRIDS, s_gblob, sizeof s_gblob))) {
-        ESP_LOGI(TAG, "grids patterns restored");
-    }
 }
 
 #ifdef ESPOSC_SEQ_BENCH
@@ -778,7 +798,7 @@ static void synth_task(void *arg)
     (void)arg;
     static float out_l[BLOCK], out_r[BLOCK];
     static int16_t pcm[BLOCK * 2];
-    static uint8_t blob[ACID_SYNTH_BLOB];
+    uint8_t *blob = alloc_psram_blob(ACID_SYNTH_BLOB);
     uint32_t last_underruns = 0;
     int guard_peak = 0, guard_changes = 0;
     int64_t worst_us = 0, sum_us = 0;
@@ -798,10 +818,10 @@ static void synth_task(void *arg)
     s_bank = samples_part_open();
     // blob - ручки пользователя: из flash и после каждого сохранения. Демо их не трогает.
     acid_synth_init(&s_synth, (float)SR);
-    size_t bn = store_load(STORE_KNOBS, blob, sizeof blob); // прежняя версия короче: import её переносит
+    size_t bn = blob ? store_load(STORE_KNOBS, blob, ACID_SYNTH_BLOB) : 0; // прежняя версия короче: import её переносит
     int blob_ok = bn > 0 && acid_synth_import(&s_synth, blob, bn);
     if (blob_ok) {
-        acid_synth_export(&s_synth, blob, sizeof blob); // дальше blob - в нынешнем формате (enter_mode)
+        acid_synth_export(&s_synth, blob, ACID_SYNTH_BLOB); // дальше blob - в нынешнем формате (enter_mode)
         ESP_LOGI(TAG, "knobs restored");
     }
     int custom_pending = 0, scene_pending = 0, mod_pending = 0;
@@ -867,7 +887,7 @@ static void synth_task(void *arg)
         render_block(out_l, out_r);
         if (fade > 0) {
             block_fade(out_l, out_r, (float)fade / FADE_BLOCKS, (float)(fade - 1) / FADE_BLOCKS);
-            if (fade == 1) {
+            if (fade == 1 && blob) {
                 keep_user_knobs(blob, &blob_ok, &save_pending); // звук ушёл: синт сейчас начнётся с нуля
             }
             if (--fade == 0 && next_song) {
@@ -885,7 +905,9 @@ static void synth_task(void *arg)
                 ESP_LOGI(TAG, "%s", live ? "midi controller: live mode" : "no midi controller: playing demo");
             }
         }
+        ACID_PROF_T(t_pcm);
         acid_pcm_lr_to_s16(out_l, out_r, pcm, BLOCK);
+        ACID_PROF_ADD(ACID_PROF_PCM, t_pcm);
         int64_t dt = esp_timer_get_time() - t0;
         worst_us = dt > worst_us ? dt : worst_us;
         sum_us += dt;
@@ -927,8 +949,10 @@ static void synth_task(void *arg)
         s_custom.save = s_scene.save = 0;
         if (s_proj_finalize) {
             s_proj_finalize = 0;
-            acid_synth_export(&s_synth, blob, sizeof blob);
-            blob_ok = 1;
+            if (blob) {
+                acid_synth_export(&s_synth, blob, ACID_SYNTH_BLOB);
+                blob_ok = 1;
+            }
             save_pending = custom_pending = mod_pending = seq_pending = gpat_pending = scene_pending = 1;
             dseq_pending = 1;
             draw_pending = 1;
@@ -944,43 +968,45 @@ static void synth_task(void *arg)
             __atomic_store_n(&s_ota_pending, 0, __ATOMIC_RELAXED);
         }
         if (!BENCH && !s_proj_loading && quiet >= QUIET_BLOCKS) {
-            if (save_pending) {
-                store_save(STORE_KNOBS, blob, acid_synth_export(&s_synth, blob, sizeof blob));
+            if (save_pending && blob) {
+                store_save(STORE_KNOBS, blob, acid_synth_export(&s_synth, blob, ACID_SYNTH_BLOB));
                 blob_ok = 1;
                 save_pending = 0;
             }
-            if (custom_pending) {
-                store_save(STORE_CUSTOM, s_cblob, acid_custom_export(&s_custom, s_cblob, sizeof s_cblob));
-                custom_pending = 0;
-            }
-            if (mod_pending) {
-                acid_mod_export(&s_mod, s_mblob);
-                store_save(STORE_MOD, s_mblob, sizeof s_mblob);
-                mod_pending = 0;
-            }
-            if (draw_pending) {
-                store_save(STORE_DRAW, s_wblob, acid_draw_export(&s_draw, s_wblob, sizeof s_wblob));
-                draw_pending = 0;
-            }
-            if (wt_pending) {
-                store_save(STORE_WT, s_wtblob, acid_wt_export(&s_wt, s_wtblob, sizeof s_wtblob));
-                wt_pending = 0;
-            }
-            if (seq_pending) {
-                store_save(STORE_SEQ, s_qblob, acid_seq_export(&s_seq, s_qblob, sizeof s_qblob));
-                seq_pending = 0;
-            }
-            if (dseq_pending) {
-                store_save(STORE_DSEQ, s_dqblob, acid_dseq_export(&s_dseq, s_dqblob, sizeof s_dqblob));
-                dseq_pending = 0;
-            }
-            if (gpat_pending) {
-                store_save(STORE_GRIDS, s_gblob, pl_grids_user_export(s_gpat, s_gblob, sizeof s_gblob));
-                gpat_pending = 0;
-            }
-            if (scene_pending) {
-                store_save(STORE_SCENES, s_sblob, acid_scene_export(&s_scene, s_sblob, sizeof s_sblob));
-                scene_pending = 0;
+            if (s_blob_tmp) {
+                if (custom_pending) {
+                    store_save(STORE_CUSTOM, s_blob_tmp, acid_custom_export(&s_custom, s_blob_tmp, ACID_CUSTOM_BLOB));
+                    custom_pending = 0;
+                }
+                if (mod_pending) {
+                    acid_mod_export(&s_mod, s_blob_tmp);
+                    store_save(STORE_MOD, s_blob_tmp, ACID_MOD_BLOB);
+                    mod_pending = 0;
+                }
+                if (draw_pending) {
+                    store_save(STORE_DRAW, s_blob_tmp, acid_draw_export(&s_draw, s_blob_tmp, ACID_DRAW_BLOB));
+                    draw_pending = 0;
+                }
+                if (wt_pending) {
+                    store_save(STORE_WT, s_blob_tmp, acid_wt_export(&s_wt, s_blob_tmp, ACID_WT_BLOB));
+                    wt_pending = 0;
+                }
+                if (seq_pending) {
+                    store_save(STORE_SEQ, s_blob_tmp, acid_seq_export(&s_seq, s_blob_tmp, ACID_SEQ_BLOB));
+                    seq_pending = 0;
+                }
+                if (dseq_pending) {
+                    store_save(STORE_DSEQ, s_blob_tmp, acid_dseq_export(&s_dseq, s_blob_tmp, ACID_DSEQ_BLOB));
+                    dseq_pending = 0;
+                }
+                if (gpat_pending) {
+                    store_save(STORE_GRIDS, s_blob_tmp, pl_grids_user_export(s_gpat, s_blob_tmp, PL_GRIDS_BLOB));
+                    gpat_pending = 0;
+                }
+                if (scene_pending) {
+                    store_save(STORE_SCENES, s_blob_tmp, acid_scene_export(&s_scene, s_blob_tmp, ACID_SCENE_BLOB));
+                    scene_pending = 0;
+                }
             }
         }
 
@@ -1023,10 +1049,20 @@ static void synth_task(void *arg)
 #ifdef ACID_PROFILE
             if (blocks) {
                 uint32_t div = (uint32_t)blocks * 240; // такты -> мкс на блок
-                ESP_LOGI(TAG, "us/block: cym %lu perc %lu synth1 %lu drums %lu fx %lu",
-                         (unsigned long)(acid_prof[ACID_PROF_CYM] / div), (unsigned long)(acid_prof[ACID_PROF_PERC] / div),
-                         (unsigned long)(acid_prof[ACID_PROF_SYNTH1] / div), (unsigned long)(acid_prof[ACID_PROF_DRUMS] / div),
-                         (unsigned long)(acid_prof[ACID_PROF_FX] / div));
+                ESP_LOGI(TAG, "c0 us/block: cym %lu perc %lu rev %lu v2 %lu lyr %lu",
+                         (unsigned long)(acid_prof[ACID_PROF_CYM] / div),
+                         (unsigned long)(acid_prof[ACID_PROF_PERC] / div),
+                         (unsigned long)(acid_prof[ACID_PROF_REVERB] / div),
+                         (unsigned long)(acid_prof[ACID_PROF_SLOT1] / div),
+                         (unsigned long)(acid_prof[ACID_PROF_LAYERS] / div));
+                ESP_LOGI(TAG, "c1 us/block: ev %lu v1 %lu drm %lu fx %lu pcm %lu w1 %lu w2 %lu",
+                         (unsigned long)(acid_prof[ACID_PROF_EVENTS] / div),
+                         (unsigned long)(acid_prof[ACID_PROF_SYNTH1] / div),
+                         (unsigned long)(acid_prof[ACID_PROF_DRUMS] / div),
+                         (unsigned long)(acid_prof[ACID_PROF_FX] / div),
+                         (unsigned long)(acid_prof[ACID_PROF_PCM] / div),
+                         (unsigned long)(acid_prof[ACID_PROF_WAIT1] / div),
+                         (unsigned long)(acid_prof[ACID_PROF_WAIT2] / div));
             }
             for (int k = 0; k < ACID_PROF_N; k++) {
                 acid_prof[k] = 0;

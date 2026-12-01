@@ -7,6 +7,6 @@ idf_component_register(SRCS "acid_osc.c" "acid_env.c" "acid_filter.c"
                        REQUIRES plaits panel_link
                        PRIV_REQUIRES heap)
 # Стенд замеров: разбивка рендера по участкам (acid_prof.h).
-if(ESPOSC_STRESS)
+if(ESPOSC_STRESS OR ESPOSC_SEQ_BENCH)
     target_compile_definitions(${COMPONENT_LIB} PUBLIC ACID_PROFILE)
 endif()
