@@ -25,8 +25,8 @@ typedef struct {
     float g, k, a1, a2, a3;
 } acid_svf_t;
 
-// Инлайн: зовётся на каждом сэмпле каждого голоса ударки.
-static inline void acid_svf_bp_hp(acid_svf_t *f, float in, float g, float k, float *bp, float *hp)
+// Пересчёт коэффициентов SVF только при смене g, k или после обнуления.
+static inline void acid_svf_prep(acid_svf_t *f, float g, float k)
 {
     if (g != f->g || k != f->k || f->a1 == 0.0f) { // a1 == 0 - ещё не считали (a1 всегда > 0)
         f->g = g;
@@ -35,6 +35,11 @@ static inline void acid_svf_bp_hp(acid_svf_t *f, float in, float g, float k, flo
         f->a2 = g * f->a1;
         f->a3 = g * f->a2;
     }
+}
+
+// Один сэмпл SVF с уже готовыми коэффициентами f->a1/a2/a3.
+static inline void acid_svf_tick(acid_svf_t *f, float in, float k, float *bp, float *hp)
+{
     float a1 = f->a1, a2 = f->a2, a3 = f->a3;
     float v3 = in - f->ic2;
     float v1 = a1 * f->ic1 + a2 * v3;
@@ -43,5 +48,12 @@ static inline void acid_svf_bp_hp(acid_svf_t *f, float in, float g, float k, flo
     f->ic2 = 2.0f * v2 - f->ic2;
     *bp = v1;
     *hp = in - k * v1 - v2;
+}
+
+// Инлайн: зовётся на каждом сэмпле одиночных *_next.
+static inline void acid_svf_bp_hp(acid_svf_t *f, float in, float g, float k, float *bp, float *hp)
+{
+    acid_svf_prep(f, g, k);
+    acid_svf_tick(f, in, k, bp, hp);
 }
 

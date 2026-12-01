@@ -2,6 +2,7 @@
 #include "test.h"
 
 #include <math.h>
+#include <string.h>
 
 #define SR 48000.0f
 
@@ -159,8 +160,31 @@ TEST(test_kick_velocity_timbre)
     CHECK(k.hit_low == 60.0f && k.hit_sweep == 200.0f);
 }
 
+TEST(test_kick_run_matches_next_bit_exact)
+{
+    static const int chunks[6] = {1, 7, 13, 32, 96, 37};
+    float a[256], b[256];
+    acid_kick_t k1, k2;
+    acid_kick_init(&k1, SR);
+    acid_kick_init(&k2, SR);
+    acid_kick_trigger_vel(&k1, 0.77f);
+    acid_kick_trigger_vel(&k2, 0.77f);
+    int done = 0, step = 0;
+    while (done < 48000) {
+        int n = chunks[step++ % 6];
+        acid_kick_run(&k1, 1.35f, a, n);
+        for (int i = 0; i < n; i++) {
+            b[i] = 1.35f * acid_kick_next(&k2);
+        }
+        CHECK(memcmp(a, b, (size_t)n * sizeof(float)) == 0);
+        done += n;
+    }
+    CHECK(k1.amp_env == 0.0f && memcmp(&k1, &k2, sizeof k1) == 0);
+}
+
 int main(void)
 {
+    RUN(test_kick_run_matches_next_bit_exact);
     RUN(test_kick_velocity_timbre);
     RUN(test_kick_matches_reference);
     RUN(test_kick_silent_until_trigger);

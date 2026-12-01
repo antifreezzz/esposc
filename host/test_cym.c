@@ -336,8 +336,63 @@ TEST(test_cym_limit_fades_excess)
     CHECK(c.hard_cuts == 0);
 }
 
+// Уход голоса кусками по 32 сэмпла на границе нуля: совпадает с формулой ceilf(fade / fstep) бит в бит.
+TEST(test_cym_render_fade_boundary_bit_exact)
+{
+    int checked = 0;
+    const int tunes[2] = {64, 92};
+    const float fsteps[3] = {1.0f / (0.005f * SR), 1.0f / 32.0f, 1.0f / 17.3f};
+    for (int ti = 0; ti < 2; ti++) {
+        for (int fi = 0; fi < 3; fi++) {
+            setup();
+            acid_cym_set(&c, ACID_CYM_CRASH, 1.0f, 127, tunes[ti], 64);
+            acid_cym_trigger(&c, &bank, 49, 1.0f);
+            float fl[32], fr[32];
+            acid_cym_render(&c, fl, fr, 32);
+            acid_cym_voice_t *v = &c.v[0];
+            CHECK(v->rr != NULL);
+            v->fade_step = fsteps[fi];
+
+            acid_cym_t ref_c = c;
+            acid_cym_voice_t *rv = &ref_c.v[0];
+            for (int blk = 0; blk < 20; blk++) {
+                float al[32], ar[32], bl[32], br[32];
+                acid_cym_render(&c, al, ar, 32);
+                // Поштучный эталон через прежнюю ceilf(fade / fstep) на границе куска
+                for (int i = 0; i < 32; i++) {
+                    bl[i] = br[i] = 0.0f;
+                }
+                if (rv->rr) {
+                    int fade_left = rv->fade_step > 0.0f ? (int)ceilf(rv->fade / rv->fade_step) : 33;
+                    for (int i = 0; i < 32 && rv->rr; i++) {
+                        float one_l, one_r;
+                        if (i >= fade_left) {
+                            rv->rr = NULL;
+                            break;
+                        }
+                        acid_cym_next(&ref_c, &one_l, &one_r);
+                        bl[i] += one_l;
+                        br[i] += one_r;
+                        if (i + 1 >= fade_left) {
+                            rv->rr = NULL;
+                            break;
+                        }
+                    }
+                }
+                CHECK(memcmp(al, bl, sizeof al) == 0);
+                CHECK(memcmp(ar, br, sizeof ar) == 0);
+                CHECK((v->rr == NULL) == (rv->rr == NULL));
+            }
+            CHECK(v->rr == NULL);
+            checked++;
+        }
+    }
+    CHECK(checked == 6);
+}
+
 int main(void)
 {
+    RUN(test_cym_render_fade_boundary_bit_exact);
     RUN(test_cym_limit_fades_excess);
     RUN(test_cym_layer_by_velocity);
     RUN(test_cym_sens_zero_full_layer);

@@ -1,6 +1,7 @@
 #include "acid_kick.h"
 
 #include <math.h>
+#include <string.h>
 
 #include "acid_math.h"
 
@@ -76,7 +77,34 @@ float acid_kick_next(acid_kick_t *k)
 
 void acid_kick_run(acid_kick_t *k, float gain, float *out, int n)
 {
-    for (int i = 0; i < n; i++) {
-        out[i] = gain * acid_kick_next(k);
+    if (n <= 0) {
+        return;
     }
+    if (k->amp_env < 1e-5f) {
+        k->amp_env = 0.0f;
+        memset(out, 0, (size_t)n * sizeof *out);
+        return;
+    }
+    float phase = k->phase, pitch_env = k->pitch_env, amp_env = k->amp_env;
+    const float hit_low = k->hit_low, hit_sweep = k->hit_sweep, inv_sr = k->inv_sr;
+    const float pitch_coef = k->pitch_coef, amp_coef = k->amp_coef;
+    for (int i = 0; i < n; i++) {
+        if (amp_env < 1e-5f) {
+            amp_env = 0.0f;
+            memset(out + i, 0, (size_t)(n - i) * sizeof *out);
+            break;
+        }
+        float y = amp_env * acid_sin2pi(phase);
+        float hz = hit_low + hit_sweep * pitch_env;
+        phase += hz * inv_sr;
+        if (phase >= 1.0f) {
+            phase -= 1.0f;
+        }
+        pitch_env *= pitch_coef;
+        amp_env *= amp_coef;
+        out[i] = gain * y;
+    }
+    k->phase = phase;
+    k->pitch_env = pitch_env;
+    k->amp_env = amp_env;
 }

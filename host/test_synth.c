@@ -143,6 +143,16 @@ TEST(test_pcm_rounds_like_lrintf)
         }
     }
     CHECK(bad == 0);
+
+    // Проверка крайних значений и половинок для моно-стерео и стерео.
+    static const float edge[8] = {-1.5f, -1.0f, -2.5f / 32767.0f, -0.5f / 32767.0f, 0.0f, 0.5f / 32767.0f, 2.5f / 32767.0f, 1.5f};
+    int16_t stereo[16];
+    acid_pcm_to_s16_stereo(edge, stereo, 8);
+    for (int i = 0; i < 8; i++) {
+        float c = edge[i] > 1.0f ? 1.0f : edge[i] < -1.0f ? -1.0f : edge[i];
+        int16_t want = (int16_t)lrintf(c * 32767.0f);
+        CHECK(stereo[2 * i] == want && stereo[2 * i + 1] == want);
+    }
 }
 
 TEST(test_pcm_gain)

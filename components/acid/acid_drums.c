@@ -1,6 +1,7 @@
 #include "acid_drums.h"
 
 #include <math.h>
+#include <string.h>
 
 #include "acid_math.h"
 
@@ -162,24 +163,172 @@ float acid_snare_next(acid_snare_t *s)
     return y;
 }
 
-// Куски голосов: те же сэмплы, что n вызовов next, но без вызова из другого файла на каждый.
+// Куски голосов: те же сэмплы, что n вызовов next, без вызовов по сэмплу и лишних делений в SVF.
 void acid_hat_run(acid_hat_t *h, float gain, float *out, int n)
 {
-    for (int i = 0; i < n; i++) {
-        out[i] = gain * acid_hat_next(h);
+    if (n <= 0) {
+        return;
     }
+    if (h->env < SILENT) {
+        h->env = 0.0f;
+        memset(out, 0, (size_t)n * sizeof *out);
+        return;
+    }
+    acid_svf_prep(&h->svf, h->g, h->k);
+    float env = h->env;
+    const float coef = h->coef, k = h->k;
+    const float a1 = h->svf.a1, a2 = h->svf.a2, a3 = h->svf.a3;
+    float ic1 = h->svf.ic1, ic2 = h->svf.ic2;
+    uint32_t rng = h->rng;
+    for (int i = 0; i < n; i++) {
+        if (env < SILENT) {
+            env = 0.0f;
+            memset(out + i, 0, (size_t)(n - i) * sizeof *out);
+            break;
+        }
+        float in = acid_noise(&rng);
+        float v3 = in - ic2;
+        float v1 = a1 * ic1 + a2 * v3;
+        float v2 = ic2 + a2 * ic1 + a3 * v3;
+        ic1 = 2.0f * v1 - ic1;
+        ic2 = 2.0f * v2 - ic2;
+        float hp = in - k * v1 - v2;
+        out[i] = gain * (hp * env);
+        env *= coef;
+    }
+    h->env = env;
+    h->svf.ic1 = ic1;
+    h->svf.ic2 = ic2;
+    h->rng = rng;
 }
 
 void acid_clap_run(acid_clap_t *c, float gain, float *out, int n)
 {
-    for (int i = 0; i < n; i++) {
-        out[i] = gain * acid_clap_next(c);
+    if (n <= 0) {
+        return;
     }
+    if (c->t < 0) {
+        memset(out, 0, (size_t)n * sizeof *out);
+        return;
+    }
+    acid_svf_prep(&c->svf, c->g, c->k);
+    float env = c->env;
+    const float burst_coef = c->burst_coef, tail_coef = c->tail_coef;
+    const float a1 = c->svf.a1, a2 = c->svf.a2, a3 = c->svf.a3;
+    float ic1 = c->svf.ic1, ic2 = c->svf.ic2;
+    uint32_t rng = c->rng;
+    int t = c->t;
+    const int step = c->burst_step > 0 ? c->burst_step : 1;
+    const int last_burst = (CLAP_BURSTS - 1) * step;
+    int i = 0;
+    if (t <= last_burst) {
+        int m = last_burst - t + 1;
+        if (m > n) {
+            m = n;
+        }
+        int mod = t % step;
+        int rem = mod == 0 ? 0 : step - mod;
+        for (; i < m; i++) {
+            if (rem == 0) {
+                env = 1.0f;
+                rem = step;
+            }
+            rem--;
+            float in = acid_noise(&rng);
+            float v3 = in - ic2;
+            float v1 = a1 * ic1 + a2 * v3;
+            float v2 = ic2 + a2 * ic1 + a3 * v3;
+            ic1 = 2.0f * v1 - ic1;
+            ic2 = 2.0f * v2 - ic2;
+            out[i] = gain * (v1 * env);
+            env *= t < last_burst ? burst_coef : tail_coef;
+            t++;
+            if (t > last_burst && env < SILENT) {
+                env = 0.0f;
+                t = -1;
+                if (i + 1 < n) {
+                    memset(out + i + 1, 0, (size_t)(n - i - 1) * sizeof *out);
+                }
+                i = n;
+                break;
+            }
+        }
+    }
+    if (t >= 0) {
+        for (; i < n; i++) {
+            float in = acid_noise(&rng);
+            float v3 = in - ic2;
+            float v1 = a1 * ic1 + a2 * v3;
+            float v2 = ic2 + a2 * ic1 + a3 * v3;
+            ic1 = 2.0f * v1 - ic1;
+            ic2 = 2.0f * v2 - ic2;
+            out[i] = gain * (v1 * env);
+            env *= tail_coef;
+            t++;
+            if (env < SILENT) {
+                env = 0.0f;
+                t = -1;
+                if (i + 1 < n) {
+                    memset(out + i + 1, 0, (size_t)(n - i - 1) * sizeof *out);
+                }
+                break;
+            }
+        }
+    }
+    c->env = env;
+    c->t = t;
+    c->svf.ic1 = ic1;
+    c->svf.ic2 = ic2;
+    c->rng = rng;
 }
 
 void acid_snare_run(acid_snare_t *s, float gain, float *out, int n)
 {
-    for (int i = 0; i < n; i++) {
-        out[i] = gain * acid_snare_next(s);
+    if (n <= 0) {
+        return;
     }
+    if (s->body_env < SILENT && s->noise_env < SILENT) {
+        s->body_env = s->noise_env = 0.0f;
+        memset(out, 0, (size_t)n * sizeof *out);
+        return;
+    }
+    acid_svf_prep(&s->svf, s->g, s->k);
+    float phase = s->phase, pitch_env = s->pitch_env, body_env = s->body_env, noise_env = s->noise_env;
+    const float tune_hz = s->tune_hz, inv_sr = s->inv_sr, pitch_coef = s->pitch_coef;
+    const float body_coef = s->body_coef, noise_coef = s->noise_coef, snappy = s->snappy;
+    const float k = s->k, a1 = s->svf.a1, a2 = s->svf.a2, a3 = s->svf.a3;
+    const float body_mix = 1.0f - 0.7f * snappy;
+    float ic1 = s->svf.ic1, ic2 = s->svf.ic2;
+    uint32_t rng = s->rng;
+    for (int i = 0; i < n; i++) {
+        if (body_env < SILENT && noise_env < SILENT) {
+            body_env = noise_env = 0.0f;
+            memset(out + i, 0, (size_t)(n - i) * sizeof *out);
+            break;
+        }
+        float body = acid_sin2pi(phase) * body_env;
+        phase += tune_hz * (1.0f + 0.5f * pitch_env) * inv_sr;
+        if (phase >= 1.0f) {
+            phase -= 1.0f;
+        }
+        float in = acid_noise(&rng);
+        float v3 = in - ic2;
+        float v1 = a1 * ic1 + a2 * v3;
+        float v2 = ic2 + a2 * ic1 + a3 * v3;
+        ic1 = 2.0f * v1 - ic1;
+        ic2 = 2.0f * v2 - ic2;
+        float hp = in - k * v1 - v2;
+        float y = body * body_mix + hp * noise_env * snappy;
+        out[i] = gain * y;
+        pitch_env *= pitch_coef;
+        body_env *= body_coef;
+        noise_env *= noise_coef;
+    }
+    s->phase = phase;
+    s->pitch_env = pitch_env;
+    s->body_env = body_env;
+    s->noise_env = noise_env;
+    s->svf.ic1 = ic1;
+    s->svf.ic2 = ic2;
+    s->rng = rng;
 }

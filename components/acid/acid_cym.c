@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "acid_fx.h"
+#include "acid_math.h"
 
 #define RETRIG_S 0.7f // перебитый удар той же ноты уходит медленно: звон копится, как у живой тарелки
 #define STEAL_S 0.005f // забранный голос уходит
@@ -209,8 +210,18 @@ static void voice_render(acid_cym_t *c, acid_cym_voice_t *v, float *l, float *r,
     int pl = v->dec[0].pred, il = v->dec[0].index, pr = v->dec[1].pred, ir = v->dec[1].index;
     const uint8_t *p = v->p;
     uint32_t pos = v->pos, frames = v->rr->frames;
-    // Уход кончится через столько сэмплов (включая последний звучащий).
-    int fade_left = fstep > 0.0f ? (int)ceilf(fade / fstep) : n + 1;
+    // Уход кончится через столько сэмплов (включая последний звучащий). Вне последнего куска деление не нужно.
+    int fade_left = n + 1;
+    if (fstep > 0.0f && fade <= (float)(n + 1) * fstep) {
+        int k = (int)(fade * acid_rcp(fstep));
+        while (k > 0 && fade <= (float)(k - 1) * fstep) {
+            k--;
+        }
+        while (k <= n && fade > (float)k * fstep) {
+            k++;
+        }
+        fade_left = k;
+    }
     int alive = 1;
     if (rate == 1.0f && phase == 0.0f) {
         // Строй 64: кадр за кадром без интерполяции (самый частый случай).

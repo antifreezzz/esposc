@@ -134,6 +134,9 @@ typedef struct {
     uint32_t underruns, new_underruns, xfer_errors, petri;
     int guard, guard_peak, guard_changes;
     int64_t worst_us, mean_us, slot1_worst_us, slot1_mean_us;
+#ifdef ACID_PROFILE
+    uint32_t prof_us[ACID_PROF_N];
+#endif
 } stats_msg_t;
 static QueueHandle_t s_stats_q;
 static volatile uint8_t s_ota_pending;     // образ ждёт подтверждения: synth_task взводит s_ota_confirm_due
@@ -1044,30 +1047,15 @@ static void synth_task(void *arg)
                 .slot1_worst_us = s_slot1_worst_us,
                 .slot1_mean_us = slot1_mean_us,
             };
-            xQueueOverwrite(s_stats_q, &m);
-            guard_peak = s_synth.tight; guard_changes = 0;
 #ifdef ACID_PROFILE
-            if (blocks) {
-                uint32_t div = (uint32_t)blocks * 240; // такты -> мкс на блок
-                ESP_LOGI(TAG, "c0 us/block: cym %lu perc %lu rev %lu v2 %lu lyr %lu",
-                         (unsigned long)(acid_prof[ACID_PROF_CYM] / div),
-                         (unsigned long)(acid_prof[ACID_PROF_PERC] / div),
-                         (unsigned long)(acid_prof[ACID_PROF_REVERB] / div),
-                         (unsigned long)(acid_prof[ACID_PROF_SLOT1] / div),
-                         (unsigned long)(acid_prof[ACID_PROF_LAYERS] / div));
-                ESP_LOGI(TAG, "c1 us/block: ev %lu v1 %lu drm %lu fx %lu pcm %lu w1 %lu w2 %lu",
-                         (unsigned long)(acid_prof[ACID_PROF_EVENTS] / div),
-                         (unsigned long)(acid_prof[ACID_PROF_SYNTH1] / div),
-                         (unsigned long)(acid_prof[ACID_PROF_DRUMS] / div),
-                         (unsigned long)(acid_prof[ACID_PROF_FX] / div),
-                         (unsigned long)(acid_prof[ACID_PROF_PCM] / div),
-                         (unsigned long)(acid_prof[ACID_PROF_WAIT1] / div),
-                         (unsigned long)(acid_prof[ACID_PROF_WAIT2] / div));
-            }
+            uint32_t div = blocks ? (uint32_t)blocks * 240 : 1; // такты -> мкс на блок
             for (int k = 0; k < ACID_PROF_N; k++) {
+                m.prof_us[k] = blocks ? acid_prof[k] / div : 0;
                 acid_prof[k] = 0;
             }
 #endif
+            xQueueOverwrite(s_stats_q, &m);
+            guard_peak = s_synth.tight; guard_changes = 0;
             last_underruns = u;
             worst_us = sum_us = 0;
             blocks = 0;
@@ -1117,6 +1105,22 @@ static void log_stats(const stats_msg_t *m)
                  (unsigned long)m->petri);
     }
     ESP_LOGI(TAG, "guard %d, peak %d, transitions %d", m->guard, m->guard_peak, m->guard_changes);
+#ifdef ACID_PROFILE
+    ESP_LOGI(TAG, "c0 us/block: cym %lu perc %lu rev %lu v2 %lu lyr %lu",
+             (unsigned long)m->prof_us[ACID_PROF_CYM],
+             (unsigned long)m->prof_us[ACID_PROF_PERC],
+             (unsigned long)m->prof_us[ACID_PROF_REVERB],
+             (unsigned long)m->prof_us[ACID_PROF_SLOT1],
+             (unsigned long)m->prof_us[ACID_PROF_LAYERS]);
+    ESP_LOGI(TAG, "c1 us/block: ev %lu v1 %lu drm %lu fx %lu pcm %lu w1 %lu w2 %lu",
+             (unsigned long)m->prof_us[ACID_PROF_EVENTS],
+             (unsigned long)m->prof_us[ACID_PROF_SYNTH1],
+             (unsigned long)m->prof_us[ACID_PROF_DRUMS],
+             (unsigned long)m->prof_us[ACID_PROF_FX],
+             (unsigned long)m->prof_us[ACID_PROF_PCM],
+             (unsigned long)m->prof_us[ACID_PROF_WAIT1],
+             (unsigned long)m->prof_us[ACID_PROF_WAIT2]);
+#endif
     ESP_LOGI(TAG, "%s (1 poweron or en, 3 sw, 4 panic, 5-7 wdt, 9 brownout, 14 glitch)", s_boot_str);
     log_midi_in();
 }

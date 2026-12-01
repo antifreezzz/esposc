@@ -2335,7 +2335,7 @@ static void plaits_run(acid_slot_t *v, int gate, float *out, int n)
 }
 
 // Сэмпл голоса 303 с громкостью слота.
-static inline float voice_next(acid_synth_t *s, acid_slot_t *v, int gate)
+static inline __attribute__((always_inline)) float voice_next(acid_synth_t *s, acid_slot_t *v, int gate)
 {
     if (slot_glide_advance(v, &gate)) {
         acid_decay_trigger(&v->fenv, 1.0f);
@@ -2403,7 +2403,7 @@ static void petri_ctrl(acid_synth_t *s, acid_slot_t *v)
 }
 
 // Сэмпл голоса PETRI с громкостью слота: сумма голосов чашки -> ladder -> перегруз.
-static inline float petri_next(acid_synth_t *s, acid_slot_t *v)
+static inline __attribute__((always_inline)) float petri_next(acid_synth_t *s, acid_slot_t *v)
 {
     if (!acid_petri_active(v->pet)) {
         v->gain_s = v->gain;
