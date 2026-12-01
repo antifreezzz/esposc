@@ -14,6 +14,13 @@
 #define LOOP_MAX 1.6f    // усиление петли воя на правом краю: выше 1 заводится сам
 #define ENV_K 20.0f      // вход тише 1/ENV_K - петля воя слабеет
 #define ENV_S 0.1f       // спад огибающей входа
+#define DRIVE_SMOOTH_S 0.005f // сглаживание ручек и вход/выход перегруза
+
+static inline float drive_smooth_step(float cur, float target, float coef)
+{
+    float d = target - cur;
+    return fabsf(d) < 1e-5f ? target : cur + d * coef;
+}
 
 // Полуполосный фильтр 2x (15 точек, Кайзер beta 4): нечётные отводы, центр 0.5.
 #define HB0 0.30680044f
@@ -69,6 +76,7 @@ void acid_drive_init(acid_drive_t *d, float sr)
     d->c_bias = clip(BIAS);
     acid_drive_set(d, 0, 64, 0);
     acid_drive_pitch(d, 110.0f);
+    d->quiet = ACID_DRIVE_SLEEP;
 }
 
 void acid_drive_set_rate(acid_drive_t *d, float sr)
@@ -79,6 +87,8 @@ void acid_drive_set_rate(acid_drive_t *d, float sr)
     svf_set(&d->sub_lp, g_x, XOVER_K);
     svf_set(&d->post_hp, g_x, XOVER_K);
     d->env_rel = expf(-1.0f / (ENV_S * sr));
+    d->smooth = 1.0f - expf(-1.0f / (DRIVE_SMOOTH_S * sr));
+    d->wet_step = 1.0f / (DRIVE_SMOOTH_S * sr);
 }
 
 void acid_drive_set(acid_drive_t *d, int drive, int tone, int howl)
@@ -92,6 +102,12 @@ void acid_drive_set(acid_drive_t *d, int drive, int tone, int howl)
     d->harm = expo(tone, 1.0f, 16.0f);
     // Усиление петли на частоте тона: howl_g / BP_K (пик полосового 1/k); правый край - LOOP_MAX.
     d->howl_g = (float)howl / 127.0f * LOOP_MAX * BP_K;
+    if (d->wet == 0.0f) {
+        d->pre_s = d->pre;
+        d->post_s = d->post;
+        d->makeup_s = d->makeup;
+        d->howl_s = d->howl_g;
+    }
 }
 
 void acid_drive_pitch(acid_drive_t *d, float note_hz)
@@ -110,10 +126,10 @@ void acid_drive_pitch(acid_drive_t *d, float note_hz)
 // ограничитель со смещением (tanh через обратную величину стоил вдвое дороже).
 static inline float stages(acid_drive_t *d, float u, float howl)
 {
-    float a = clip(d->pre * u + BIAS) - d->c_bias;
+    float a = clip(d->pre_s * u + BIAS) - d->c_bias;
     float lp, bp = svf_run(&d->bp, a + howl * d->fb, &lp);
     d->fb = clip(bp);
-    return clip((a + PEAK * bp) * d->post);
+    return clip((a + PEAK * bp) * d->post_s);
 }
 
 // Сон: состояние фильтров и истории как после init, ручки и коэффициенты остаются.
@@ -127,12 +143,21 @@ static void drive_sleep(acid_drive_t *d)
     memset(d->dn_even, 0, sizeof d->dn_even);
     d->fb = d->env = 0.0f;
     d->pos = 0;
+    d->wet = 0.0f;
+    d->quiet = ACID_DRIVE_SLEEP;
+    d->pre_s = d->pre;
+    d->post_s = d->post;
+    d->makeup_s = d->makeup;
+    d->howl_s = d->howl_g;
 }
 
 float acid_drive_run(acid_drive_t *d, float x)
 {
     if (x == 0.0f) {
         if (d->quiet >= ACID_DRIVE_SLEEP) {
+            if (d->drive == 0) {
+                d->wet = 0.0f;
+            }
             return 0.0f;
         }
         if (++d->quiet == ACID_DRIVE_SLEEP) {
@@ -141,6 +166,32 @@ float acid_drive_run(acid_drive_t *d, float x)
         }
     } else {
         d->quiet = 0;
+    }
+    if (d->drive > 0) {
+        if (d->wet < 1.0f) {
+            d->wet += d->wet_step;
+            if (d->wet > 1.0f) {
+                d->wet = 1.0f;
+            }
+        }
+    } else {
+        d->wet -= d->wet_step;
+        if (d->wet <= 0.0f) {
+            drive_sleep(d);
+            return x;
+        }
+    }
+    if (d->pre_s != d->pre) {
+        d->pre_s = drive_smooth_step(d->pre_s, d->pre, d->smooth);
+    }
+    if (d->post_s != d->post) {
+        d->post_s = drive_smooth_step(d->post_s, d->post, d->smooth);
+    }
+    if (d->makeup_s != d->makeup) {
+        d->makeup_s = drive_smooth_step(d->makeup_s, d->makeup, d->smooth);
+    }
+    if (d->howl_s != d->howl_g) {
+        d->howl_s = drive_smooth_step(d->howl_s, d->howl_g, d->smooth);
     }
     // Раздел Линквица-Райли 4-го порядка: саб - два ФНЧ, верх - ФВЧ до перегруза и ФВЧ после. Без перегруза
     // сумма ровная по громкости, а искажённые остатки саба срезает второй ФВЧ.
@@ -153,7 +204,7 @@ float acid_drive_run(acid_drive_t *d, float x)
     d->env = ax > d->env ? ax : d->env * d->env_rel;
     float gate = d->env * ENV_K;
     gate = gate > 1.0f ? 1.0f : gate;
-    float howl = d->howl_g * gate;
+    float howl = d->howl_s * gate;
 
     // История кольцом удвоенной длины: окно из 8 подряд без сдвига массива.
     int i = d->pos;
@@ -173,5 +224,6 @@ float acid_drive_run(acid_drive_t *d, float x)
     float y = 0.5f * ec + HB0 * (o[4] + o[3]) + HB1 * (o[5] + o[2]) + HB2 * (o[6] + o[1]) + HB3 * (o[7] + o[0]);
 
     // Второй ФВЧ раздела: срезает то, что перегруз сделал из остатков саба, и постоянку асимметрии.
-    return sub + d->makeup * svf_hp(&d->post_hp, y);
+    float out = sub + d->makeup_s * svf_hp(&d->post_hp, y);
+    return d->wet < 1.0f ? x + d->wet * (out - x) : out;
 }

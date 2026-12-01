@@ -86,28 +86,43 @@ static void build_one(const uint8_t src[ACID_WT_POINTS], int16_t out[WAVE_LEN])
         }
     }
 
-    float acc = 0.0f, max_a = 0.0f;
+    float acc = 0.0f, acc_mean = 0.0f;
     for (int i = 0; i < ACID_WT_POINTS; i++) {
         acc += s_w[i] * 1024.0f;
         s_acc[i] = acc;
-        float a = fabsf(acc);
+        acc_mean += acc;
+    }
+    acc_mean *= 1.0f / (float)ACID_WT_POINTS;
+    float max_a = 0.0f;
+    for (int i = 0; i < ACID_WT_POINTS; i++) {
+        s_acc[i] -= acc_mean;
+        float a = fabsf(s_acc[i]);
         if (a > max_a) {
             max_a = a;
         }
     }
     float scale = max_a > 30000.0f ? 30000.0f / max_a : 1.0f;
     for (int i = 0; i < ACID_WT_POINTS; i++) {
-        out[i] = (int16_t)lrintf(s_acc[i] * scale);
+        float v = s_acc[i] * scale;
+        out[i] = (int16_t)(v >= 0.0f ? v + 0.5f : v - 0.5f);
     }
     for (int i = 0; i < 4; i++) {
         out[ACID_WT_POINTS + i] = out[i];
     }
 }
 
+void acid_wt_osc_build_cell(const acid_wt_t *w, int cell, uint8_t *tables)
+{
+    if (!w || !tables || cell < 0 || cell >= ACID_WT_CELLS) {
+        return;
+    }
+    build_one(w->pt[cell], s_out);
+    memcpy(tables + (size_t)cell * ACID_WT_OSC_WAVE, s_out, sizeof s_out);
+}
+
 void acid_wt_osc_build(const acid_wt_t *w, uint8_t *tables)
 {
     for (int c = 0; c < ACID_WT_CELLS; c++) {
-        build_one(w->pt[c], s_out);
-        memcpy(tables + (size_t)c * WAVE_LEN * sizeof(int16_t), s_out, sizeof s_out);
+        acid_wt_osc_build_cell(w, c, tables);
     }
 }

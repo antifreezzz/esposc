@@ -29,16 +29,31 @@ class DrawEngine : public Engine {
 
  private:
   inline float ReadWave(int x, int y, int phase_i, float phase_f) const;
+  inline void ReadCorners(int x0, int x1, int y0, int y1, float phase,
+                          float* w00, float* w10, float* w01, float* w11) const;
+  inline void PrimePrev(int x0, int x1, int y0, int y1, float prev_phase);
 
   float phase_;
+  float previous_f0_;
 
   float x_;     // 0..3, плавно по TIMBRE
   float y_;     // 0..3, плавно по MORPH
   float fold_;  // 0..1, плавно по HARMONICS
+  float lp_;    // сглаженная производная в уже нормированном масштабе
+
+  float prev_w00_;
+  float prev_w10_;
+  float prev_w01_;
+  float prev_w11_;
+  int prev_x0_;
+  int prev_y0_;
+
+  float last_out_;
+  float dc_err_;
+  bool primed_;
+  bool edit_snap_;
 
   const int16_t* waves_;
-
-  Differentiator diff_out_;
 
   DISALLOW_COPY_AND_ASSIGN(DrawEngine);
 };

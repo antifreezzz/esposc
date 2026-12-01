@@ -96,14 +96,23 @@ static acid_scene_t s_scene;     // сцены: так же
 static const acid_bank_t *s_bank; // тарелки из флэша, NULL - молчат
 
 // Таблицы 2D-вейвтейбла DRAW (движок 24 Plaits). Звать в фазе событий: рендер обоих ядер стоит.
-static void wt_apply(void)
+static void wt_apply_mask(uint16_t mask)
 {
-    acid_wt_osc_build(&s_wt, s_wt_osc);
+    for (int c = 0; c < ACID_WT_CELLS; c++) {
+        if (mask & (uint16_t)(1u << c)) {
+            acid_wt_osc_build_cell(&s_wt, c, s_wt_osc);
+        }
+    }
     acid_plaits_set_draw_data(s_wt_osc);
     for (int k = 0; k < ACID_SLOTS; k++) {
         acid_plaits_reload_user_data(s_synth.slot[k].plaits);
         acid_plaits_reload_user_data(s_synth.layer[k].plaits);
     }
+}
+
+static void wt_apply(void)
+{
+    wt_apply_mask(0xFFFFu);
 }
 
 // Ядро 0 на каждый кусок c: тарелки и перкуссия куска c (ядро 1 тем временем считает синт 1 и ударку c),
@@ -389,15 +398,15 @@ static void draw_frames(void)
         }
     }
     pl_wt_frame_t wf;
-    int got_wt = 0;
+    uint16_t wt_mask = 0;
     while (panel_uart_receive_wt(&wf)) {
         if (wf.cell < ACID_WT_CELLS) {
             s_wt_save |= acid_wt_set(&s_wt, wf.cell, wf.pt);
-            got_wt = 1;
+            wt_mask |= (uint16_t)(1u << wf.cell);
         }
     }
-    if (got_wt) {
-        wt_apply();
+    if (wt_mask) {
+        wt_apply_mask(wt_mask);
     }
 }
 
