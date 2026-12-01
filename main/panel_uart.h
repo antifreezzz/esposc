@@ -52,6 +52,8 @@ void panel_uart_send_knob(const acid_link_ev_t *ev);
 void panel_uart_snapshot_due(void);
 // Отправить панели сведения о слоте и версии (PL_SYS_INFO) при первой возможности.
 void panel_uart_sys_info_due(void);
+// Отправить панели состояние USB-записи (PL_REC_STATE) при первой возможности.
+void panel_uart_rec_due(void);
 // Правка цели своей страницы с панели: 1 если есть (без ожидания).
 int panel_uart_receive_edit(pl_custom_edit_t *out);
 // Правка цели модулятора с панели: 1 если есть (без ожидания).

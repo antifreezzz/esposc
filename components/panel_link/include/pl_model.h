@@ -68,6 +68,7 @@ typedef struct {
     uint8_t layer_route[2];
     pl_sys_info_t sys_info;
     int have_sys_info;
+    pl_rec_state_t rec;
 } pl_model_t;
 
 void pl_model_init(pl_model_t *m);

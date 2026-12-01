@@ -332,7 +332,10 @@ void pl_model_apply(pl_model_t *m, uint8_t type, const uint8_t *payload, size_t 
     } else if (type == PL_SYS_INFO && len == sizeof(pl_sys_info_t)) {
         memcpy(&m->sys_info, payload, sizeof m->sys_info);
         m->sys_info.ver[PL_VER_LEN - 1] = '\0';
-        m->have_sys_info = 1; else {
+        m->have_sys_info = 1;
+    } else if (type == PL_REC_STATE && len == sizeof(pl_rec_state_t)) {
+        memcpy(&m->rec, payload, sizeof m->rec);
+    } else {
         return;
     }
     m->last_rx_ms = ms;

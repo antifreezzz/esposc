@@ -10,6 +10,7 @@ enum {
     PL_PUI_XY,      // XY-пэд 200x200 страницы USER 1 (слоты E2 и E3)
     PL_PUI_FILL,    // сбивка Grids, пока держишь
     PL_PUI_GRIDS,   // переключатель GRIDS ON
+    PL_PUI_REC,     // запись WAV на USB-флешку
     PL_PUI_STUTTER, // 5 сегментов статтера: OFF, 1/4, 1/8, 1/16, 1/32
     PL_PUI_DJF,     // горизонтальный ползунок DJ FILTER от середины
     PL_PUI_PUMP,    // горизонтальный ползунок PUMP

@@ -18,8 +18,8 @@ TEST(test_hit_centers)
 {
     static const int N[PL_PUI_IDS] = {
         [PL_PUI_SCENE] = PL_PUI_SCENES,     [PL_PUI_MORPH] = 1, [PL_PUI_XY] = 1,   [PL_PUI_FILL] = 1,
-        [PL_PUI_GRIDS] = 1,                 [PL_PUI_STUTTER] = PL_PUI_STUTTERS,    [PL_PUI_DJF] = 1,
-        [PL_PUI_PUMP] = 1,                  [PL_PUI_FADER] = PL_PUI_FADERS,
+        [PL_PUI_GRIDS] = 1,                 [PL_PUI_REC] = 1,   [PL_PUI_STUTTER] = PL_PUI_STUTTERS,
+        [PL_PUI_DJF] = 1,                   [PL_PUI_PUMP] = 1,  [PL_PUI_FADER] = PL_PUI_FADERS,
     };
     for (int id = 1; id < PL_PUI_IDS; id++) {
         for (int i = 0; i < N[id]; i++) {
@@ -66,6 +66,7 @@ TEST(test_targets)
     CHECK(!pl_pui_target(PL_PUI_XY, 0, &p, &e));
     CHECK(pl_pui_target(PL_PUI_FILL, 0, &p, &e) && p == PL_PAGE_GRIDS && e == 12);
     CHECK(pl_pui_target(PL_PUI_GRIDS, 0, &p, &e) && p == PL_PAGE_GRIDS && e == 1);
+    CHECK(!pl_pui_target(PL_PUI_REC, 0, &p, &e));
     CHECK(pl_pui_target(PL_PUI_STUTTER, 3, &p, &e) && p == 8 && e == 9);
     CHECK(pl_pui_target(PL_PUI_DJF, 0, &p, &e) && p == 0 && e == 11);
     CHECK(pl_pui_target(PL_PUI_PUMP, 0, &p, &e) && p == 0 && e == 9);

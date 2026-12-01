@@ -8,10 +8,10 @@ endif()
 if(ESPOSC_MODEL_BENCH)
     set(BENCH_SRC "model_bench.c")
 endif()
-idf_component_register(SRCS "main.c" ${BENCH_SRC} "usb_host_task.c" ${AUDIO_OUT_SRC} "midi_in_usb.c" "store.c" "samples_part.c" "panel_uart.c" "panel_log.c" "synth_ota.c"
+idf_component_register(SRCS "main.c" ${BENCH_SRC} "usb_host_task.c" ${AUDIO_OUT_SRC} "midi_in_usb.c" "usb_rec.c" "store.c" "samples_part.c" "panel_uart.c" "panel_log.c" "synth_ota.c"
                        INCLUDE_DIRS "."
                        REQUIRES acid panel_link esp_timer nvs_flash esp_partition esp_driver_uart esp_driver_gpio
-                                esp_driver_i2s app_update)
+                                esp_driver_i2s app_update fatfs)
 # Стенд замеров: idf.py -B build-stress -DESPOSC_STRESS=1 ... (свой каталог сборки, чтобы не прошить случайно).
 if(ESPOSC_MODEL_BENCH)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE ESPOSC_MODEL_BENCH)

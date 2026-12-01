@@ -26,6 +26,7 @@
 #include "store.h"
 #include "synth_ota.h"
 #include "usb_host_task.h"
+#include "usb_rec.h"
 
 #define SR 48000
 #define BLOCK 96 // 2 мс: короткий блок - меньше задержка от ноты до звука
@@ -973,6 +974,8 @@ static void synth_task(void *arg)
                 scene_pending = 0;
             }
         }
+
+        usb_rec_feed(pcm, BLOCK);
         if (audio_out_write(pcm, BLOCK, 50) == 0) {
             // Запись не прошла (устройство пропало или в ошибке): не крутиться вхолостую.
             vTaskDelay(pdMS_TO_TICKS(10));
@@ -1116,6 +1119,7 @@ void app_main(void)
     load_user_data();
     usb_host_start();
     ESP_ERROR_CHECK(midi_in_start());
+    ESP_ERROR_CHECK(usb_rec_start());
     ESP_ERROR_CHECK(audio_out_start());
     panel_uart_use_grids(s_gpat);
     panel_uart_use_dseq(&s_dseq);

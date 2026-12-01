@@ -58,6 +58,11 @@
   Номер типа DRAW сдвинул «выкл» слоя 26 -> 27: blob синтов стало версии 12 (11 читается, `ACID_TYPES_V11` = 26,
   тип 26 слоя переводится в `ACID_LAYER_OFF`), сцены `SCN` - версии 5, проекты `PJ1` - версии 4: тем же правилом.
   `PL_PICK_MAX` 27 - в сетке типов 27 клеток (4 столбца, 7 строк).
+- Запись WAV на USB-флешку (`acid_rec.c`, `main/usb_rec.c`, плитка `PL_PUI_REC` на `PERF` рядом с `FILL` и `GRIDS`):
+  `espressif/usb_host_msc` + FATFS на `/usb`, файлы `REC_001.WAV..REC_999.WAV` (стерео 48 кГц 16 бит, до `VOLUME_DB`).
+  Из `synth_task` только lock-free запись в кольцо 512 КБ в PSRAM (`usb_rec_feed`); задача `usb_rec` (ядро 0, приоритет 2)
+  сливает кусками по 16 КБ и на `STOP` дописывает заголовок WAV с `fsync`. Кадры UART `PL_REC_STATE` (53) и `PL_REC_CTL` (54).
+  В `sdkconfig.defaults`/`sdkconfig` включён `CONFIG_USB_HOST_HW_BUFFER_BIAS_BALANCED=y`.
 - Auto-Eco (`acid_synth.c`): ручка `FX 15` (`LYR HALF`) убрана из `pl_labels.c` и `pl_pick.c`, внутренний CC `{8,14}`
   оставлен для эталонных демо. `update_auto_eco` ставит `auto_half` голосам V3/V4 на ядре 0 по приоритету
   (`OWN TRACK > DUO > LAYER`, при равной роли `V3 > V4`) и порогу `ACID_CORE0_ECO_US = 1650` мкс по табличным

@@ -10,6 +10,7 @@ _Static_assert(sizeof(pl_dseq_meta_t) <= PL_PAYLOAD_MAX, "dseq meta frame > 255"
 _Static_assert(sizeof(pl_dseq_pat_drum_t) <= PL_PAYLOAD_MAX, "dseq pattern frame > 255");
 _Static_assert(sizeof(pl_dseq_pos_t) <= PL_PAYLOAD_MAX, "dseq position frame > 255");
 _Static_assert(sizeof(pl_sys_info_t) <= PL_PAYLOAD_MAX, "sys info frame > 255");
+_Static_assert(sizeof(pl_rec_state_t) <= PL_PAYLOAD_MAX, "rec state frame > 255");
 
 static uint8_t crc8(uint8_t c, const uint8_t *p, size_t n)
 {
@@ -94,6 +95,8 @@ static int payload_len(uint8_t type)
     case PL_LOG: return PL_LOG_CHUNK;
     case PL_WAVE: return (int)sizeof(pl_wave_frame_t);
     case PL_WT: return (int)sizeof(pl_wt_frame_t);
+    case PL_REC_STATE: return (int)sizeof(pl_rec_state_t);
+    case PL_REC_CTL: return 1;
     default: return -1;
     }
 }

@@ -286,6 +286,11 @@ void link_proj_ctl(int op)
     send(PL_PROJ_CTL, &b, 1);
 }
 
+void link_rec_ctl(int cmd)
+{
+    uint8_t b = (uint8_t)cmd;
+    send(PL_REC_CTL, &b, 1);
+}
 
 
 void link_seq_copy(int synth, int pat, int src_page, int dst_page)

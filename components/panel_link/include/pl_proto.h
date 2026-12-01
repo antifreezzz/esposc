@@ -102,8 +102,36 @@ enum {
     PL_LOG = 50,           // синт -> панель: кусок текста лога (pl_log.h, PL_LOG_CHUNK)
     PL_WAVE = 51,          // обе стороны: своя форма модулятора (pl_wave_frame_t), после PL_HELLO все 4
     PL_WT = 52,            // обе стороны: ячейка 2D-вейвтейбла DRAW (pl_wt_frame_t), после PL_HELLO все 16
+    PL_REC_STATE = 53,     // синт -> панель: состояние USB-записи WAV (pl_rec_state_t)
+    PL_REC_CTL = 54,       // панель -> синт: команда записи (1 байт, PL_REC_CMD_*)
 };
 
+enum {
+    PL_REC_NO_USB = 0, // флешка не подключена
+    PL_REC_READY = 1,  // флешка смонтирована и готова
+    PL_REC_ACTIVE = 2, // идёт запись WAV
+    PL_REC_SAVING = 3, // закрытие файла и дописка заголовка
+    PL_REC_ERR = 4,    // ошибка записи или нет места
+};
+enum {
+    PL_REC_ERR_NONE = 0,
+    PL_REC_ERR_FULL = 1, // нет свободного места
+    PL_REC_ERR_IO = 2,   // ошибка чтения/записи USB
+    PL_REC_ERR_DROP = 3, // переполнение буфера (пропуск кадров)
+};
+enum {
+    PL_REC_CMD_STOP = 0,
+    PL_REC_CMD_START = 1,
+    PL_REC_CMD_TOGGLE = 2,
+};
+
+typedef struct {
+    uint8_t state;     // PL_REC_*
+    uint8_t err;       // PL_REC_ERR_*
+    uint16_t sec;      // длительность текущей записи в секундах
+    uint16_t free_mb;  // свободное место на флешке в МБ (65535 = >=64 ГБ)
+    uint16_t file_num; // номер файла REC_NNN.WAV (0 если нет)
+} pl_rec_state_t;
 
 #define PL_WAVE_POINTS 128
 #define PL_WAVE_SLOTS 4

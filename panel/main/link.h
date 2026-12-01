@@ -53,6 +53,8 @@ void link_wt(int cell, const uint8_t pt[PL_WT_POINTS]);
 void link_layer_route(int layer_idx, int route);
 void link_raw(uint8_t type, const void *payload, size_t len);
 void link_proj_ctl(int op);
+// Команда USB-записи (PL_REC_CMD_*).
+void link_rec_ctl(int cmd);
 
 
 void link_seq_copy(int synth, int pat, int src_page, int dst_page);

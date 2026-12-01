@@ -255,7 +255,7 @@ static void draw_perf(lv_event_t *e)
                   LV_TEXT_ALIGN_LEFT, sub);
     }
 
-    // 3. FILL и GRIDS ON.
+    // 3. FILL, GRIDS и REC (три плитки по 80 px).
     {
         int x, y, w, h;
         uint32_t gc = pl_page_color(PL_PAGE_GRIDS);
@@ -268,8 +268,46 @@ static void draw_perf(lv_event_t *e)
         int gon = m->raw[PL_PAGE_GRIDS][1] != 0;
         pl_pui_rect(PL_PUI_GRIDS, 0, &x, &y, &w, &h);
         draw_tile(layer, ox, oy, x, y, w, h, C_TILE, gon, gc);
-        draw_text(layer, ox + x, oy + y + 17, ox + x + w - 1, oy + y + h - 1, &bc_17, gon ? gc : C_DIM,
-                  LV_TEXT_ALIGN_CENTER, gon ? "GRIDS ON" : "GRIDS OFF");
+        draw_text(layer, ox + x, oy + y + 6, ox + x + w - 1, oy + y + 24, &bc_15, gon ? gc : C_DIM,
+                  LV_TEXT_ALIGN_CENTER, "GRIDS");
+        draw_text(layer, ox + x, oy + y + 25, ox + x + w - 1, oy + y + h - 1, &bc_17, gon ? gc : C_MUTED,
+                  LV_TEXT_ALIGN_CENTER, gon ? "ON" : "OFF");
+
+        const pl_rec_state_t *rc = &m->rec;
+        pl_pui_rect(PL_PUI_REC, 0, &x, &y, &w, &h);
+        int active = rc->state == PL_REC_ACTIVE;
+        int saving = rc->state == PL_REC_SAVING;
+        int err = rc->state == PL_REC_ERR;
+        int ready = rc->state == PL_REC_READY;
+        uint32_t bg = (ready || active || saving || err) ? C_TILE : ui_mix(C_TILE, C_BG, 128);
+        uint32_t brd = active || err ? C_BAD : saving ? C_WARN : C_TILE_BRD;
+        draw_tile(layer, ox, oy, x, y, w, h, bg, active || saving || err, brd);
+        uint32_t top_c = active || err ? C_BAD : saving ? C_WARN : ready ? C_TEXT : C_MUTED;
+        const char *top_t = saving ? "SAVE" : "REC";
+        char sub[16];
+        uint32_t sub_c = C_MUTED;
+        if (active) {
+            unsigned mm = rc->sec / 60U, ss = rc->sec % 60U;
+            snprintf(sub, sizeof sub, "%s%02u:%02u", rc->err == PL_REC_ERR_DROP ? "!" : "", mm, ss);
+            sub_c = rc->err == PL_REC_ERR_DROP ? C_WARN : C_TEXT;
+        } else if (saving) {
+            snprintf(sub, sizeof sub, "...");
+            sub_c = C_WARN;
+        } else if (err) {
+            snprintf(sub, sizeof sub, "%s", rc->err == PL_REC_ERR_FULL ? "FULL" : "ERR");
+            sub_c = C_BAD;
+        } else if (ready) {
+            if (rc->free_mb >= 1024U) {
+                snprintf(sub, sizeof sub, "%uG", (unsigned)(rc->free_mb / 1024U));
+            } else {
+                snprintf(sub, sizeof sub, "%uM", (unsigned)rc->free_mb);
+            }
+            sub_c = C_DIM;
+        } else {
+            snprintf(sub, sizeof sub, "NO USB");
+        }
+        draw_text(layer, ox + x, oy + y + 6, ox + x + w - 1, oy + y + 25, &bc_17, top_c, LV_TEXT_ALIGN_CENTER, top_t);
+        draw_text(layer, ox + x, oy + y + 27, ox + x + w - 1, oy + y + h - 1, &bc_15, sub_c, LV_TEXT_ALIGN_CENTER, sub);
     }
 
     // 4. STUTTER (5 сегментов).
@@ -372,6 +410,7 @@ void upf_draw(const pl_model_t *m, uint32_t ms)
         k = (k * 33) ^ m->raw[p][e] ^ (m->held[p][e] << 7) ^ ((int)m->bsp_pos[e] << 8);
     }
     k ^= (m->held[0][11] << 9) ^ (m->held[0][9] << 10) ^ ((int)m->bsp_pos[11] << 11) ^ ((int)m->bsp_pos[9] << 12);
+    k = (k * 33) ^ m->rec.state ^ (m->rec.err << 4) ^ (m->rec.sec << 8) ^ (m->rec.free_mb << 16);
     if (k != pf.state_key) {
         pf.state_key = k;
         lv_obj_invalidate(pf.root);
@@ -464,6 +503,17 @@ void upf_input(pl_model_t *m, int ev, int down, int x, int y, int x0, int y0, in
             int v = !m->raw[PL_PAGE_GRIDS][1];
             if (pl_model_local_set(m, PL_PAGE_GRIDS, 1, v)) {
                 link_set(PL_PAGE_GRIDS, 1, v);
+            }
+        }
+        return;
+    }
+    if (id0 == PL_PUI_REC) {
+        if (pf.drag_id != PL_PUI_REC) {
+            pf.drag_id = PL_PUI_REC;
+            if (m->rec.state == PL_REC_READY || m->rec.state == PL_REC_ERR) {
+                link_rec_ctl(PL_REC_CMD_START);
+            } else if (m->rec.state == PL_REC_ACTIVE) {
+                link_rec_ctl(PL_REC_CMD_STOP);
             }
         }
         return;

@@ -13,6 +13,7 @@
 #include "panel_log.h"
 #include "pl_log.h"
 #include "synth_ota.h"
+#include "usb_rec.h"
 
 #define PORT UART_NUM_1
 #define PIN_TX 17
@@ -103,6 +104,7 @@ static volatile int s_demo_due; // панель попросила следую�
 static volatile int s_mode_due = -1; // панель выбрала режим (PL_MODE), -1 - нет
 static volatile int s_snapshot_due;
 static volatile uint8_t s_sys_info_due;
+static volatile uint8_t s_rec_due;
 static unsigned s_custom_due; // бит своей страницы; ставит ядро 1, забирает задача связи (атомарно)
 static unsigned s_mod_due;    // бит модулятора; так же
 static volatile int s_scene_due;
@@ -307,6 +309,11 @@ void panel_uart_sys_info_due(void)
     s_sys_info_due = 1;
 }
 
+void panel_uart_rec_due(void)
+{
+    s_rec_due = 1;
+}
+
 static void send(uint8_t type, const void *p, size_t n)
 {
     uint8_t f[PL_FRAME_MAX];
@@ -335,6 +342,13 @@ static void send_sys_info(void)
     pl_sys_info_t sinfo;
     synth_ota_fill_sys_info(&sinfo);
     send(PL_SYS_INFO, &sinfo, sizeof sinfo);
+}
+
+static void send_rec_state(void)
+{
+    pl_rec_state_t st;
+    usb_rec_get_state(&st);
+    send(PL_REC_STATE, &st, sizeof st);
 }
 
 static void send_snapshot(void)
@@ -543,6 +557,9 @@ static void link_task(void *arg)
                     seq_frame_t hf = {.type = PL_SEQ_HOLD, .p = {0xFF, 0, 0}};
                     xQueueSend(s_seq_q, &hf, 0);
                     s_snapshot_due = 1;
+                    s_rec_due = 1;
+                } else if (type == PL_REC_CTL && len == 1) {
+                    usb_rec_cmd(p[0]);
                 } else if (type == PL_OTA_ENTER && len == PL_OTA_MAGIC_LEN &&
                            memcmp(p, PL_OTA_MAGIC_BYTES, PL_OTA_MAGIC_LEN) == 0) {
                     synth_ota_request_reboot();
@@ -570,6 +587,10 @@ static void link_task(void *arg)
         if (s_sys_info_due) {
             s_sys_info_due = 0;
             send_sys_info();
+        }
+        if (s_rec_due) {
+            s_rec_due = 0;
+            send_rec_state();
         }
         if (s_snapshot_due) {
             s_snapshot_due = 0;
