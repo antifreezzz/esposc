@@ -16,6 +16,11 @@ enum {
     ACID_PROF_PCM,
     ACID_PROF_WAIT1,
     ACID_PROF_WAIT2,
+    ACID_PROF_FXMIX, // временная разбивка fx
+    ACID_PROF_FXDELAY,
+    ACID_PROF_FXRV,
+    ACID_PROF_FXOTHER,
+    ACID_PROF_FXSAT,
     ACID_PROF_N
 };
 
@@ -29,7 +34,12 @@ extern uint32_t acid_prof[ACID_PROF_N];
         acid_prof[k] += now_ - (t);                          \
         (t) = now_;                                          \
     } while (0)
+// Участок от отметки a, без переноса самой отметки.
+#define ACID_PROF_NOW() esp_cpu_get_cycle_count()
+#define ACID_PROF_SPAN(k, a) (acid_prof[k] += esp_cpu_get_cycle_count() - (a))
 #else
 #define ACID_PROF_T(t) (void)0
 #define ACID_PROF_ADD(k, t) (void)0
+#define ACID_PROF_NOW() 0u
+#define ACID_PROF_SPAN(k, a) (void)0
 #endif

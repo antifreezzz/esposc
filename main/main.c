@@ -13,6 +13,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_cpu.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -117,9 +118,12 @@ static void wt_apply(void)
 // Ядро 0 на каждый кусок c: тарелки и перкуссия куска c (ядро 1 тем временем считает синт 1 и ударку c),
 // затем синт 2 и оба слоя на кусок вперёд (c + 1, пока ядро 1 сводит c). События MIDI до синта 2 и слоёв доходят на кусок
 // позже (0.67 мс). Тарелки и перкуссия - тот же кусок: звучат вместе с остальной ударкой.
+// Ударка куска и слой синта 1 могут считаться и на другом ядре: раскладку выбирает acid_split_choose по
+// измеренным ценам участков, звук при этом не меняется (владелец участка меняется только между кусками).
 static float s_slot1[2][CHUNK];
-static float s_layer0[2][CHUNK]; // слой синта 1: тоже на ядре 0 и на кусок вперёд (на ядре 1 запаса нет)
+static float s_layer0[2][CHUNK]; // слой синта 1: на кусок вперёд, на любом ядре (раскладка split)
 static float s_layer1[2][CHUNK]; // слой синта 2
+static acid_synth_src_t s_src;   // синт 1 и ударка куска: пишут оба ядра, поля не пересекаются
 static float s_rv_send[2][CHUNK];
 static float s_rv_wet_l[2][CHUNK], s_rv_wet_r[2][CHUNK];
 static int s_slot1_next; // какой буфер считает ядро 0
@@ -128,6 +132,43 @@ static TaskHandle_t s_synth_task;
 static TaskHandle_t s_slot1_task;
 static int64_t s_slot1_worst_us;
 static int64_t s_slot1_sum_us;
+// Цена участков куска в тактах (прошлый кусок) и выбранная раскладка. Пишет участок только его хозяин,
+// раскладку - только ядро 1 (до будильника), читает ядро 0 (после будильника): гонки нет.
+enum { SPL_SIDE, SPL_REV, SPL_SLOT1, SPL_LAY0, SPL_LAY1, SPL_EV, SPL_V1, SPL_FX, SPL_DRM, SPL_N };
+static volatile uint32_t s_spl_cyc[SPL_N];
+static volatile int8_t s_spl_drums_c0, s_spl_layer0_c1, s_spl_layer1_c1;
+#define SPL_CPU_MHZ 240
+
+static inline uint32_t spl_mark(void)
+{
+    return esp_cpu_get_cycle_count();
+}
+
+static inline void spl_note(int k, uint32_t t0)
+{
+    s_spl_cyc[k] = esp_cpu_get_cycle_count() - t0;
+}
+
+// Решение раз в кусок: цены участков в мкс, лучшая раскладка по acid_split_choose.
+static void split_plan(void)
+{
+    acid_split_cost_t c = {
+        .side = (int)(s_spl_cyc[SPL_SIDE] / SPL_CPU_MHZ),
+        .rev = (int)(s_spl_cyc[SPL_REV] / SPL_CPU_MHZ),
+        .slot1 = (int)(s_spl_cyc[SPL_SLOT1] / SPL_CPU_MHZ),
+        .layer0 = (int)(s_spl_cyc[SPL_LAY0] / SPL_CPU_MHZ),
+        .layer1 = (int)(s_spl_cyc[SPL_LAY1] / SPL_CPU_MHZ),
+        .ev = (int)(s_spl_cyc[SPL_EV] / SPL_CPU_MHZ),
+        .v1 = (int)(s_spl_cyc[SPL_V1] / SPL_CPU_MHZ),
+        .fx = (int)(s_spl_cyc[SPL_FX] / SPL_CPU_MHZ),
+        .drums = (int)(s_spl_cyc[SPL_DRM] / SPL_CPU_MHZ),
+    };
+    acid_split_t p = acid_split_choose(&c);
+    s_spl_drums_c0 = p.drums_c0;
+    s_spl_layer0_c1 = p.layer0_c1;
+    s_spl_layer1_c1 = p.layer1_c1;
+}
+
 // Статистика раз в 10 с печатается не из synth_task: строка в COM на 115200 блокирует ~15 мс,
 // а в DMA ЦАПа запас 6-8 мс (недогруз каждые 10 с, слышно). Печать - задача стата на ядре 0.
 typedef struct {
@@ -183,18 +224,38 @@ static void slot1_task(void *arg)
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         int64_t t0 = esp_timer_get_time();
+        uint32_t tk = spl_mark();
         acid_synth_render_side(&s_synth, &s_side, CHUNK);
+        spl_note(SPL_SIDE, tk);
+        if (s_spl_drums_c0) {
+            tk = spl_mark();
+            acid_synth_render_drums(&s_synth, &s_src, CHUNK); // ударка куска: нужна ядру 1 до смеси
+            spl_note(SPL_DRM, tk);
+        }
         int mix = s_slot1_next ^ 1;
         // Посыл прошлого куска лежит в соседнем буфере: свой буфер этого куска ядро 1 ещё только заполнит.
+        // Реверб - до будильника: его wet читает смесь этого куска на ядре 1.
+        tk = spl_mark();
         ACID_PROF_T(t_rev);
         acid_synth_render_reverb(&s_synth, s_rv_send[mix ^ 1], s_rv_wet_l[mix], s_rv_wet_r[mix], CHUNK);
         ACID_PROF_ADD(ACID_PROF_REVERB, t_rev);
-        xTaskNotifyGive(s_synth_task);
+        spl_note(SPL_REV, tk);
+        xTaskNotifyGive(s_synth_task); // ядро 1 свободно: тарелки, перкуссия, ударка и wet куска готовы
+        tk = spl_mark();
         ACID_PROF_T(t_v);
         acid_synth_render_slot(&s_synth, 1, s_slot1[s_slot1_next], CHUNK);
+        spl_note(SPL_SLOT1, tk);
         ACID_PROF_ADD(ACID_PROF_SLOT1, t_v);
-        acid_synth_render_layer(&s_synth, 0, s_layer0[s_slot1_next], CHUNK);
-        acid_synth_render_layer(&s_synth, 1, s_layer1[s_slot1_next], CHUNK);
+        if (!s_spl_layer0_c1) {
+            tk = spl_mark();
+            acid_synth_render_layer(&s_synth, 0, s_layer0[s_slot1_next], CHUNK);
+            spl_note(SPL_LAY0, tk);
+        }
+        if (!s_spl_layer1_c1) {
+            tk = spl_mark();
+            acid_synth_render_layer(&s_synth, 1, s_layer1[s_slot1_next], CHUNK);
+            spl_note(SPL_LAY1, tk);
+        }
         ACID_PROF_ADD(ACID_PROF_LAYERS, t_v);
         int64_t dt = esp_timer_get_time() - t0;
         s_slot1_worst_us = dt > s_slot1_worst_us ? dt : s_slot1_worst_us;
@@ -456,9 +517,9 @@ static void dseq_frames(void)
 static void render_block(float *l, float *r)
 {
     static acid_midi_event_t demo_ev[DEMO_EVENTS];
-    static acid_synth_src_t src;
     static int s_pending_proj_end;
     for (int off = 0; off < BLOCK; off += CHUNK) {
+        uint32_t t_evc = spl_mark();
         ACID_PROF_T(t_ev);
         acid_midi_event_t ev;
         acid_link_ev_t lev;
@@ -540,15 +601,38 @@ static void render_block(float *l, float *r)
             s_proj_finalize = 1;
         }
         ACID_PROF_ADD(ACID_PROF_EVENTS, t_ev);
+        spl_note(SPL_EV, t_evc);
+        if (off == 0) {
+            split_plan(); // раскладка блока по ценам прошлого куска: ядро 0 прочтет её после будильника
+        }
         int ready = s_slot1_next;
         s_slot1_next ^= 1;
         xTaskNotifyGive(s_slot1_task);
-        acid_synth_render_src(&s_synth, &src, CHUNK);
+        uint32_t tk = spl_mark();
+        acid_synth_render_src(&s_synth, &s_src, CHUNK);
+        spl_note(SPL_V1, tk);
+        if (!s_spl_drums_c0) {
+            tk = spl_mark();
+            acid_synth_render_drums(&s_synth, &s_src, CHUNK);
+            spl_note(SPL_DRM, tk);
+        }
         ACID_PROF_T(t_w1);
-        ulTaskNotifyTake(pdFALSE, portMAX_DELAY); // тарелки и перкуссия готовы
+        ulTaskNotifyTake(pdFALSE, portMAX_DELAY); // тарелки, перкуссия и ударка куска готовы
         ACID_PROF_ADD(ACID_PROF_WAIT1, t_w1);
-        acid_synth_render_mix_lr(&s_synth, l + off, r + off, CHUNK, s_slot1[ready], s_layer0[ready], s_layer1[ready], &src, &s_side,
-                                 s_rv_send[ready], s_rv_wet_l[ready], s_rv_wet_r[ready]);
+        tk = spl_mark();
+        acid_synth_render_mix_lr(&s_synth, l + off, r + off, CHUNK, s_slot1[ready], s_layer0[ready], s_layer1[ready],
+                                 &s_src, &s_side, s_rv_send[ready], s_rv_wet_l[ready], s_rv_wet_r[ready]);
+        spl_note(SPL_FX, tk);
+        if (s_spl_layer0_c1) {
+            tk = spl_mark();
+            acid_synth_render_layer(&s_synth, 0, s_layer0[s_slot1_next], CHUNK);
+            spl_note(SPL_LAY0, tk);
+        }
+        if (s_spl_layer1_c1) {
+            tk = spl_mark();
+            acid_synth_render_layer(&s_synth, 1, s_layer1[s_slot1_next], CHUNK);
+            spl_note(SPL_LAY1, tk);
+        }
         ACID_PROF_T(t_w2);
         ulTaskNotifyTake(pdFALSE, portMAX_DELAY); // синт 2 следующего куска готов, ядро 0 свободно
         ACID_PROF_ADD(ACID_PROF_WAIT2, t_w2);
@@ -1120,6 +1204,10 @@ static void log_stats(const stats_msg_t *m)
              (unsigned long)m->prof_us[ACID_PROF_PCM],
              (unsigned long)m->prof_us[ACID_PROF_WAIT1],
              (unsigned long)m->prof_us[ACID_PROF_WAIT2]);
+    ESP_LOGI(TAG, "fx parts: mix %lu delay %lu rv %lu other %lu sat %lu",
+             (unsigned long)m->prof_us[ACID_PROF_FXMIX], (unsigned long)m->prof_us[ACID_PROF_FXDELAY],
+             (unsigned long)m->prof_us[ACID_PROF_FXRV], (unsigned long)m->prof_us[ACID_PROF_FXOTHER],
+             (unsigned long)m->prof_us[ACID_PROF_FXSAT]);
 #endif
     ESP_LOGI(TAG, "%s (1 poweron or en, 3 sw, 4 panic, 5-7 wdt, 9 brownout, 14 glitch)", s_boot_str);
     log_midi_in();

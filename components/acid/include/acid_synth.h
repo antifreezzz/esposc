@@ -294,6 +294,8 @@ typedef struct {
 } acid_synth_src_t;
 void acid_synth_render_side(acid_synth_t *s, acid_synth_side_t *side, size_t n);
 void acid_synth_render_src(acid_synth_t *s, acid_synth_src_t *src, size_t n);
+// Ударка отдельно от синта 1: тот же кусок, пишет kick/hat/clap/snare в src. Живёт на том ядре, где выгоднее.
+void acid_synth_render_drums(acid_synth_t *s, acid_synth_src_t *src, size_t n);
 // layer0, layer1 - слои синтов (acid_synth_render_layer), NULL - нет. rv_send принимает посыл текущего куска,
 // rv_wl/rv_wr - wet прошлого куска от acid_synth_render_reverb.
 void acid_synth_render_mix_lr(acid_synth_t *s, float *l, float *r, size_t n, const float *slot1, const float *layer0,
@@ -302,6 +304,23 @@ void acid_synth_render_mix_lr(acid_synth_t *s, float *l, float *r, size_t n, con
 void acid_synth_render_reverb(acid_synth_t *s, const float *send, float *wl, float *wr, size_t n);
 // Слой синта k отдельно, уже с громкостью (k = 0: слой синта 1 на ядре 0 рядом с синтом 2).
 void acid_synth_render_layer(acid_synth_t *s, int k, float *out, size_t n);
+
+// Раскладка работы двух ядер на кусок: ударка куска может считаться на ядре 0 (до первого барьера),
+// слой синта - на ядре 1 (после эффектов, на кусок вперёд). На звук не влияет: владелец участка
+// меняется только между кусками, барьеры те же.
+typedef struct {
+    int8_t drums_c0;  // 1 - ударка куска на ядре 0
+    int8_t layer0_c1; // 1 - слой синта 1 на ядре 1
+    int8_t layer1_c1; // 1 - слой синта 2 на ядре 1
+} acid_split_t;
+// Измеренная цена участков за кусок, мкс. Нули - участок молчит.
+typedef struct {
+    int side, rev, slot1, layer0, layer1; // что считает ядро 0
+    int ev, v1, fx, drums;                // что считает ядро 1
+} acid_split_cost_t;
+// Раскладка с наименьшим худшим ядром. При равных ценах остаётся базовая (всё на своих местах),
+// чтобы владение участками не дёргалось каждый блок.
+acid_split_t acid_split_choose(const acid_split_cost_t *c);
 float acid_synth_pitch_hz(const acid_synth_t *s);
 float acid_slot_pitch(const acid_slot_t *v); // звучащая высота голоса, log2 Гц (со ступенями слайда) // высота слота 0
 void acid_synth_set_route(acid_synth_t *s, int layer_idx, int route);

@@ -2637,11 +2637,50 @@ void acid_synth_render_src(acid_synth_t *s, acid_synth_src_t *src, size_t n)
     slot_run(s, &s->slot[0], src->y, (int)n);
     s->clock_now += (uint32_t)n;
     ACID_PROF_ADD(ACID_PROF_SYNTH1, t);
+}
+
+void acid_synth_render_drums(acid_synth_t *s, acid_synth_src_t *src, size_t n)
+{
+    ACID_PROF_T(t);
     acid_kick_run(&s->kick, s->kick_gain * s->kick_vel, src->kick, (int)n); // голос за голосом, не сэмпл за сэмплом
     acid_hat_run(&s->hat, s->hat_gain * s->hat_vel, src->hat, (int)n);
     acid_clap_run(&s->clap, s->clap_gain * s->clap_vel, src->clap, (int)n);
     acid_snare_run(&s->snare, s->snare_gain * s->snare_vel, src->snare, (int)n);
     ACID_PROF_ADD(ACID_PROF_DRUMS, t);
+}
+
+// Раскладка по ядрам: перебираем, что снять с нагруженного ядра, и берём вариант с меньшим худшим ядром.
+// Буферы ударки (512 Б на кусок) читает смесь на ядре 1: если ударку унести на ядро 0, эти строки кэша
+// едут между ядрами каждый кусок, и это дороже самой ударки (замер: stress +61 мкс на блок). Слои, наоборот,
+// на ядре 1 только выигрывают: их буфер читает то же ядро.
+#define ACID_SPLIT_MARGIN 12    // мкс за кусок: смена раскладки должна выигрывать заметно
+#define ACID_SPLIT_DRUM_MOVE 50 // мкс за кусок: перенос буферов ударки на другое ядро
+
+acid_split_t acid_split_choose(const acid_split_cost_t *c)
+{
+    const acid_split_t base = {0, 0, 0};
+    // Ядро 0 просыпается только после фазы событий на ядре 1, поэтому в его время входит и ev.
+    int c1_base = c->ev + c->v1 + c->fx + c->drums;
+    int c0_base = c->ev + c->side + c->rev + c->slot1 + c->layer0 + c->layer1;
+    int base_max = c1_base > c0_base ? c1_base : c0_base;
+    acid_split_t best = base;
+    int best_max = 0;
+    int have = 0;
+    for (int v = 1; v < 8; v++) {
+        acid_split_t p = {(int8_t)(v & 1), (int8_t)((v >> 1) & 1), (int8_t)((v >> 2) & 1)};
+        int c1 = c->ev + c->v1 + c->fx + (p.drums_c0 ? ACID_SPLIT_DRUM_MOVE : c->drums) +
+                 (p.layer0_c1 ? c->layer0 : 0) + (p.layer1_c1 ? c->layer1 : 0);
+        int c0 = c->ev + c->side + c->rev + c->slot1 + (p.layer0_c1 ? 0 : c->layer0) +
+                 (p.layer1_c1 ? 0 : c->layer1) + (p.drums_c0 ? c->drums : 0);
+        int m = c0 > c1 ? c0 : c1;
+        if (!have || m < best_max) {
+            best_max = m;
+            best = p;
+            have = 1;
+        }
+    }
+    // Смена владельца участка должна выигрывать заметно, иначе остаёмся на базовой раскладке.
+    return best_max + ACID_SPLIT_MARGIN <= base_max ? best : base;
 }
 
 void acid_synth_render_reverb(acid_synth_t *s, const float *send, float *wl, float *wr, size_t n)
@@ -2679,6 +2718,8 @@ void acid_synth_render_mix_lr(acid_synth_t *s, float *l, float *r, size_t n, con
                               const float *rv_wl, const float *rv_wr)
 {
     ACID_PROF_T(t);
+    uint32_t tp = ACID_PROF_NOW(); // отметка для разбивки fx
+    (void)tp;
     // Стерео: панорамы по источникам, бочка в центре. Эффекты - проходами по куску: каждый зависит только от
     // своего входа и состояния, так что результат тот же, что сэмпл за сэмплом.
     int mix_moving = s->send1_s != s->send1 || s->send2_s != s->send2 || s->send_drums_s != s->send_drums ||
@@ -2724,7 +2765,11 @@ void acid_synth_render_mix_lr(acid_synth_t *s, float *l, float *r, size_t n, con
         r[i] = kick + pump[i] * (pr[ACID_PAN_SYNTH1] * y + pr[ACID_PAN_SYNTH2] * s1 + pr[ACID_PAN_HAT] * hat +
                                  pr[ACID_PAN_CLAP] * clap + pr[ACID_PAN_SNARE] * snare + cr + qr);
     }
+    ACID_PROF_SPAN(ACID_PROF_FXMIX, tp);
+    tp = ACID_PROF_NOW();
     acid_delay_mix2(&s->delay, send, l, r, (int)n);
+    ACID_PROF_SPAN(ACID_PROF_FXDELAY, tp);
+    tp = ACID_PROF_NOW();
     int both_layers = layer_on(&s->layer[0]) && layer_on(&s->layer[1]);
     int rv_ducked = s->tight >= (both_layers ? 4 : 3);
     if (rv_wl && (s->rv_wet > 0.0f || s->rv_wet_s > 0.0f) && (s->rv_duck > 0.0f || !rv_ducked)) {
@@ -2746,9 +2791,13 @@ void acid_synth_render_mix_lr(acid_synth_t *s, float *l, float *r, size_t n, con
         }
         s->rv_wet_s = ws;
     }
+    ACID_PROF_SPAN(ACID_PROF_FXRV, tp);
+    tp = ACID_PROF_NOW();
     acid_stutter_run2(&s->stutter, l, r, (int)n);
     acid_crush_run2(&s->crush, l, r, (int)n);
     acid_djf_run2(&s->djf, l, r, (int)n);
+    ACID_PROF_SPAN(ACID_PROF_FXOTHER, tp);
+    tp = ACID_PROF_NOW();
     int md_moving = s->master_s != s->master || s->drive_s != s->drive;
     float ms = s->master_s, ds = s->drive_s, c = s->mix_coef;
     for (size_t i = 0; i < n; i++) {
@@ -2761,7 +2810,8 @@ void acid_synth_render_mix_lr(acid_synth_t *s, float *l, float *r, size_t n, con
     }
     s->master_s = ms;
     s->drive_s = ds;
-    ACID_PROF_ADD(ACID_PROF_FX, t);
+    ACID_PROF_SPAN(ACID_PROF_FXSAT, tp);
+    ACID_PROF_SPAN(ACID_PROF_FX, t);
 }
 
 void acid_synth_render_with_lr(acid_synth_t *s, float *l, float *r, size_t n, const float *slot1)
@@ -2774,6 +2824,7 @@ void acid_synth_render_with_lr(acid_synth_t *s, float *l, float *r, size_t n, co
         acid_synth_render_layer(s, 0, layer0, m);
         acid_synth_render_layer(s, 1, layer1, m);
         acid_synth_render_src(s, &src, m);
+        acid_synth_render_drums(s, &src, m);
         acid_synth_render_side(s, &side, m);
         acid_synth_render_reverb(s, s->rv_prev, rv_wl, rv_wr, m);
         acid_synth_render_mix_lr(s, l + off, r + off, m, slot1 + off, layer0, layer1, &src, &side, s->rv_prev, rv_wl, rv_wr);
