@@ -392,7 +392,8 @@ static void render_voice(acid_perc_t *p, acid_perc_voice_t *v, float *l, float *
     c.fm_index = 8.0f * tone / (2.0f * PI_F);
     c.exc_lp = 0.05f + 0.9f * tone;
     const float ratio = model == ACID_PERC_SQUARES ? 1.0f + 1.5f * c.chr : model == ACID_PERC_FM ? 0.5f + 7.5f * c.chr : 1.59f;
-    float mratio[ACID_PERC_MODES], mq[ACID_PERC_MODES], mout[ACID_PERC_MODES];
+    // Модальная модель заполняет их ниже; у остальных не читаются, нули - чтобы не ловить предупреждение -O3.
+    float mratio[ACID_PERC_MODES] = {0.0f}, mq[ACID_PERC_MODES] = {0.0f}, mout[ACID_PERC_MODES] = {0.0f};
     float nz_k = 0.0f, nz_out = 0.0f;
     if (model == ACID_PERC_MODAL) {
         float x = c.chr * 3.0f;

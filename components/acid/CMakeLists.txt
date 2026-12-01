@@ -9,6 +9,12 @@ idf_component_register(SRCS "acid_osc.c" "acid_env.c" "acid_filter.c"
 # Быстрая математика: деления на константы и обратные величины без ловушек и errno. Арифметика та же,
 # младшие биты могут разойтись (плата и ПК уже расходятся из-за libm).
 target_compile_options(${COMPONENT_LIB} PRIVATE -freciprocal-math -fno-math-errno -fno-trapping-math)
+# -O3 только там, где код лежит во флэше (acid_synth, drive, mod): он выигрывает от развёртки циклов,
+# но не съедает IRAM. Модули из linker.lf (fx, reverb, drums, kick, noise, cym, bank, perc) остаются -O2:
+# -O3 раздул бы их в IRAM на ~18 КБ и отнял внутреннюю кучу у Wi-Fi/OTA (замер 2a: perc +6.3 КБ, cym +3.9,
+# reverb +5.8, fx +1.8). Замер с -O3: stress mean 1678 -> 1452 мкс, но куча internal 53 -> 37 КБ.
+set(ACID_O3_SRCS acid_synth.c acid_drive.c acid_mod.c)
+set_source_files_properties(${ACID_O3_SRCS} PROPERTIES COMPILE_OPTIONS "-O3")
 # Стенд замеров: разбивка рендера по участкам (acid_prof.h).
 if(ESPOSC_STRESS OR ESPOSC_SEQ_BENCH)
     target_compile_definitions(${COMPONENT_LIB} PUBLIC ACID_PROFILE)
