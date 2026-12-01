@@ -44,7 +44,16 @@ enum { MODE_MAP = 0, MODE_WAVE, MODE_SPEC, MODE_XY, MODE_COUNT };
 #define XY_PRV_W (CVS_X + CVS_W - 6 - XY_PRV_X)
 #define XY_MAX_PTS 128
 
+#define MAP_GAP 4
+#define MAP_CW ((CVS_W - 12 - (PL_WT_X - 1) * MAP_GAP) / PL_WT_X)
+#define MAP_CH ((CVS_H - 12 - (PL_WT_Y - 1) * MAP_GAP) / PL_WT_Y)
+#define MAP_GX0 (CVS_X + (CVS_W - (PL_WT_X * MAP_CW + (PL_WT_X - 1) * MAP_GAP)) / 2)
+#define MAP_GY0 (CVS_Y + (CVS_H - (PL_WT_Y * MAP_CH + (PL_WT_Y - 1) * MAP_GAP)) / 2)
+#define MAP_SPAN_X ((PL_WT_X - 1) * (MAP_CW + MAP_GAP))
+#define MAP_SPAN_Y ((PL_WT_Y - 1) * (MAP_CH + MAP_GAP))
+
 #define SEND_MS 60
+#define XY_SEND_MS 30
 
 static const char *const MODE_NAME[MODE_COUNT] = {"MAP", "WAVE", "SPEC", "XY"};
 static const char *const BTN_MAP[6] = {"EDIT", "3D", "FILL", "COPY", "PASTE", "RESET"};
@@ -63,8 +72,12 @@ static struct {
     int dirty_cell;
     uint32_t sent_ms;
     int last_i, last_v;
-    int drag_kind; // 0 нет, 1 волна, 2 спектр, 3 XY, 4 поворот 3D
+    int drag_kind; // 0 нет, 1 волна, 2 спектр, 3 XY, 4 поворот 3D, 5 перенос WAVE X/Y на MAP
     int drag_x, drag_y;
+    int xy_dirty;
+    int xy_page;
+    int xy_sent_x, xy_sent_y;
+    uint32_t xy_sent_ms;
     float yaw, pitch; // углы обзора 3D-поверхности
     uint8_t pt[PL_WT_CELLS][PL_WT_POINTS];
     uint8_t harms[PL_WT_HARMS];
@@ -150,11 +163,11 @@ static void draw_seg(lv_layer_t *layer, int x1, int y1, int x2, int y2, uint32_t
 
 static void draw_map_2d(lv_layer_t *layer, int ox, int oy)
 {
-    const int gap = 4;
-    const int cw = (CVS_W - 12 - 3 * gap) / PL_WT_X;
-    const int ch = (CVS_H - 12 - 3 * gap) / PL_WT_Y;
-    const int gx0 = ox + CVS_X + (CVS_W - (PL_WT_X * cw + 3 * gap)) / 2;
-    const int gy0 = oy + CVS_Y + (CVS_H - (PL_WT_Y * ch + 3 * gap)) / 2;
+    const int gap = MAP_GAP;
+    const int cw = MAP_CW;
+    const int ch = MAP_CH;
+    const int gx0 = ox + MAP_GX0;
+    const int gy0 = oy + MAP_GY0;
 
     lv_draw_fill_dsc_t f;
     lv_draw_fill_dsc_init(&f);
@@ -494,6 +507,8 @@ void udw_build(lv_obj_t *scr)
     dw.map3d = 0;
     dw.sel_x = dw.sel_y = 0;
     dw.dirty_cell = -1;
+    dw.xy_page = -1;
+    dw.xy_sent_x = dw.xy_sent_y = -1;
     dw.last_i = -1;
     dw.yaw = 0.55f;
     dw.pitch = 0.52f;
@@ -505,6 +520,72 @@ void udw_build(lv_obj_t *scr)
     ui_show(dw.box, 0);
 }
 
+static int map_cell_knob(int c, int count)
+{
+    return (c * 127 + (count - 1) / 2) / (count - 1);
+}
+
+static int map_pos_knob(int pos, int c0, int span)
+{
+    int d = pos - c0;
+    if (d <= 0) {
+        return 0;
+    }
+    if (d >= span) {
+        return 127;
+    }
+    return (d * 127 + span / 2) / span;
+}
+
+static void flush_live_xy(void)
+{
+    if (!dw.xy_dirty || dw.xy_page < 0) {
+        return;
+    }
+    if (dw.live_x != dw.xy_sent_x) {
+        link_set(dw.xy_page, 3, dw.live_x);
+        dw.xy_sent_x = dw.live_x;
+    }
+    if (dw.live_y != dw.xy_sent_y) {
+        link_set(dw.xy_page, 4, dw.live_y);
+        dw.xy_sent_y = dw.live_y;
+    }
+    dw.xy_dirty = 0;
+}
+
+static void set_live_xy(pl_model_t *m, int page, int wx, int wy, int send_now, uint32_t ms)
+{
+    if (!m || !m->have || page < 0 || page >= PL_PAGES) {
+        return;
+    }
+    wx = wx < 0 ? 0 : wx > 127 ? 127 : wx;
+    wy = wy < 0 ? 0 : wy > 127 ? 127 : wy;
+    if (pl_model_local_set(m, page, 3, wx)) {
+        dw.live_x = wx;
+        dw.drawn_lx = wx;
+    }
+    if (pl_model_local_set(m, page, 4, wy)) {
+        dw.live_y = wy;
+        dw.drawn_ly = wy;
+    }
+    dw.xy_page = page;
+    dw.local_rev++;
+    if (send_now || ms - dw.xy_sent_ms >= XY_SEND_MS) {
+        if (send_now || wx != dw.xy_sent_x) {
+            link_set(page, 3, wx);
+            dw.xy_sent_x = wx;
+        }
+        if (send_now || wy != dw.xy_sent_y) {
+            link_set(page, 4, wy);
+            dw.xy_sent_y = wy;
+        }
+        dw.xy_sent_ms = ms;
+        dw.xy_dirty = 0;
+    } else {
+        dw.xy_dirty = 1;
+    }
+}
+
 void udw_show(int on)
 {
     if (!on && dw.dirty_cell >= 0) {
@@ -512,6 +593,7 @@ void udw_show(int on)
         dw.dirty_cell = -1;
     }
     if (!on) {
+        flush_live_xy();
         dw.drag_kind = 0;
         dw.last_i = -1;
     }
@@ -687,15 +769,22 @@ static void handle_bottom_btn(pl_model_t *m, int idx, uint32_t ms)
     }
 }
 
-void udw_input(pl_model_t *m, int down, int x, int y, int x0, int y0, int tap, uint32_t ms)
+void udw_input(pl_model_t *m, int page, int down, int x, int y, int x0, int y0, int tap, uint32_t ms)
 {
     int ly = y - UI_WORK_Y;
     int ly0 = y0 - UI_WORK_Y;
 
     if (!down) {
+        int was_map_drag = (dw.drag_kind == 5);
         if (dw.dirty_cell >= 0) {
             link_wt(dw.dirty_cell, dw.pt[dw.dirty_cell]);
             dw.dirty_cell = -1;
+        }
+        if (dw.xy_dirty) {
+            flush_live_xy();
+        }
+        if (was_map_drag) {
+            sync_spec_from_cell();
         }
         if (dw.drag_kind == 3 && dw.xy_n >= 2) {
             apply_xy(m, 1, ms);
@@ -739,19 +828,23 @@ void udw_input(pl_model_t *m, int down, int x, int y, int x0, int y0, int tap, u
             }
             return;
         }
-        // Тап по ячейке в MAP (2D): выбрать; повторный тап по выбранной - сразу в WAVE.
-        if (dw.mode == MODE_MAP && !dw.map3d && ly0 >= CVS_Y && ly0 < CVS_Y + CVS_H && x0 >= CVS_X &&
+        // Тап по ячейке в MAP (2D): выбрать её и поставить туда WAVE X/Y; повторный тап по активной - в WAVE.
+        if (!was_map_drag && dw.mode == MODE_MAP && !dw.map3d && ly0 >= CVS_Y && ly0 < CVS_Y + CVS_H && x0 >= CVS_X &&
             x0 < CVS_X + CVS_W) {
-            int cx = (x0 - CVS_X) * PL_WT_X / CVS_W;
-            int cy = (ly0 - CVS_Y) * PL_WT_Y / CVS_H;
+            int cx = (x0 - MAP_GX0) / (MAP_CW + MAP_GAP);
+            int cy = (ly0 - MAP_GY0) / (MAP_CH + MAP_GAP);
             cx = cx < 0 ? 0 : cx >= PL_WT_X ? PL_WT_X - 1 : cx;
             cy = cy < 0 ? 0 : cy >= PL_WT_Y ? PL_WT_Y - 1 : cy;
-            if (cx == dw.sel_x && cy == dw.sel_y) {
+            int wx = map_cell_knob(cx, PL_WT_X);
+            int wy = map_cell_knob(cy, PL_WT_Y);
+            int at_cell = abs(dw.live_x - wx) <= 2 && abs(dw.live_y - wy) <= 2;
+            if (cx == dw.sel_x && cy == dw.sel_y && at_cell) {
                 dw.mode = MODE_WAVE;
             } else {
                 dw.sel_x = cx;
                 dw.sel_y = cy;
                 sync_spec_from_cell();
+                set_live_xy(m, page, wx, wy, 1, ms);
             }
             dw.local_rev++;
         }
@@ -760,6 +853,22 @@ void udw_input(pl_model_t *m, int down, int x, int y, int x0, int y0, int tap, u
 
     // Ведение пальцем внутри основной канвы.
     if (ly0 < CVS_Y || ly0 >= CVS_Y + CVS_H || x0 < CVS_X || x0 >= CVS_X + CVS_W) {
+        return;
+    }
+
+    if (dw.mode == MODE_MAP && !dw.map3d) {
+        if (dw.drag_kind != 5) {
+            if (abs(x - x0) + abs(y - y0) < 8) {
+                return;
+            }
+            dw.drag_kind = 5;
+            dw.xy_sent_x = dw.xy_sent_y = -1;
+        }
+        int wx = map_pos_knob(x, MAP_GX0 + MAP_CW / 2, MAP_SPAN_X);
+        int wy = map_pos_knob(ly, MAP_GY0 + MAP_CH / 2, MAP_SPAN_Y);
+        dw.sel_x = (wx * (PL_WT_X - 1) + 63) / 127;
+        dw.sel_y = (wy * (PL_WT_Y - 1) + 63) / 127;
+        set_live_xy(m, page, wx, wy, 0, ms);
         return;
     }
 

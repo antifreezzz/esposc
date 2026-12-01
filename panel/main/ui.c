@@ -2952,7 +2952,7 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
             if (u.dish) {
                 up_input(down, x, y, x0, y0);
             } else if (u.draw_view) {
-                udw_input(m, down, x, y, x0, y0, tap, ms);
+                udw_input(m, u.page, down, x, y, x0, y0, tap, ms);
             } else if (t && t->kind == PL_TAB_GRIDS) {
                 if (u.drums_grids_view) {
                     ug_input(m, down, x, y, x0, y0, ms);

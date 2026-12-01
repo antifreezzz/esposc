@@ -98,7 +98,7 @@ void up_input(int down, int x, int y, int x0, int y0);
 void udw_build(lv_obj_t *scr);
 void udw_show(int on);
 void udw_draw(const pl_model_t *m, int page);
-void udw_input(pl_model_t *m, int down, int x, int y, int x0, int y0, int tap, uint32_t ms);
+void udw_input(pl_model_t *m, int page, int down, int x, int y, int x0, int y0, int tap, uint32_t ms);
 
 // ui_grids.c: экран Grids. Ввод - без лока LVGL, каждый опрос тача.
 void ug_build(lv_obj_t *scr);
