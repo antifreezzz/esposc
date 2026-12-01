@@ -45,3 +45,8 @@ target_link_libraries(petri_bake m)
 add_executable(reverb_wav reverb_wav.c wav.c bank_fixture.c ${ACID_SRCS} ${PL_SRCS} ${PETRI_SRCS})
 target_include_directories(reverb_wav PRIVATE ${ACID_DIR}/include ${PL_DIR}/include ${PETRI_DIR}/include)
 target_link_libraries(reverb_wav plaits m)
+
+# Прослушка типа DRAW (26): свои формы MOD1..4, сгиб и перекос. host/build/draw_wav out.wav 8
+add_executable(draw_wav draw_wav.c wav.c bank_fixture.c ${ACID_SRCS} ${PL_SRCS} ${PETRI_SRCS})
+target_include_directories(draw_wav PRIVATE ${ACID_DIR}/include ${PL_DIR}/include ${PETRI_DIR}/include)
+target_link_libraries(draw_wav plaits m)

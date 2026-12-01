@@ -28,6 +28,9 @@ static const char *const PLAITS[16] = {NULL, "TYPE", "HARMONICS", "TIMBRE", "MOR
                                        "TRANS", "T ENV", "M ENV", "P ENV", "ACCENT", "DRIVE", "TONE", "HOWL"};
 static const char *const PETRI_SYN[16] = {NULL,     "TYPE",     "CUTOFF", "RESO",   "ENV",   "DECAY", "ATTACK", "RELEASE",
                                           "RELIEF", "CONTRAST", "ORBIT",  "RADIUS", "CENTER", "DRIVE", "TONE",   "HOWL"};
+// DRAW: HARMONICS - сгиб (wavefolder), TIMBRE - ось X (0..3), MORPH - ось Y (0..3); дальше как у Plaits.
+static const char *const DRAW_SYN[16] = {NULL,   "TYPE",  "FOLD",  "WAVE X", "WAVE Y", "DECAY",  "LPG",  "GLIDE",
+                                         "TRANS", "X ENV", "Y ENV", "P ENV",  "ACCENT", "DRIVE", "TONE", "HOWL"};
 static const char *const PETRI_PAGE[16] = {NULL,       "PRESET",   "F FINE",  "K FINE",  "STEPS",   "GRAZERS",
                                            "SEEDERS",  "MUTAGENS", "VORTICES", "APPETITE", "MUTATION", "GRZ>CUT",
                                            "MUT>RESO", "VRT>ENV",  "FREEZE",  "RESEED"};
@@ -53,11 +56,12 @@ static const char *const SWING[4] = {"50%", "58%", "67%", "75%"};
 static const char *const TONAL[16] = {NULL, "STEP LEN", "STEPS", "ORDER", "TARGET", "HELD", "SCALE", "ROOT",
                                       "STEP 1", "STEP 2", "STEP 3", "STEP 4", "STEP 5", "STEP 6", "STEP 7", "STEP 8"};
 
-// Типы синта: 0 - наш 303, 1..24 - модели Plaits по порядку движков, 25 - чашка Петри (не у слоя), 26 - OFF (только у слоя).
-static const char *const TYPES[27] = {"303",      "VA VCF",   "PHASE DIST", "DX7 1",    "DX7 2",     "DX7 3",  "TERRAIN",
+// Типы синта: 0 - наш 303, 1..24 - модели Plaits по порядку движков, 25 - чашка Петри (не у слоя),
+// 26 - DRAW (свои формы), 27 - OFF (только у слоя).
+static const char *const TYPES[28] = {"303",      "VA VCF",   "PHASE DIST", "DX7 1",    "DX7 2",     "DX7 3",  "TERRAIN",
                                       "STRINGS",  "CHIP",     "VA 2WAVE",   "WAVESHAPE", "FM 2OP",   "FORMANT", "ADDITIVE",
                                       "WAVETABLE", "CHORDS",  "SPEECH",     "SWARM",    "NOISE",     "PARTICLE", "STRING",
-                                      "MODAL",    "BASS DRUM", "SNARE",     "HI-HAT",   "PETRI",     "OFF"};
+                                      "MODAL",    "BASS DRUM", "SNARE",     "HI-HAT",   "PETRI",     "DRAW",    "OFF"};
 static const char *const PERC_MODEL[5] = {"ANALOG", "SQUARES", "FM", "MODAL", "NOISE"};
 static const char *const WAVE[2] = {"SAW", "SQR"};
 static const char *const DLY_TIME[5] = {"1/16", "1/8", "3/16", "1/4", "3/8"};
@@ -104,6 +108,7 @@ const char *pl_page_name(int page)
 
 #define LAYER1 PL_PAGE_LAYER1
 #define PETRI PL_TYPE_PETRI
+#define DRAW PL_TYPE_DRAW
 #define LAYER_OFF PL_LAYER_OFF
 #define GRIDS_PAGE PL_PAGE_GRIDS
 #define PETRI_PG PL_PAGE_PETRI
@@ -129,12 +134,12 @@ static int model(const uint8_t *raw, int n)
     return raw[1] < n ? raw[1] : 0;
 }
 
-// Вид синта по типу: 0 - 303, 1 - Plaits, 2 - PETRI.
-enum { K303, KPLAITS, KPETRI };
+// Вид синта по типу: 0 - 303, 1 - Plaits, 2 - DRAW, 3 - PETRI.
+enum { K303, KPLAITS, KDRAW, KPETRI };
 static int synth_kind(const uint8_t *raw)
 {
     int t = model(raw, LAYER_OFF);
-    return t == 0 ? K303 : t == PETRI ? KPETRI : KPLAITS;
+    return t == 0 ? K303 : t == PETRI ? KPETRI : t == DRAW ? KDRAW : KPLAITS;
 }
 
 const char *pl_knob_label(int page, int enc, const uint8_t page_raw[16])
@@ -158,7 +163,7 @@ const char *pl_knob_label(int page, int enc, const uint8_t page_raw[16])
         return page != 3 && enc >= 14 ? NULL : PERC[enc]; // интервал и ширина только у томов
     case 6:
     case 7: {
-        static const char *const *const BY_KIND[3] = {S303, PLAITS, PETRI_SYN};
+        static const char *const *const BY_KIND[4] = {S303, PLAITS, DRAW_SYN, PETRI_SYN};
         return BY_KIND[synth_kind(page_raw)][enc];
     }
     case 8: return FX[enc];
@@ -203,9 +208,10 @@ static int list_of(int page, int enc, const uint8_t *raw, const char *const **wo
         return 0;
     }
     page = as_synth(page);
-    int synth = page == 6 || page == 7, kind = synth ? synth_kind(raw) : K303, plaits = kind == KPLAITS;
+    int synth = page == 6 || page == 7, kind = synth ? synth_kind(raw) : K303,
+        plaits = kind == KPLAITS || kind == KDRAW;
     if (synth && enc == 1) {
-        *words = TYPES, *hi = PETRI;
+        *words = TYPES, *hi = DRAW;
     } else if (synth && kind == KPETRI && enc == 8) {
         *words = RELIEF, *hi = 3;
     } else if (synth && kind == KPETRI && enc == 10) {
@@ -394,7 +400,7 @@ uint32_t pl_knob_color(int page, int enc, const uint8_t page_raw[16])
             if (enc <= 12) return 0xe39bb0;
             return 0xff6b4a;
         }
-        int plaits = synth_kind(page_raw) == KPLAITS;
+        int plaits = synth_kind(page_raw) == KPLAITS || synth_kind(page_raw) == KDRAW;
         if (enc == 1) return 0xffd66b;
         if (enc <= 6) return as_synth(page) == 6 ? 0xff9d2e : 0xa8d672;
         if (enc <= (plaits ? 8 : 9)) return 0x8fc4d8;

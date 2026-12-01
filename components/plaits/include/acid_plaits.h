@@ -31,6 +31,9 @@ void acid_plaits_init(acid_plaits_t *p);
 // Страница user data для модели WAVETABLE (13): 64 байта карты и 15 интегрированных волн.
 // NULL - встроенный банк Plaits. Общая на все голоса; после смены страницы позвать reload.
 void acid_plaits_set_user_data(const uint8_t *page);
+// Таблицы 2D-вейвтейбла DRAW (движок 24): 16 интегрированных волн 4x4 по 132 int16 (4224 Б).
+// NULL - первые 16 волн встроенного банка. Общие на все голоса; после смены позвать reload.
+void acid_plaits_set_draw_data(const uint8_t *tables);
 void acid_plaits_reload_user_data(acid_plaits_t *p);
 // n == ACID_PLAITS_BLOCK, выход примерно -1..1.
 void acid_plaits_render(acid_plaits_t *p, const acid_plaits_params_t *pp, float *out, int n);

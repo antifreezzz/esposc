@@ -86,12 +86,12 @@ TEST(test_kind_other_pages)
 TEST(test_synth_types_in_order)
 {
     synth_type(0);
-    CHECK(pl_pick_count(PL_PAGE_SYNTH1, 1, raw) == 26);
-    for (int s = 0; s < 26; s++) {
+    CHECK(pl_pick_count(PL_PAGE_SYNTH1, 1, raw) == 27);
+    for (int s = 0; s < 27; s++) {
         CHECK(pl_pick_value(PL_PAGE_SYNTH1, 1, raw, s) == s);
         CHECK(pl_pick_slot(PL_PAGE_SYNTH1, 1, raw, s) == s);
     }
-    CHECK(pl_pick_value(PL_PAGE_SYNTH1, 1, raw, 26) == -1);
+    CHECK(pl_pick_value(PL_PAGE_SYNTH1, 1, raw, 27) == -1);
     CHECK(pl_pick_value(PL_PAGE_SYNTH1, 1, raw, -1) == -1);
     CHECK(pl_pick_slot(PL_PAGE_SYNTH1, 1, raw, PL_LAYER_OFF) == -1); // у синта нет «выкл»
 }
@@ -99,12 +99,12 @@ TEST(test_synth_types_in_order)
 TEST(test_layer_types_skip_petri)
 {
     synth_type(0);
-    CHECK(pl_pick_count(PL_PAGE_LAYER1, 1, raw) == 26);
+    CHECK(pl_pick_count(PL_PAGE_LAYER1, 1, raw) == 27);
     CHECK(pl_pick_value(PL_PAGE_LAYER1, 1, raw, 24) == 24);
-    CHECK(pl_pick_value(PL_PAGE_LAYER1, 1, raw, 25) == PL_LAYER_OFF);
+    CHECK(pl_pick_value(PL_PAGE_LAYER1, 1, raw, 26) == PL_LAYER_OFF);
     CHECK(pl_pick_slot(PL_PAGE_LAYER1, 1, raw, PL_TYPE_PETRI) == -1);
-    CHECK(pl_pick_slot(PL_PAGE_LAYER1, 1, raw, PL_LAYER_OFF) == 25);
-    for (int s = 0; s < 26; s++) {
+    CHECK(pl_pick_slot(PL_PAGE_LAYER1, 1, raw, PL_LAYER_OFF) == 26);
+    for (int s = 0; s < 27; s++) {
         CHECK(pl_pick_value(PL_PAGE_LAYER1, 1, raw, s) != PL_TYPE_PETRI);
     }
 }

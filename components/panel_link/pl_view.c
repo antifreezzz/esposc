@@ -237,3 +237,10 @@ int pl_view_dish(const pl_model_t *m, int page)
     int synth = page == PL_PAGE_SYNTH1 || page == PL_PAGE_SYNTH1 + 1;
     return m->have && (page == PL_PAGE_PETRI || (synth && m->raw[page][1] == PL_TYPE_PETRI));
 }
+
+int pl_view_draw(const pl_model_t *m, int page)
+{
+    int voice = page == PL_PAGE_SYNTH1 || page == PL_PAGE_SYNTH1 + 1 || page == PL_PAGE_LAYER1 ||
+                page == PL_PAGE_LAYER1 + 1;
+    return m->have && voice && m->raw[page][1] == PL_TYPE_DRAW;
+}

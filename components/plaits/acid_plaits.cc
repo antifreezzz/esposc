@@ -52,6 +52,11 @@ extern "C" void acid_plaits_set_user_data(const uint8_t *page)
     plaits::user_data_page() = page;
 }
 
+extern "C" void acid_plaits_set_draw_data(const uint8_t *tables)
+{
+    plaits::draw_data_page() = tables;
+}
+
 extern "C" void acid_plaits_reload_user_data(acid_plaits_t *p)
 {
     if (p) {

@@ -67,8 +67,9 @@ static const uint8_t PAN_DEFAULT[ACID_PANS] = {64, 64, 80, 48, 64};
 #define TYPE_ENC 1       // энкодер 2 на странице синта
 // 2: + ручки слоя тональности, 3: + слои синтов, 4: + PETRI, 5: + страницы микса, ударки, эффектов, Grids, чашки,
 // 6: + пять ручек реверба (wet на FX 15 вместо LYR HALF), 7: LYR HALF на FX 15, wet на FX 16,
-// 8: + ширина реверба, 9: + PITCH (шаг слайда S1/S2, строй), 10: + GATE S1/S2 на PITCH.
-static const uint8_t BLOB_MAGIC[4] = {'A', 'S', '5', 11};
+// 8: + ширина реверба, 9: + PITCH (шаг слайда S1/S2, строй), 10: + GATE S1/S2 на PITCH, 11: + маршруты V3/V4,
+// 12: + тип DRAW (26), у слоя «выкл» стало 27.
+static const uint8_t BLOB_MAGIC[4] = {'A', 'S', '5', 12};
 static const uint8_t RV_DEFAULT[ACID_REVERB_KNOBS] = {64, 64, 64, 64, 50, 127};
 // Строи: отклонение ступени (полутонов от тоники страницы 9) от равномерного, в центах. Чистый - 5-предельный,
 // пифагоров и среднетоновый (1/4 коммы) - цепью квинт от Eb до G#; RAST и BAYATI - четвертьтона макамов.
@@ -119,10 +120,13 @@ static const uint8_t RAW_PLAITS[ACID_KNOBS] = {0, 0, 64, 64, 64, 38, 64, 67, 64,
 // PETRI: срез ~540 Гц, рез 0.6, огибающая 0.5, спад 0.35 с, атака 10 мс, релиз 0.6 с, Высота, контраст 0, Круг,
 // радиус 18 клеток, дрейф 2 клетки/с.
 static const uint8_t RAW_PETRI[ACID_KNOBS] = {0, 0, 57, 79, 64, 74, 38, 86, 0, 0, 0, 44, 17, 0, 64, 0};
+// DRAW: сгиб 0 (чистая форма), угол (0,0) X=0 Y=0, спад 0.3, LPG 0.5 - как у Plaits.
+static const uint8_t RAW_DRAW[ACID_KNOBS] = {0, 0, 0, 0, 0, 38, 64, 67, 64, 64, 64, 64, 68, 0, 64, 0};
 
 #define ACID_CORE0_ECO_US 1650 // 3 * 550 мкс на блок 96 сэмплов: порог качества голосов ядра 0
 #define DRIVE_COST_US 195      // перегруз слота за блок 96 сэмплов
 #define PETRI_COST_US 350      // чашка Петри за блок 96 сэмплов
+#define DRAW_COST_US 180       // DRAW за блок 96 сэмплов: четыре читки таблицы против восьми у WAVETABLE (311)
 
 // Измеренная стоимость типов синтеза на ESP32-S3 (мкс на блок 96 сэмплов): 303 и 24 модели Plaits.
 static const uint16_t PLAITS_COST_US[24] = {334, 245, 326, 316, 319, 392, 292, 149, 178, 179, 214, 266,
@@ -134,7 +138,8 @@ static int slot_cost_us(const acid_slot_t *v)
     if (t < 0 || t >= ACID_TYPES) {
         return 0;
     }
-    int c = t == 0 ? 146 : t == ACID_TYPE_PETRI ? PETRI_COST_US : PLAITS_COST_US[t - 1];
+    int c = t == 0 ? 146 : t == ACID_TYPE_PETRI ? PETRI_COST_US : t == ACID_TYPE_DRAW ? DRAW_COST_US
+                                                                                    : PLAITS_COST_US[t - 1];
     int drv = (t == v->type) ? acid_drive_on(&v->drv) : (v->knob[t][DRIVE_ENC] != KNOB_NONE && v->knob[t][DRIVE_ENC] > 0);
     return c + (drv ? DRIVE_COST_US : 0);
 }
@@ -941,9 +946,12 @@ static void type_defaults(acid_synth_t *s, acid_slot_t *v)
         memset(v->pet_mod, 0, sizeof v->pet_mod);
     } else {
         acid_plaits_params_t *p = &v->pp;
-        p->model = v->type - 1;
+        int draw = v->type == ACID_TYPE_DRAW;
+        p->model = draw ? ACID_PLAITS_MODELS : v->type - 1; // DRAW - движок сразу за моделями Plaits
         p->sustained = s->drone;
-        p->harmonics = p->timbre = p->morph = 0.5f;
+        p->harmonics = draw ? 0.0f : 0.5f; // у DRAW это сгиб: 0 - чистая форма
+        p->timbre = draw ? 0.0f : 0.5f;    // у DRAW это ось X: 0 - левый край
+        p->morph = draw ? 0.0f : 0.5f;     // у DRAW это ось Y: 0 - верхний край
         p->decay = 0.3f; // хвост ~0.1 с: под секвенсор
         p->lpg_colour = 0.5f;
         p->timbre_env = p->morph_env = p->fm_env = 0.0f;
@@ -1340,7 +1348,8 @@ static int raw_knob(const acid_synth_t *s, int page, int enc)
             return 0;
         }
         uint8_t k = sl->knob[sl->sel_type][enc];
-        const uint8_t *def = sl->sel_type == 0 ? RAW_303 : sl->sel_type == ACID_TYPE_PETRI ? RAW_PETRI : RAW_PLAITS;
+        const uint8_t *def =
+            sl->sel_type == 0 ? RAW_303 : sl->sel_type == ACID_TYPE_PETRI ? RAW_PETRI : sl->sel_type == ACID_TYPE_DRAW ? RAW_DRAW : RAW_PLAITS;
         return k != KNOB_NONE ? k : def[enc];
     }
     return s->raw[page][enc];
@@ -2662,7 +2671,8 @@ int acid_synth_import(acid_synth_t *s, const void *buf, size_t len)
 {
     const uint8_t *b = buf;
     // Версия 2 (до слоёв) - только синты; 2-3 - по 25 типов (без PETRI), у слоя «выкл» = 25.
-    int ver = len == ACID_SYNTH_BLOB && memcmp(b, BLOB_MAGIC, sizeof BLOB_MAGIC) == 0       ? 11
+    int ver = len == ACID_SYNTH_BLOB && memcmp(b, BLOB_MAGIC, sizeof BLOB_MAGIC) == 0       ? 12
+              : len == ACID_SYNTH_BLOB_V11 && memcmp(b, "AS5\x0B", 4) == 0             ? 11
               : len == ACID_SYNTH_BLOB_V10 && memcmp(b, "AS5\x0A", 4) == 0               ? 10
               : len == ACID_SYNTH_BLOB_V9 && memcmp(b, "AS5\x09", 4) == 0               ? 9
               : len == ACID_SYNTH_BLOB_V8 && memcmp(b, "AS5\x08", 4) == 0               ? 8
@@ -2681,13 +2691,16 @@ int acid_synth_import(acid_synth_t *s, const void *buf, size_t len)
     memset(s->mod_base, KNOB_NONE, sizeof s->mod_base);
     memset(s->mod_mask, 0, sizeof s->mod_mask);
     memset(s->mod_unset, 0, sizeof s->mod_unset);
-    const int types = ver >= 4 ? ACID_TYPES : OLD_TYPES;
+    const int types = ver >= 12 ? ACID_TYPES : ver >= 4 ? ACID_TYPES_V11 : OLD_TYPES;
     b += sizeof BLOB_MAGIC;
     for (int k = 0; k < (ver == 2 ? 1 : 2) * ACID_SLOTS; k++) {
         acid_slot_t *v = k < ACID_SLOTS ? &s->slot[k] : &s->layer[k - ACID_SLOTS];
         int t = b[0], layer = k >= ACID_SLOTS;
         if (ver < 4 && layer && t == OLD_TYPES) {
             t = ACID_LAYER_OFF;
+        }
+        if (ver < 12 && layer && t == ACID_TYPES_V11) {
+            t = ACID_LAYER_OFF; // до DRAW «выкл» слоя был 26, теперь 26 - это DRAW
         }
         int ok = t < types && !(layer && t == ACID_TYPE_PETRI);
         v->sel_type = ok ? t : layer && t == ACID_LAYER_OFF ? ACID_LAYER_OFF : (layer ? ACID_LAYER_OFF : 0);

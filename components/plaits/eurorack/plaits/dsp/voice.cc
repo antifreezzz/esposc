@@ -63,6 +63,8 @@ void Voice::Init(BufferAllocator* allocator) {
   engines_.RegisterInstance(&bass_drum_engine_, true, 0.8f, 0.8f);
   engines_.RegisterInstance(&snare_drum_engine_, true, 0.8f, 0.8f);
   engines_.RegisterInstance(&hi_hat_engine_, true, 0.8f, 0.8f);
+  // Свой DRAW - последним: индексы 0..23 остались как были (их знает панель и сохранённые патчи).
+  engines_.RegisterInstance(&draw_engine_, false, 0.6f, 0.6f);
   
   for (int i = 0; i < engines_.size(); ++i) {
     // All engines will share the same RAM space.

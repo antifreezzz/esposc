@@ -64,7 +64,7 @@ TEST(test_slot_type_is_screen_value)
     CHECK(s.slot[0].type == 3);
     type(24);
     CHECK(s.slot[0].type == 24);
-    type(26); // вне списка (25 - PETRI, 26 - «выкл» только у слоя): игнор
+    type(27); // вне списка (25 - PETRI, 26 - DRAW, 27 - «выкл» только у слоя): игнор
     CHECK(s.slot[0].type == 24);
     type(127);
     CHECK(s.slot[0].type == 24);
@@ -357,7 +357,7 @@ TEST(test_slot_save_flag)
     acid_synth_set_knob(&s, 8, 3, 50); // панель, сцена
     CHECK(acid_synth_take_save(&s) == 1);
     page(6);
-    cc(2, 26); // тип вне списка: ничего не поменялось
+    cc(2, 27); // тип вне списка: ничего не поменялось
     CHECK(acid_synth_take_save(&s) == 0);
 }
 
@@ -464,7 +464,7 @@ TEST(test_blob_v5_all_pages_roundtrip)
     acid_synth_set_knob(&s, ACID_PAGE_PETRI, 2, 30);
     static uint8_t blob[ACID_SYNTH_BLOB];
     CHECK(acid_synth_export(&s, blob, sizeof blob) == ACID_SYNTH_BLOB);
-    CHECK(blob[3] == 11);
+    CHECK(blob[3] == 12);
 
     acid_synth_init(&b, SR);
     acid_synth_notes_off(&b);
@@ -524,7 +524,7 @@ TEST(test_blob_v4_still_imports)
     static uint8_t blob[ACID_SYNTH_BLOB];
     acid_synth_export(&s, blob, sizeof blob);
     blob[3] = 4;
-    size_t v4 = 4 + 2 * ACID_SLOTS * (1 + ACID_TYPES * ACID_KNOBS) + ACID_TONAL_KNOBS;
+    size_t v4 = ACID_SYNTH_BLOB_V4; // 26 типов: размер версий 4..11, не текущий
     acid_synth_init(&b, SR);
     acid_synth_notes_off(&b);
     CHECK(acid_synth_import(&b, blob, v4) == 1);

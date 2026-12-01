@@ -7,12 +7,12 @@
 #define TYPE_ENC 1
 #define PAGE_SYNTH1 6
 
-static const uint8_t MAGIC[4] = {'S', 'C', 'N', 4}; // 3: 13 страниц (Grids), 4: 14 (чашка Петри)
+static const uint8_t MAGIC[4] = {'S', 'C', 'N', 5}; // 3: 13 страниц (Grids), 4: 14 (чашка Петри), 5: тип DRAW
 #define OLD_BLOB(pages) (4 + 1 + ACID_SCENES * (pages) * ACID_KNOBS + sizeof(((acid_scene_t *)0)->user))
-// Старые версии: 1 - 10 страниц (без слоёв), 2 - 12 (без Grids).
+// Старые версии: 1 - 10 страниц (без слоёв), 2 - 12 (без Grids), 3 - 13, 4 - 14 без DRAW.
 static const struct {
     uint8_t ver, pages;
-} OLD[] = {{1, 10}, {2, 12}, {3, 13}};
+} OLD[] = {{1, 10}, {2, 12}, {3, 13}, {4, 14}};
 #define UNSET 0xFF // ручка в сцене не задана (старая сцена без слоёв или Grids): вызов её не трогает
 
 void acid_scene_init(acid_scene_t *sc)
@@ -246,6 +246,9 @@ static int import_old(acid_scene_t *sc, const uint8_t *b, int pages, int v1)
             uint8_t *t = &sc->knob[n][ACID_PAGE_LAYER1 + k][1];
             if (*t == 25) {
                 *t = ACID_LAYER_OFF; // до PETRI 25 был «выкл» слоя, теперь это PETRI, которого у слоя нет
+            }
+            if (*t == 26) {
+                *t = ACID_LAYER_OFF; // до DRAW 26 был «выкл» слоя, у синтов DRAW появился позже
             }
         }
     }

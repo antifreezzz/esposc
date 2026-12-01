@@ -69,6 +69,11 @@ inline const uint8_t*& user_data_page() {
   static const uint8_t* p = NULL;
   return p;
 }
+// Таблицы своих форм для DRAW (движок 24). Ставит acid_plaits_set_draw_data.
+inline const uint8_t*& draw_data_page() {
+  static const uint8_t* p = NULL;
+  return p;
+}
 #endif
 
 class UserData {
@@ -83,7 +88,8 @@ class UserData {
 
 #ifdef TEST  
   inline const uint8_t* ptr(int slot) const {
-    return slot == 13 ? user_data_page() : NULL;
+    // 13 - WAVETABLE (user-банк нарисованных форм), 24 - свой DRAW.
+    return slot == 13 ? user_data_page() : slot == 24 ? draw_data_page() : NULL;
   }
 #else
   inline const uint8_t* ptr(int slot) const {

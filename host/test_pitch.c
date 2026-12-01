@@ -441,6 +441,21 @@ TEST(test_pitch_gate_ladder)
     CHECK(open2 == total);
 }
 
+
+// Текущий blob (27 типов) в расклад версий 4..11 (26 типов): у каждого слота нет строки ручек DRAW.
+static size_t to_old(uint8_t *dst, const uint8_t *src)
+{
+    const size_t old_slot = 1 + ACID_TYPES_V11 * ACID_KNOBS, new_slot = 1 + ACID_TYPES * ACID_KNOBS;
+    memcpy(dst, src, 4);
+    const uint8_t *s = src + 4;
+    uint8_t *d = dst + 4;
+    for (int k = 0; k < 2 * ACID_SLOTS; k++, s += new_slot, d += old_slot) {
+        memcpy(d, s, old_slot);
+    }
+    memcpy(d, s, (size_t)(ACID_SYNTH_BLOB_V11 - 4 - 2 * ACID_SLOTS * old_slot));
+    return ACID_SYNTH_BLOB_V11;
+}
+
 TEST(test_blob)
 {
     static acid_synth_t b;
@@ -452,27 +467,29 @@ TEST(test_blob)
     acid_synth_set_knob(&s, P, 4, 50);
     acid_synth_set_knob(&s, P, 5, 90);
     CHECK(acid_synth_export(&s, blob, sizeof blob) == ACID_SYNTH_BLOB);
-    CHECK(blob[3] == 11);
+    CHECK(blob[3] == 12);
     acid_synth_init(&b, SR);
     CHECK(acid_synth_import(&b, blob, sizeof blob) == 1);
     CHECK(acid_synth_knob(&b, P, 1) == 2 && acid_synth_knob(&b, P, 2) == 1);
     CHECK(acid_synth_knob(&b, P, 3) == ACID_TUNING_RAST);
     CHECK(acid_synth_knob(&b, P, 4) == 50 && acid_synth_knob(&b, P, 5) == 90);
-    // Версия 10 (без layer_route) читается.
-    blob[3] = 10;
+    // Версия 10 (без layer_route) читается: расклад без строки ручек DRAW.
+    static uint8_t old[ACID_SYNTH_BLOB];
+    to_old(old, blob);
+    old[3] = 10;
     acid_synth_init(&b, SR);
-    CHECK(acid_synth_import(&b, blob, ACID_SYNTH_BLOB_V10) == 1);
+    CHECK(acid_synth_import(&b, old, ACID_SYNTH_BLOB_V10) == 1);
     CHECK(acid_synth_knob(&b, P, 1) == 2 && acid_synth_knob(&b, P, 3) == ACID_TUNING_RAST);
     // Версия 9 (3 ручки PITCH) читается, GATE - по умолчанию 127.
-    blob[3] = 9;
+    old[3] = 9;
     acid_synth_init(&b, SR);
-    CHECK(acid_synth_import(&b, blob, ACID_SYNTH_BLOB_V9) == 1);
+    CHECK(acid_synth_import(&b, old, ACID_SYNTH_BLOB_V9) == 1);
     CHECK(acid_synth_knob(&b, P, 1) == 2 && acid_synth_knob(&b, P, 3) == ACID_TUNING_RAST);
     CHECK(acid_synth_knob(&b, P, 4) == 127 && acid_synth_knob(&b, P, 5) == 127);
     // Версия 8 (без PITCH) читается, строй и слайд - 0, GATE - 127.
-    blob[3] = 8;
+    old[3] = 8;
     acid_synth_init(&b, SR);
-    CHECK(acid_synth_import(&b, blob, ACID_SYNTH_BLOB_V8) == 1);
+    CHECK(acid_synth_import(&b, old, ACID_SYNTH_BLOB_V8) == 1);
     CHECK(acid_synth_knob(&b, P, 1) == 0 && acid_synth_knob(&b, P, 3) == 0);
     CHECK(acid_synth_knob(&b, P, 4) == 127 && acid_synth_knob(&b, P, 5) == 127);
 

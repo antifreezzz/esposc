@@ -40,7 +40,7 @@ static int feed(int part)
 TEST(petri_synth_by_type)
 {
     static uint8_t raw[PL_PAGES][PL_KNOBS];
-    CHECK(PL_TYPE_PETRI == 25 && PL_LAYER_OFF == 26 && PL_PAGE_SYNTH1 == 6);
+    CHECK(PL_TYPE_PETRI == 25 && PL_TYPE_DRAW == 26 && PL_LAYER_OFF == 27 && PL_PAGE_SYNTH1 == 6);
     memset(raw, 0, sizeof raw);
     CHECK(pl_petri_synth(raw) == -1);
     raw[PL_PAGE_SYNTH1 + 1][1] = PL_TYPE_PETRI;

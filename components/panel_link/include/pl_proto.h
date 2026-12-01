@@ -46,7 +46,8 @@
 #define PL_TARGETS 4
 #define PL_NONE 0xFF
 #define PL_TYPE_PETRI 25 // тип синта (энкодер 2 страниц 6-7): чашка Петри, у слоя не бывает
-#define PL_LAYER_OFF 26  // тип слоя «выкл»
+#define PL_TYPE_DRAW 26  // тип синта: свой 2D-вейвтейбл 4x4 (осциллятор DRAW), у слоя бывает
+#define PL_LAYER_OFF 27  // тип слоя «выкл»
 
 enum {
     PL_SNAPSHOT = 1, // синт -> панель: всё состояние
@@ -100,7 +101,9 @@ enum {
     PL_OTA_ENTER = 49,     // панель -> синт: перезагрузиться в чистый режим приёма прошивки по UART (PL_OTA_MAGIC_BYTES)
     PL_LOG = 50,           // синт -> панель: кусок текста лога (pl_log.h, PL_LOG_CHUNK)
     PL_WAVE = 51,          // обе стороны: своя форма модулятора (pl_wave_frame_t), после PL_HELLO все 4
+    PL_WT = 52,            // обе стороны: ячейка 2D-вейвтейбла DRAW (pl_wt_frame_t), после PL_HELLO все 16
 };
+
 
 #define PL_WAVE_POINTS 128
 #define PL_WAVE_SLOTS 4
@@ -111,6 +114,17 @@ typedef struct {
     uint8_t used;
     uint8_t pt[PL_WAVE_POINTS];
 } pl_wave_frame_t;
+
+#define PL_WT_X 4
+#define PL_WT_Y 4
+#define PL_WT_CELLS (PL_WT_X * PL_WT_Y)
+#define PL_WT_POINTS 128
+
+// Ячейка 2D-вейвтейбла DRAW: индекс 0..15 (y * 4 + x) и 128 точек (128 - ноль).
+typedef struct {
+    uint8_t cell;
+    uint8_t pt[PL_WT_POINTS];
+} pl_wt_frame_t;
 
 #define PL_VER_LEN 24
 #define PL_OTA_MAGIC_LEN 4

@@ -85,6 +85,21 @@ TEST(test_reverb_each_send)
     }
 }
 
+
+// Текущий blob (27 типов) в расклад версий 4..11 (26 типов): у каждого слота нет строки ручек DRAW.
+static size_t to_old(uint8_t *dst, const uint8_t *src)
+{
+    const size_t old_slot = 1 + ACID_TYPES_V11 * ACID_KNOBS, new_slot = 1 + ACID_TYPES * ACID_KNOBS;
+    memcpy(dst, src, 4);
+    const uint8_t *s = src + 4;
+    uint8_t *d = dst + 4;
+    for (int k = 0; k < 2 * ACID_SLOTS; k++, s += new_slot, d += old_slot) {
+        memcpy(d, s, old_slot);
+    }
+    memcpy(d, s, (size_t)(ACID_SYNTH_BLOB_V11 - 4 - 2 * ACID_SLOTS * old_slot));
+    return ACID_SYNTH_BLOB_V11;
+}
+
 TEST(test_reverb_blob_import_and_roundtrip)
 {
     memset(&a, 0, sizeof a);
@@ -97,29 +112,32 @@ TEST(test_reverb_blob_import_and_roundtrip)
     }
     uint8_t blob[ACID_SYNTH_BLOB];
     CHECK(acid_synth_export(&a, blob, sizeof blob) == ACID_SYNTH_BLOB);
-    CHECK(blob[3] == 11);
+    CHECK(blob[3] == 12);
     CHECK(acid_synth_import(&b, blob, sizeof blob));
     for (int e = 0; e < ACID_REVERB_KNOBS; e++) {
         CHECK(acid_synth_knob(&b, ACID_PAGE_REVERB, e + 1) == val[e]);
     }
-    blob[3] = 5;
+    static uint8_t old[ACID_SYNTH_BLOB];
+    to_old(old, blob);
+    old[3] = 5;
     acid_synth_init(&b, SR);
-    CHECK(acid_synth_import(&b, blob, ACID_SYNTH_BLOB_V5));
+    CHECK(acid_synth_import(&b, old, ACID_SYNTH_BLOB_V5));
     static const int def[ACID_REVERB_KNOBS] = {64, 64, 64, 64, 50, 127};
     for (int e = 0; e < ACID_REVERB_KNOBS; e++) {
         CHECK(acid_synth_knob(&b, ACID_PAGE_REVERB, e + 1) == def[e]);
     }
     CHECK(acid_synth_export(&b, blob, sizeof blob) == ACID_SYNTH_BLOB);
-    CHECK(blob[3] == 11);
+    CHECK(blob[3] == 12);
     // Версия 7: пять ручек, ширины нет - полная.
     acid_synth_init(&a, SR);
     for (int e = 0; e < ACID_REVERB_KNOBS; e++) {
         acid_synth_set_knob(&a, ACID_PAGE_REVERB, e + 1, val[e]);
     }
     CHECK(acid_synth_export(&a, blob, sizeof blob) == ACID_SYNTH_BLOB);
-    blob[3] = 7;
+    to_old(old, blob);
+    old[3] = 7;
     acid_synth_init(&b, SR);
-    CHECK(acid_synth_import(&b, blob, ACID_SYNTH_BLOB_V7));
+    CHECK(acid_synth_import(&b, old, ACID_SYNTH_BLOB_V7));
     for (int e = 0; e < 5; e++) {
         CHECK(acid_synth_knob(&b, ACID_PAGE_REVERB, e + 1) == val[e]);
     }
@@ -129,10 +147,11 @@ TEST(test_reverb_blob_import_and_roundtrip)
     acid_synth_set_knob(&a, 8, 14, 0);
     acid_synth_set_knob(&a, 8, 15, 0);
     CHECK(acid_synth_export(&a, blob, sizeof blob) == ACID_SYNTH_BLOB);
-    blob[3] = 6;
-    blob[ACID_SYNTH_BLOB_V4 + 6 * ACID_KNOBS + 14] = 90; // эффекты - седьмая из сохраняемых страниц
+    to_old(old, blob);
+    old[3] = 6;
+    old[ACID_SYNTH_BLOB_V4 + 6 * ACID_KNOBS + 14] = 90; // эффекты - седьмая из сохраняемых страниц
     acid_synth_init(&b, SR);
-    CHECK(acid_synth_import(&b, blob, ACID_SYNTH_BLOB_V7));
+    CHECK(acid_synth_import(&b, old, ACID_SYNTH_BLOB_V7));
     CHECK(acid_synth_knob(&b, 8, 15) == 90);
     CHECK(acid_synth_knob(&b, 8, 14) == 0 && !b.layer_half);
 }

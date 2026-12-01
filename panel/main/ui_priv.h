@@ -94,6 +94,12 @@ void up_show(int on);
 void up_draw(const pl_model_t *m, uint32_t ms);
 void up_input(int down, int x, int y, int x0, int y0);
 
+// ui_draw.c: редактор 2D-вейвтейбла DRAW (MAP/3D, WAVE, SPEC, XY). Ввод - без лока LVGL.
+void udw_build(lv_obj_t *scr);
+void udw_show(int on);
+void udw_draw(const pl_model_t *m, int page);
+void udw_input(pl_model_t *m, int down, int x, int y, int x0, int y0, int tap, uint32_t ms);
+
 // ui_grids.c: экран Grids. Ввод - без лока LVGL, каждый опрос тача.
 void ug_build(lv_obj_t *scr);
 void ug_show(int on);

@@ -5,7 +5,7 @@
 #include "acid.h"
 #include "acid_demo.h"
 #include "acid_draw.h"
-#include "acid_draw_page.h"
+#include "acid_wt.h"
 #include "acid_link.h"
 #include "acid_prof.h"
 #include "acid_scene.h"
@@ -87,20 +87,18 @@ static acid_link_t s_link;       // панель: подхват BSP, глуше
 static acid_custom_t s_custom;   // свои страницы: переживают смену демо <-> live
 static acid_mod_t s_mod;         // модуляторы: так же, во flash (STORE_MOD)
 static acid_draw_t s_draw;       // свои формы MOD1..4: во flash (STORE_DRAW)
-static int s_draw_save;          // правили форму: записать в тишине
-static uint8_t s_draw_page[ACID_DRAW_PAGE_SIZE] __attribute__((aligned(4))); // user data для WAVETABLE
+static int s_draw_save;          // правили форму MOD: записать в тишине
+static acid_wt_t s_wt;           // 2D-вейвтейбл 4x4 типа DRAW: во flash (STORE_WT)
+static int s_wt_save;            // правили вейвтейбл DRAW: записать в тишине
+static uint8_t s_wt_osc[ACID_WT_OSC_SIZE] __attribute__((aligned(4))); // 16 интегрированных волн DRAW
 static acid_scene_t s_scene;     // сцены: так же
 static const acid_bank_t *s_bank; // тарелки из флэша, NULL - молчат
 
-// Страница user data WAVETABLE из четырёх форм MOD1..4. Звать в фазе событий: рендер обоих ядер стоит.
-static void draw_page_apply(void)
+// Таблицы 2D-вейвтейбла DRAW (движок 24 Plaits). Звать в фазе событий: рендер обоих ядер стоит.
+static void wt_apply(void)
 {
-    if (s_draw.used) {
-        acid_draw_page_build(&s_draw, s_draw_page);
-        acid_plaits_set_user_data(s_draw_page);
-    } else {
-        acid_plaits_set_user_data(NULL); // чистая прошивка: встроенный банк, демо бит в бит
-    }
+    acid_wt_osc_build(&s_wt, s_wt_osc);
+    acid_plaits_set_draw_data(s_wt_osc);
     for (int k = 0; k < ACID_SLOTS; k++) {
         acid_plaits_reload_user_data(s_synth.slot[k].plaits);
         acid_plaits_reload_user_data(s_synth.layer[k].plaits);
@@ -218,7 +216,9 @@ static void reset_project_state(void)
     acid_dseq_init(&s_dseq);
     acid_draw_init(&s_draw);
     s_draw_save = 1;
-    draw_page_apply();
+    acid_wt_init(&s_wt);
+    s_wt_save = 1;
+    wt_apply();
     acid_mod_init(&s_mod, (float)CHUNK / (float)SR);
     acid_mod_use_draw(&s_mod, &s_draw);
     pl_grids_user_init(s_gpat);
@@ -378,19 +378,25 @@ static void grids_frames(void)
     }
 }
 
-// Свои формы модуляторов с панели: в фазе событий, до шага модуляторов и рендера.
+// Свои формы модуляторов и 2D-вейвтейбл DRAW с панели: в фазе событий, до шага модуляторов и рендера.
 static void draw_frames(void)
 {
     pl_wave_frame_t f;
-    int got = 0;
     while (panel_uart_receive_wave(&f)) {
         if (f.slot < ACID_DRAW_SLOTS && f.used <= 1) {
             s_draw_save |= acid_draw_set(&s_draw, f.slot, f.pt, f.used);
-            got = 1;
         }
     }
-    if (got) {
-        draw_page_apply();
+    pl_wt_frame_t wf;
+    int got_wt = 0;
+    while (panel_uart_receive_wt(&wf)) {
+        if (wf.cell < ACID_WT_CELLS) {
+            s_wt_save |= acid_wt_set(&s_wt, wf.cell, wf.pt);
+            got_wt = 1;
+        }
+    }
+    if (got_wt) {
+        wt_apply();
     }
 }
 
@@ -608,6 +614,7 @@ static uint8_t s_sblob[ACID_SCENE_BLOB];
 static uint8_t s_qblob[ACID_SEQ_BLOB];
 static uint8_t s_mblob[ACID_MOD_BLOB];
 static uint8_t s_wblob[ACID_DRAW_BLOB];
+static uint8_t s_wtblob[ACID_WT_BLOB];
 static uint8_t s_gblob[PL_GRIDS_BLOB];
 
 #if MOD_BENCH
@@ -662,7 +669,12 @@ static void load_user_data(void)
         acid_draw_import(&s_draw, s_wblob, sizeof s_wblob)) {
         ESP_LOGI(TAG, "draw shapes restored");
     }
-    draw_page_apply();
+    acid_wt_init(&s_wt);
+    if (store_load(STORE_WT, s_wtblob, sizeof s_wtblob) == ACID_WT_BLOB &&
+        acid_wt_import(&s_wt, s_wtblob, sizeof s_wtblob)) {
+        ESP_LOGI(TAG, "draw wavetable restored");
+    }
+    wt_apply();
     acid_mod_init(&s_mod, (float)CHUNK / (float)SR);
     acid_mod_use_draw(&s_mod, &s_draw);
     if (store_load(STORE_MOD, s_mblob, sizeof s_mblob) == ACID_MOD_BLOB &&
@@ -770,6 +782,7 @@ static void synth_task(void *arg)
     int next_mode = 0; // какой режим без BSP включить после ухода (next_song)
     int save_pending = 0;
     int draw_pending = 0;
+    int wt_pending = 0;
     int quiet = 0;
 
     s_bank = samples_part_open();
@@ -887,6 +900,8 @@ static void synth_task(void *arg)
         mod_pending |= acid_mod_take_save(&s_mod);
         draw_pending |= acid_draw_take_save(&s_draw) | s_draw_save;
         s_draw_save = 0;
+        wt_pending |= acid_wt_take_save(&s_wt) | s_wt_save;
+        s_wt_save = 0;
         // Секвенсер: правки с панели, локи с BSP и смена ▶ (Stop BSP тоже) - во flash, run переживает выключение.
         int seq_run = seq_run_mask(&s_seq);
         seq_pending |= s_seq_save || acid_link_take_seq_save(&s_link) || seq_run != last_seq_run;
@@ -907,6 +922,7 @@ static void synth_task(void *arg)
             save_pending = custom_pending = mod_pending = seq_pending = gpat_pending = scene_pending = 1;
             dseq_pending = 1;
             draw_pending = 1;
+            wt_pending = 1;
             panel_uart_snapshot_due();
         }
         quiet = block_peak(out_l, out_r) < QUIET_PEAK ? quiet + 1 : 0;
@@ -936,6 +952,10 @@ static void synth_task(void *arg)
                 store_save(STORE_DRAW, s_wblob, acid_draw_export(&s_draw, s_wblob, sizeof s_wblob));
                 draw_pending = 0;
             }
+            if (wt_pending) {
+                store_save(STORE_WT, s_wtblob, acid_wt_export(&s_wt, s_wtblob, sizeof s_wtblob));
+                wt_pending = 0;
+            }
             if (seq_pending) {
                 store_save(STORE_SEQ, s_qblob, acid_seq_export(&s_seq, s_qblob, sizeof s_qblob));
                 seq_pending = 0;
@@ -953,7 +973,6 @@ static void synth_task(void *arg)
                 scene_pending = 0;
             }
         }
-
         if (audio_out_write(pcm, BLOCK, 50) == 0) {
             // Запись не прошла (устройство пропало или в ошибке): не крутиться вхолостую.
             vTaskDelay(pdMS_TO_TICKS(10));
@@ -1101,6 +1120,7 @@ void app_main(void)
     panel_uart_use_grids(s_gpat);
     panel_uart_use_dseq(&s_dseq);
     panel_uart_use_draw(&s_draw);
+    panel_uart_use_wt(&s_wt);
     ESP_ERROR_CHECK(panel_uart_start(&s_synth, &s_link, &s_custom, &s_scene, &s_seq, &s_mod, &s_demo_on, &s_live,
                                      &s_demo_song));
     s_stats_q = xQueueCreate(1, sizeof(stats_msg_t));

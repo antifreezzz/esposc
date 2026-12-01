@@ -16,6 +16,7 @@
 #define STORE_GRIDS "grids"
 #define STORE_DSEQ "dseq"
 #define STORE_DRAW "wave"
+#define STORE_WT "wt"
 
 esp_err_t store_start(void);
 // Прочитать blob ключа: длина или 0, если записи нет.

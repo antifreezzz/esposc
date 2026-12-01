@@ -148,10 +148,10 @@ TEST(layer_refuses_petri)
 
 TEST(layer_off_is_26)
 {
-    CHECK(ACID_LAYER_OFF == 26);
+    CHECK(ACID_LAYER_OFF == 27);
     CHECK(ACID_TYPE_PETRI == 25);
     live();
-    CHECK(acid_synth_knob(&s, ACID_PAGE_LAYER1, 1) == 26);
+    CHECK(acid_synth_knob(&s, ACID_PAGE_LAYER1, 1) == 27);
 }
 
 TEST(petri_knob_lists)

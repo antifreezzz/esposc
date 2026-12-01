@@ -61,7 +61,10 @@ typedef struct {
     uint32_t mod_pos_ms;  // когда пришёл последний PL_MOD_POS
     uint8_t mod_draw[PL_MOD_PAGES][PL_WAVE_POINTS]; // свои формы DRAW1..DRAW4
     uint8_t mod_draw_have;                          // бит модулятора: форма пришла
-    uint8_t mod_draw_used;                          // форму правил пользователь: user-банк WAVETABLE включён
+    uint8_t mod_draw_used;                          // форму правил пользователь
+    uint8_t wt[PL_WT_CELLS][PL_WT_POINTS];          // 2D-вейвтейбл 4x4 для типа синта DRAW
+    uint16_t wt_have;                               // бит ячейки 0..15: пришла с синта
+    uint32_t wt_rev;                                // счётчик правок вейвтейбла для перерисовки UI
     uint8_t layer_route[2];
     pl_sys_info_t sys_info;
     int have_sys_info;
@@ -105,8 +108,10 @@ int pl_model_grids_pat(pl_model_t *m, int slot, const pl_grids_pat_t *pat);
 int pl_model_layer_route(pl_model_t *m, int layer_idx, int route);
 // Своя форма модулятора: правка своей копии сразу, не дожидаясь синта. 0 - снимка ещё нет или вне границ.
 int pl_model_wave_set(pl_model_t *m, int mod, const uint8_t pt[PL_WAVE_POINTS], int used);
-// Одна точка формы: правка пользователя, включает user-банк. 0 - снимка нет или вне границ.
+// Одна точка формы: правка пользователя. 0 - снимка нет или вне границ.
 int pl_model_wave_point(pl_model_t *m, int mod, int idx, int v);
+// Ячейка 2D-вейвтейбла DRAW (0..15): правка своей копии сразу. 0 - снимка нет или вне границ.
+int pl_model_wt_set(pl_model_t *m, int cell, const uint8_t pt[PL_WT_POINTS]);
 
 
 int pl_model_seq_lock_value(const pl_model_t *m, int synth, int pat, int step, int enc);

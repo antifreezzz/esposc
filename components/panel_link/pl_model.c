@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "pl_wave.h"
+#include "pl_wt.h"
 
 #include "pl_labels.h"
 #include "pl_mix.h"
@@ -31,6 +32,7 @@ void pl_model_init(pl_model_t *m)
     m->layer_route[0] = 0;
     m->layer_route[1] = 1;
     pl_wave_init(m->mod_draw); // до снимка - пресеты, настоящие формы придут с синта
+    pl_wt_init(m->wt);         // до снимка - 4 угла SIN/TRI/SAW/SQR и билинейная сетка
 }
 
 static int is_user(int page)
@@ -210,6 +212,14 @@ void pl_model_apply(pl_model_t *m, uint8_t type, const uint8_t *payload, size_t 
                 m->mod_draw_used = 1;
             }
         }
+    } else if (type == PL_WT && len == sizeof(pl_wt_frame_t)) {
+        pl_wt_frame_t f;
+        memcpy(&f, payload, sizeof f);
+        if (f.cell < PL_WT_CELLS) {
+            memcpy(m->wt[f.cell], f.pt, PL_WT_POINTS);
+            m->wt_have |= (uint16_t)(1u << f.cell);
+            m->wt_rev++;
+        }
     } else if (type == PL_SCENE_STATE && len == sizeof(pl_scene_state_t)) {
         memcpy(&m->scene, payload, sizeof m->scene);
         m->scene_data_have &= m->scene.used;
@@ -322,8 +332,7 @@ void pl_model_apply(pl_model_t *m, uint8_t type, const uint8_t *payload, size_t 
     } else if (type == PL_SYS_INFO && len == sizeof(pl_sys_info_t)) {
         memcpy(&m->sys_info, payload, sizeof m->sys_info);
         m->sys_info.ver[PL_VER_LEN - 1] = '\0';
-        m->have_sys_info = 1;
-    } else {
+        m->have_sys_info = 1; else {
         return;
     }
     m->last_rx_ms = ms;
@@ -610,6 +619,17 @@ int pl_model_wave_point(pl_model_t *m, int mod, int idx, int v)
     m->mod_draw[mod][idx] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
     m->mod_draw_have |= (uint8_t)(1u << mod);
     m->mod_draw_used = 1;
+    return 1;
+}
+
+int pl_model_wt_set(pl_model_t *m, int cell, const uint8_t pt[PL_WT_POINTS])
+{
+    if (!m->have || cell < 0 || cell >= PL_WT_CELLS || !pt) {
+        return 0;
+    }
+    memcpy(m->wt[cell], pt, PL_WT_POINTS);
+    m->wt_have |= (uint16_t)(1u << cell);
+    m->wt_rev++;
     return 1;
 }
 

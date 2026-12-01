@@ -16,10 +16,10 @@ int pl_mix_is(int page)
     return (page >= PL_PAGE_MIX_DRUMS && page <= PL_PAGE_MIX_V2) || page == PL_PAGE_MIX_V3 || page == PL_PAGE_MIX_V4;
 }
 
-// Энкодер TRANS по типу: 303 - E10, Plaits - E9, у чашки и выключенного слоя нет (0).
+// Энкодер TRANS по типу: 303 - E10, Plaits и DRAW - E9, у чашки и выключенного слоя нет (0).
 static int trans_enc(int type)
 {
-    return type == 0 ? 9 : type >= 1 && type < PL_TYPE_PETRI ? 8 : 0;
+    return type == 0 ? 9 : type >= 1 && type != PL_TYPE_PETRI && type != PL_LAYER_OFF ? 8 : 0;
 }
 
 static const uint8_t DRUMS[PL_KNOBS][2] = {

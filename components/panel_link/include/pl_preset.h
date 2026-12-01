@@ -54,16 +54,18 @@ typedef struct {
     uint8_t mod_draw[PL_WAVE_SLOTS][PL_WAVE_POINTS]; // свои формы MOD1..4
     uint8_t mod_draw_used;                           // форму правил пользователь
     pl_dseq_dump_t dseq;
+    uint8_t wt[PL_WT_CELLS][PL_WT_POINTS];           // 2D-вейвтейбл 4x4 (DRAW)
     uint32_t crc32;
 } pl_proj_blob_t;
 
 int pl_proj_capture(pl_proj_blob_t *out, const pl_model_t *m);
 int pl_proj_valid(const pl_proj_blob_t *b);
-// Проект в нынешнем формате; PJ1\x01 и PJ1\x02 поднимаются на месте до PJ1\x03 (dseq и формы MOD - пустые). 1 - годен.
+// Проект в нынешнем формате; PJ1\x01..PJ1\x03 поднимаются на месте до PJ1\x04. 1 - годен.
 int pl_proj_unpack(pl_proj_blob_t *b);
-// Где у прежних PJ1\x01 и PJ1\x02 лежал crc32: v1 кончается там, где начинается dseq, v2 - где mod_draw.
+// Где у прежних PJ1\x01..PJ1\x03 лежал crc32.
 #define PL_PROJ_V1_CRC_OFF (((offsetof(pl_proj_blob_t, mod_draw) + 3u) / 4u) * 4u)
 #define PL_PROJ_V2_CRC_OFF (((offsetof(pl_proj_blob_t, mod_draw) + sizeof(pl_dseq_dump_t) + 3u) / 4u) * 4u)
+#define PL_PROJ_V3_CRC_OFF (((offsetof(pl_proj_blob_t, wt) + 3u) / 4u) * 4u)
 int pl_proj_apply_model(pl_model_t *m, const pl_proj_blob_t *b);
 void pl_proj_init_model(pl_model_t *m);
 

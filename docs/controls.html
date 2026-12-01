@@ -312,8 +312,9 @@ const PAGES = [
   { id: "m3", name: "MOD 3", q: "на 21, экран M3", bsp: 21, c: C.mod, knobs: KMOD },
   { id: "m4", name: "MOD 4", q: "на 22, экран M4", bsp: 22, c: C.mod, knobs: KMOD },
 ];
-const OFF = 26; // тип слоя «выкл»
+const OFF = 27; // тип слоя «выкл»
 const PETRI = 25; // тип «чашка Петри»
+const DRAW = 26; // тип «2D-вейвтейбл DRAW 4x4»
 
 // Перегруз синта: энкодеры 14-16, у 303 и Plaits одни.
 const KDRIVE = [
@@ -365,12 +366,22 @@ const KPETRI = [
 
 const sel = { page: 6, type: { s1: 0, s2: 11, l1: OFF, l2: OFF } };
 
-function typeName(t) { return t === 0 ? "303" : t === OFF ? "выкл" : t === PETRI ? "Чашка Петри" : MODELS[t - 1][0]; }
+function typeName(t) { return t === 0 ? "303" : t === OFF ? "выкл" : t === PETRI ? "Чашка Петри" : t === DRAW ? "DRAW" : MODELS[t - 1][0]; }
+
+// DRAW: 2D-вейвтейбл 4x4 (16 волн) + гладкий wavefolder в реальном времени.
+const KDRAW = [
+  ["Fold", "0 чистая волна, 127 глубокий wavefolder (HARMONICS)"], ["Wave X", "морфинг по оси X сетки 4x4 (TIMBRE)"],
+  ["Wave Y", "морфинг по оси Y сетки 4x4 (MORPH)"],
+  ["Decay", "хвост после отпускания"], ["LPG colour", "от фильтра к чистой громкости"],
+  ["Glide", "время слайда; тап на панели - подэкран PITCH (слайд лесенкой, строй)"], ["Transpose", "64 без сдвига, 52..76 = -12..+12"],
+  ["X env", "огибающая ноты → Wave X, центр 0"], ["Y env", "огибающая ноты → Wave Y, центр 0"],
+  ["Pitch env", "огибающая ноты → высота, центр 0"], ["Accent", "насколько обычная нота тише"], ...KDRIVE ];
 
 function synthKnobs(t) {
   if (t === OFF) return [];
   if (t === 0) return K303;
   if (t === PETRI) return KPETRI;
+  if (t === DRAW) return KDRAW;
   const m = MODELS[t - 1];
   return [
     ["Harmonics", m[1]], ["Timbre", m[2]], ["Morph", m[3]],
@@ -427,7 +438,7 @@ function render() {
   const cur = sel.type[p.id];
   const models = document.getElementById("models");
   models.innerHTML = "";
-  for (let t = 0; t <= (p.layer ? OFF : PETRI); t++) {
+  for (let t = 0; t <= (p.layer ? OFF : DRAW); t++) {
     if (p.layer && t === PETRI) continue; // у слоя чашки нет
     const b = document.createElement("button");
     b.className = "model" + (t === 0 ? " p303" : "");
@@ -440,6 +451,8 @@ function render() {
   const info = document.getElementById("info");
   if (cur === OFF) {
     info.innerHTML = "<b>Слой выключен</b> (после включения): не звучит и не считается. Выбери тип - слой заиграет ноты своего синта.";
+  } else if (cur === DRAW) {
+    info.innerHTML = "<b>DRAW.</b> Рисуемый 2D-вейвтейбл 4x4 (16 волн по 128 точек) с гладким wavefolder. Редактор открывается кнопкой DRAW на полосе вкладок голоса: карта 4x4 (с 3D-видом и автозаполнением FILL от 4 углов), рисование волны во времени (WAVE), 16 гармоник (SPEC) и 2D-петля Лиссажу (XY). Wave X и Wave Y плавно морфят по плоскости (с огибающими X env / Y env), Fold гнёт сигнал в реальном времени. У слоя тоже бывает.";
   } else if (cur === PETRI) {
     info.innerHTML = "<b>Чашка Петри.</b> Волна - один оборот орбиты по живой реакции Грея-Скотта на экране панели; колония растёт и ползёт, жители едят, сеют и крутят её, вместе с ними меняются тембр и фильтр. До 4 нот разом, фильтр общий. Без панели играет записанные таблицы чашки. Колония и жители - страница 18 и экран PETRI.";
   } else if (cur === 0) {

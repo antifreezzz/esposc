@@ -27,7 +27,8 @@
 static const char *TAG = "panel";
 
 _Static_assert(ACID_PAGE_PETRI == PL_PAGE_PETRI && ACID_BSP_PETRI == 18 && ACID_TYPE_PETRI == PL_TYPE_PETRI &&
-                   ACID_LAYER_OFF == PL_LAYER_OFF && ACID_PETRI_TABLE == PL_PETRI_POINTS,
+                   ACID_TYPE_DRAW == PL_TYPE_DRAW && ACID_LAYER_OFF == PL_LAYER_OFF &&
+                   ACID_PETRI_TABLE == PL_PETRI_POINTS,
                "petri numbers shared by synth and panel (pl_proto.h, pl_page_bsp)");
 _Static_assert(ACID_PAGES == PL_PAGES && ACID_PAGE_GRIDS == PL_PAGE_GRIDS && ACID_USER_FIRST == PL_USER_FIRST &&
                    ACID_PAGE_REVERB == PL_PAGE_REVERB && ACID_REVERB_KNOBS == PL_REVERB_KNOBS &&
@@ -80,9 +81,10 @@ typedef struct {
 } dseq_frame_t;
 
 static QueueHandle_t s_set_q, s_knob_q, s_page_q, s_edit_q, s_mod_edit_q, s_scene_q, s_petri_q, s_seq_q, s_grids_q;
-static QueueHandle_t s_dseq_q, s_dseq_pat_q, s_wave_q;
+static QueueHandle_t s_dseq_q, s_dseq_pat_q, s_wave_q, s_wt_q;
 static const pl_grids_pat_t *s_gpat;
 static const acid_draw_t *s_draw;
+static const acid_wt_t *s_wt;
 static const acid_seq_t *s_seq;
 static const acid_dseq_t *s_dseq;
 static const acid_mod_t *s_mod;
@@ -191,6 +193,16 @@ void panel_uart_use_draw(const acid_draw_t *d)
 int panel_uart_receive_wave(pl_wave_frame_t *out)
 {
     return s_wave_q && xQueueReceive(s_wave_q, out, 0) == pdTRUE;
+}
+
+void panel_uart_use_wt(const acid_wt_t *w)
+{
+    s_wt = w;
+}
+
+int panel_uart_receive_wt(pl_wt_frame_t *out)
+{
+    return s_wt_q && xQueueReceive(s_wt_q, out, 0) == pdTRUE;
 }
 
 int panel_uart_receive_grids(uint8_t *type, uint8_t p[PANEL_GRIDS_MAX])
@@ -523,6 +535,10 @@ static void link_task(void *arg)
                     pl_wave_frame_t w;
                     memcpy(&w, p, sizeof w);
                     xQueueSend(s_wave_q, &w, 0);
+                } else if (type == PL_WT && len == sizeof(pl_wt_frame_t)) {
+                    pl_wt_frame_t wt;
+                    memcpy(&wt, p, sizeof wt);
+                    xQueueSend(s_wt_q, &wt, 0);
                 } else if (type == PL_HELLO) {
                     seq_frame_t hf = {.type = PL_SEQ_HOLD, .p = {0xFF, 0, 0}};
                     xQueueSend(s_seq_q, &hf, 0);
@@ -602,6 +618,11 @@ static void link_task(void *arg)
                 pl_wave_frame_t fr = {.slot = (uint8_t)k, .used = (uint8_t)(s_draw->used ? 1 : 0)};
                 memcpy(fr.pt, s_draw->pt[k], PL_WAVE_POINTS);
                 send(PL_WAVE, &fr, sizeof fr);
+            }
+            for (int k = 0; s_wt && k < ACID_WT_CELLS; k++) {
+                pl_wt_frame_t fr = {.cell = (uint8_t)k};
+                memcpy(fr.pt, s_wt->pt[k], PL_WT_POINTS);
+                send(PL_WT, &fr, sizeof fr);
             }
         }
         if (s_chunk_synth >= 0) {
@@ -819,13 +840,15 @@ esp_err_t panel_uart_start(const acid_synth_t *s, const acid_link_t *l, const ac
     s_seq_q = xQueueCreate(32, sizeof(seq_frame_t)); // рисование пальцем: шаг за шагом, кадр на шаг
     s_grids_q = xQueueCreate(8, sizeof(grids_frame_t)); // тапы по клеткам редактора и целые рисунки
     s_wave_q = xQueueCreate(4, sizeof(pl_wave_frame_t)); // рисование формы: последняя на модулятор
+    s_wt_q = xQueueCreate(16, sizeof(pl_wt_frame_t));    // 2D-вейвтейбл DRAW: до всех 16 ячеек за раз (FILL)
     s_seq_chunk_q = xQueueCreate(8, sizeof(pl_seq_chunk_t));
     s_scene_data_q = xQueueCreate(8, sizeof(pl_scene_data_t));
     s_proj_ctl_q = xQueueCreate(4, 1);
     s_dseq_q = xQueueCreate(32, sizeof(dseq_frame_t));
     s_dseq_pat_q = xQueueCreate(8, sizeof(pl_dseq_pat_drum_t));
     if (!s_set_q || !s_knob_q || !s_page_q || !s_edit_q || !s_mod_edit_q || !s_scene_q || !s_petri_q || !s_seq_q ||
-        !s_grids_q || !s_wave_q || !s_seq_chunk_q || !s_scene_data_q || !s_proj_ctl_q || !s_dseq_q || !s_dseq_pat_q) {
+        !s_grids_q || !s_wave_q || !s_wt_q || !s_seq_chunk_q || !s_scene_data_q || !s_proj_ctl_q || !s_dseq_q ||
+        !s_dseq_pat_q) {
         return ESP_ERR_NO_MEM;
     }
     // Ниже slot1 и USB: связь с экраном подождёт, звук нет.

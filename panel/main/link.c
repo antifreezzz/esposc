@@ -254,6 +254,13 @@ void link_wave(int mod, const uint8_t pt[PL_WAVE_POINTS], int used)
     send(PL_WAVE, &f, sizeof f);
 }
 
+void link_wt(int cell, const uint8_t pt[PL_WT_POINTS])
+{
+    pl_wt_frame_t f = {.cell = (uint8_t)cell};
+    memcpy(f.pt, pt, PL_WT_POINTS);
+    send(PL_WT, &f, sizeof f);
+}
+
 void link_grids_pat(int slot, const pl_grids_pat_t *pat)
 {
     pl_grids_pat_frame_t fr = {.slot = (uint8_t)slot, .pat = *pat};
@@ -278,6 +285,7 @@ void link_proj_ctl(int op)
     uint8_t b = (uint8_t)op;
     send(PL_PROJ_CTL, &b, 1);
 }
+
 
 
 void link_seq_copy(int synth, int pat, int src_page, int dst_page)

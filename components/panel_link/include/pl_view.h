@@ -26,6 +26,8 @@ uint32_t pl_view_page_color(int page);
 int pl_view_target(const pl_model_t *m, int page, int enc, int i, int *tenc);
 // На странице есть кнопка перехода к экрану чашки: страница её ручек или синт с типом PETRI.
 int pl_view_dish(const pl_model_t *m, int page);
+// На странице есть кнопка редактора 2D-вейвтейбла DRAW: голос V1..V4 с типом DRAW.
+int pl_view_draw(const pl_model_t *m, int page);
 // Слот вкладки MIX инструмента (PL_PAGE_MIX_*): его цель на штатной странице по типам синта и слоя из модели.
 // 1 - цель есть; 0 - страница не MIX или слот пуст. Правки слота слать в цель.
 int pl_view_mix(const pl_model_t *m, int page, int enc, int *tpage, int *tenc);

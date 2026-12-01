@@ -93,6 +93,7 @@ static int payload_len(uint8_t type)
     case PL_OTA_ENTER: return PL_OTA_MAGIC_LEN;
     case PL_LOG: return PL_LOG_CHUNK;
     case PL_WAVE: return (int)sizeof(pl_wave_frame_t);
+    case PL_WT: return (int)sizeof(pl_wt_frame_t);
     default: return -1;
     }
 }

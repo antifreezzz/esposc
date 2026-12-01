@@ -8,12 +8,26 @@
 #include "pl_ota.h"
 #include "pl_pick.h"
 #include "pl_wave.h"
+#include "pl_wt.h"
 
 static const uint8_t PT_MAGIC[4] = {'P', 'T', '1', 1};
-static const uint8_t PJ_MAGIC[4] = {'P', 'J', '1', 3};
+static const uint8_t PJ_MAGIC[4] = {'P', 'J', '1', 4};
+static const uint8_t PJ_MAGIC_V3[4] = {'P', 'J', '1', 3};
 static const uint8_t PJ_MAGIC_V2[4] = {'P', 'J', '1', 2};
 static const uint8_t PJ_MAGIC_V1[4] = {'P', 'J', '1', 1};
+static const uint8_t LAYER_OFF_OLD = 26; // до типа DRAW «выкл» слоя был 26, теперь 27 (PL_LAYER_OFF)
 static const uint8_t KT_MAGIC[4] = {'K', 'T', '1', 1};
+
+// Старые проекты писали «выкл» слоя как 26: без перевода слой включился бы типом DRAW.
+static void layer_off_fix(uint8_t raw[PL_PAGES][PL_KNOBS])
+{
+    for (int k = 0; k < 2; k++) {
+        uint8_t *t = &raw[PL_PAGE_LAYER1 + k][1];
+        if (*t == LAYER_OFF_OLD) {
+            *t = PL_LAYER_OFF;
+        }
+    }
+}
 
 // Прежний проект без секвенсера ударки: те же поля до crc32 подряд.
 typedef struct {
@@ -80,6 +94,7 @@ enum {
     SYNC_MOD,
     SYNC_GRIDS,
     SYNC_WAVE,
+    SYNC_WT,
     SYNC_SEQ_META,
     SYNC_SEQ_CHUNK,
     SYNC_SEQ_LOCK,
@@ -235,6 +250,7 @@ int pl_proj_capture(pl_proj_blob_t *out, const pl_model_t *m)
     memcpy(out->scene_knob, m->scene_knob, sizeof out->scene_knob);
     memcpy(out->scene_user0, m->scene_user0, sizeof out->scene_user0);
     copy_dseq_dump(&out->dseq, &m->dseq);
+    memcpy(out->wt, m->wt, sizeof out->wt);
     out->crc32 = pl_crc32(out, offsetof(pl_proj_blob_t, crc32));
     return 1;
 }
@@ -257,6 +273,18 @@ int pl_proj_unpack(pl_proj_blob_t *b)
     }
     int v2 = memcmp(b->magic, PJ_MAGIC_V2, sizeof PJ_MAGIC_V2) == 0;
     int v1 = memcmp(b->magic, PJ_MAGIC_V1, sizeof PJ_MAGIC_V1) == 0;
+    if (memcmp(b->magic, PJ_MAGIC_V3, sizeof PJ_MAGIC_V3) == 0) { // без wt и с «выкл» слоя 26
+        uint32_t v3_crc;
+        memcpy(&v3_crc, (const uint8_t *)b + PL_PROJ_V3_CRC_OFF, sizeof v3_crc);
+        if (b->used != 1 || b->mod_draw_used > 1 || pl_crc32(b, PL_PROJ_V3_CRC_OFF) != v3_crc) {
+            return 0;
+        }
+        pl_wt_init(b->wt);
+        layer_off_fix(b->raw);
+        memcpy(b->magic, PJ_MAGIC, sizeof PJ_MAGIC);
+        b->crc32 = pl_crc32(b, offsetof(pl_proj_blob_t, crc32));
+        return 1;
+    }
     if (!v1 && !v2) {
         return 0;
     }
@@ -280,6 +308,8 @@ int pl_proj_unpack(pl_proj_blob_t *b)
     }
     pl_wave_init(b->mod_draw); // у прежних проектов своих форм не было: пресеты, user-банк выключен
     b->mod_draw_used = 0;
+    pl_wt_init(b->wt);
+    layer_off_fix(b->raw);
     memcpy(b->magic, PJ_MAGIC, sizeof PJ_MAGIC);
     b->crc32 = pl_crc32(b, offsetof(pl_proj_blob_t, crc32));
     return 1;
@@ -312,6 +342,8 @@ void pl_proj_init_model(pl_model_t *m)
     m->mod_have = (1 << PL_MOD_PAGES) - 1;
     m->mod_draw_have = (1 << PL_WAVE_SLOTS) - 1;
     m->mod_draw_used = 0;
+    m->wt_have = (uint16_t)((1u << PL_WT_CELLS) - 1u);
+    m->wt_rev++;
     m->seq_have = (1 << PL_SEQ_SYNTHS) - 1;
     m->dseq_have = 1;
     m->gpat_have = (1 << PL_GRIDS_USER) - 1;
@@ -361,6 +393,9 @@ int pl_proj_apply_model(pl_model_t *m, const pl_proj_blob_t *b)
     memcpy(m->mod_t, b->mod_t, sizeof b->mod_t);
     memcpy(m->mod_draw, b->mod_draw, sizeof b->mod_draw);
     m->mod_draw_used = b->mod_draw_used ? 1 : 0;
+    memcpy(m->wt, b->wt, sizeof b->wt);
+    m->wt_have = (uint16_t)((1u << PL_WT_CELLS) - 1u);
+    m->wt_rev++;
     memcpy(m->gpat, b->gpat, sizeof b->gpat);
     uint8_t bpm = (b->bpm >= 60 && b->bpm <= 200) ? b->bpm : 120;
     for (int s = 0; s < PL_SEQ_SYNTHS; s++) {
@@ -801,7 +836,15 @@ int pl_proj_sync_step(pl_proj_sync_t *s, pl_proj_emit_fn emit, void *ctx)
             memcpy(fr.pt, s->blob->mod_draw[s->i], PL_WAVE_POINTS);
             emit(PL_WAVE, &fr, sizeof fr, ctx);
             sent++;
-            if (++s->i >= PL_WAVE_SLOTS) { s->stage = SYNC_SEQ_META; s->i = s->j = s->k = s->sub = 0; }
+            if (++s->i >= PL_WAVE_SLOTS) { s->stage = SYNC_WT; s->i = 0; }
+            break;
+        }
+        case SYNC_WT: {
+            pl_wt_frame_t fr = {.cell = (uint8_t)s->i};
+            memcpy(fr.pt, s->blob->wt[s->i], PL_WT_POINTS);
+            emit(PL_WT, &fr, sizeof fr, ctx);
+            sent++;
+            if (++s->i >= PL_WT_CELLS) { s->stage = SYNC_SEQ_META; s->i = s->j = s->k = s->sub = 0; }
             break;
         }
         case SYNC_SEQ_META:  sent += step_seq_meta(s, emit, ctx); break;

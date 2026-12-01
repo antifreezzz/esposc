@@ -681,7 +681,7 @@ TEST(test_proj_v1_upgrade)
 
     pl_proj_blob_t *b = (pl_proj_blob_t *)buf;
     CHECK(pl_proj_unpack(b));
-    CHECK(memcmp(b->magic, "PJ1\x03", 4) == 0);
+    CHECK(memcmp(b->magic, "PJ1\x04", 4) == 0);
     CHECK(b->raw[0][1] == 111 && b->raw[PL_PAGE_SYNTH1][2] == 73 && b->reverb[2] == 91);
     CHECK(b->dseq.len[0] == 16 && b->dseq.run == 0 && b->dseq.edit == 0);
     CHECK(b->dseq.cell[0][0] == PL_SEQ_EMPTY && b->dseq.rep[0] == 1);
@@ -716,7 +716,7 @@ TEST(test_proj_v2_upgrade)
 
     pl_proj_blob_t *b = (pl_proj_blob_t *)buf;
     CHECK(pl_proj_unpack(b));
-    CHECK(memcmp(b->magic, "PJ1\x03", 4) == 0);
+    CHECK(memcmp(b->magic, "PJ1\x04", 4) == 0);
     CHECK(b->raw[0][1] == 111);
     CHECK(b->dseq.len[2] == 20 && b->dseq.pat[2][1][3] == pl_dseq_make_step(PL_DSEQ_HIT, 1, 0));
     CHECK(b->mod_draw_used == 0 && b->mod_draw[0][32] == 228);

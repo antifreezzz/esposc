@@ -1,5 +1,6 @@
 #pragma once
 #include "acid_draw.h"
+#include "acid_wt.h"
 #include "acid_dseq.h"
 #include "acid_link.h"
 #include "acid_scene.h"
@@ -26,6 +27,10 @@ void panel_uart_use_grids(const pl_grids_pat_t *user);
 void panel_uart_use_draw(const acid_draw_t *d);
 // Кадр формы с панели (PL_WAVE): 1 если есть (без ожидания).
 int panel_uart_receive_wave(pl_wave_frame_t *out);
+// 2D-вейвтейбл DRAW для кадров PL_WT после PL_HELLO; звать до panel_uart_start.
+void panel_uart_use_wt(const acid_wt_t *w);
+// Кадр ячейки 2D-вейвтейбла с панели (PL_WT): 1 если есть (без ожидания).
+int panel_uart_receive_wt(pl_wt_frame_t *out);
 // Кадр своих рисунков с панели (PL_GRIDS_PAT, PL_GRIDS_CELL): 1 если есть (без ожидания), нагрузка в p.
 #define PANEL_GRIDS_MAX sizeof(pl_grids_pat_frame_t)
 int panel_uart_receive_grids(uint8_t *type, uint8_t p[PANEL_GRIDS_MAX]);

@@ -91,6 +91,7 @@ static struct {
     int drawn_drum;         // нарисованный выбор в полосе барабанов
     int drum_layout;        // раскладка карточек: 0 - обычная, 1+drum - SOUND, -1 - ещё не раскладывали
     int dish;               // 1 - на странице с чашкой открыт экран чашки вместо карточек
+    int draw_view;          // 1 - на голосе с типом DRAW открыт редактор 2D-вейвтейбла вместо карточек
     int drums_grids_view;   // DRUMS/SEQ: 0 - шаги секвенсера ударки, 1 - экран Grids (генератор)
     int overlay;            // OVL_* поверх экрана
     int sub;                // страница подэкрана OVL_SUB: PL_PAGE_REVERB, PL_PAGE_PITCH
@@ -322,24 +323,27 @@ static int tab_actions(const pl_model_t *m, const char *acts[3], int on[3])
         (t->kind == PL_TAB_SEQ || t->page == PL_PAGE_MIX_V3 || t->page == PL_PAGE_MIX_V4)) {
         acts[n] = "ROUTE", on[n] = 0;
         n++;
-    } else if (u.dish) {
+    } else if (u.dish || u.draw_view) {
         acts[n] = "KNOBS", on[n] = 0;
         return 1;
     } else if (t->kind == PL_TAB_PAGE && m && pl_view_dish(m, u.page)) {
         acts[n] = "DISH", on[n] = 0;
         n++;
+    } else if (t->kind == PL_TAB_PAGE && m && pl_view_draw(m, u.page)) {
+        acts[n] = "DRAW", on[n] = 0;
+        n++;
     }
-    if (!u.dish && u.group >= PL_GRP_V1 && u.group <= PL_GRP_V4 && t->kind == PL_TAB_PAGE) {
+    if (!u.dish && !u.draw_view && u.group >= PL_GRP_V1 && u.group <= PL_GRP_V4 && t->kind == PL_TAB_PAGE) {
         acts[n] = "PATCH", on[n] = 0;
         n++;
     }
-    if (!u.dish && u.group == PL_GRP_DRUMS &&
+    if (!u.dish && !u.draw_view && u.group == PL_GRP_DRUMS &&
         (drum_tab() == DRTAB_SOUND || drum_tab() == DRTAB_MIX)) {
         acts[n] = "KIT";
         on[n] = 0;
         n++;
     }
-    if (!u.dish && ((u.group >= PL_GRP_V1 && u.group <= PL_GRP_V4 && t->kind == PL_TAB_PAGE) ||
+    if (!u.dish && !u.draw_view && ((u.group >= PL_GRP_V1 && u.group <= PL_GRP_V4 && t->kind == PL_TAB_PAGE) ||
                     (u.group == PL_GRP_FX && t->page == 8) ||
                     (u.group == PL_GRP_DRUMS && drum_tab() == DRTAB_SOUND && t->kind == PL_TAB_PAGE))) {
         acts[n] = "+MOD", on[n] = u.mod_arm;
@@ -1720,6 +1724,7 @@ static void build(void)
     us_build(scr);
     ud_build(scr);
     up_build(scr);
+    udw_build(scr);
     upf_build(scr);
 
     // Полоса из восьми барабанов под вкладками: поверх сетки карточек и экрана Grids,
@@ -2079,6 +2084,7 @@ static void select_tab(pl_model_t *m, int group, int tab, uint32_t ms, int from_
     u.overlay = OVL_NONE;
     u.ed.state = PL_EDIT_OFF;
     u.dish = 0;
+    u.draw_view = 0;
     u.mod_arm = 0;
     u.flash_cell = -1;
     u.group = group;
@@ -2919,8 +2925,12 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
                         u.dish = 1;
                         link_page(PL_PAGE_PETRI);
                         pl_model_page_sent(m, ms);
+                    } else if (!strcmp(acts[a], "DRAW")) {
+                        release_all(m);
+                        u.draw_view = 1;
                     } else if (!strcmp(acts[a], "KNOBS")) {
                         u.dish = 0;
+                        u.draw_view = 0;
                         link_page(u.page);
                         pl_model_page_sent(m, ms);
                     }
@@ -2941,6 +2951,8 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
             const pl_tab_t *t = cur_tab();
             if (u.dish) {
                 up_input(down, x, y, x0, y0);
+            } else if (u.draw_view) {
+                udw_input(m, down, x, y, x0, y0, tap, ms);
             } else if (t && t->kind == PL_TAB_GRIDS) {
                 if (u.drums_grids_view) {
                     ug_input(m, down, x, y, x0, y0, ms);
@@ -3036,8 +3048,8 @@ static void check_bars_redraw(const pl_model_t *m, uint32_t ms)
             am |= 1 << i;
         }
     }
-    int tkey = u.group | u.tab[u.group] << 4 | u.mod << 8 | u.dish << 12 | n_acts << 14 | am << 16 | u.drum << 20 |
-               (u.drums_grids_view << 24);
+    int tkey = u.group | u.tab[u.group] << 4 | u.mod << 8 | u.dish << 12 | u.draw_view << 13 | n_acts << 14 | am << 16 |
+               u.drum << 20 | (u.drums_grids_view << 24) | ((m && pl_view_draw(m, u.page)) << 25);
     if (tkey != u.drawn_tabs) {
         u.drawn_tabs = tkey;
         lv_obj_invalidate(u.tabs);
@@ -3222,13 +3234,17 @@ void ui_step2(pl_model_t *m, int n_touch, int x1, int y1, int x2, int y2, uint32
     const pl_tab_t *t = cur_tab();
     int show_tabs = !ovl && pl_ia_tabs(u.group) > 0;
     int show_perf = !ovl && u.group == PL_GRP_PERF;
+    if (u.draw_view && !pl_view_draw(m, u.page)) {
+        u.draw_view = 0;
+    }
     int show_dish = !ovl && u.group != PL_GRP_PERF && u.dish;
-    int show_grids = !ovl && !u.dish && t && t->kind == PL_TAB_GRIDS && u.drums_grids_view;
-    int show_dseq = !ovl && !u.dish && t && t->kind == PL_TAB_GRIDS && !u.drums_grids_view;
-    int show_seq = !ovl && !u.dish && t && t->kind == PL_TAB_SEQ;
-    int show_xy = !ovl && !u.dish && xy_on();
+    int show_draw = !ovl && u.group != PL_GRP_PERF && !u.dish && u.draw_view;
+    int show_grids = !ovl && !u.dish && !u.draw_view && t && t->kind == PL_TAB_GRIDS && u.drums_grids_view;
+    int show_dseq = !ovl && !u.dish && !u.draw_view && t && t->kind == PL_TAB_GRIDS && !u.drums_grids_view;
+    int show_seq = !ovl && !u.dish && !u.draw_view && t && t->kind == PL_TAB_SEQ;
+    int show_xy = !ovl && !u.dish && !u.draw_view && xy_on();
     int show_grid = edit_grid || reverb_grid ||
-                    (!ovl && !u.dish && t &&
+                    (!ovl && !u.dish && !u.draw_view && t &&
                      (t->kind == PL_TAB_PAGE || t->kind == PL_TAB_MOD || (t->kind == PL_TAB_USER && !show_xy)));
     int show_mod = show_grid && !ovl && is_mod(u.page);
     int gp = -1, ge = -1;
@@ -3260,6 +3276,7 @@ void ui_step2(pl_model_t *m, int n_touch, int x1, int y1, int x2, int y2, uint32
     ud_show(show_dseq || ud_picking());
     us_show(show_seq || us_picking());
     up_show(show_dish);
+    udw_show(show_draw);
     um_show(show_mod);
     uc_edit_draw(m, &u.ed);
 
@@ -3286,6 +3303,8 @@ void ui_step2(pl_model_t *m, int n_touch, int x1, int y1, int x2, int y2, uint32
         us_draw(m);
     } else if (show_dish) {
         up_draw(m, ms);
+    } else if (show_draw) {
+        udw_draw(m, u.page);
     }
 
     check_bars_redraw(m, ms);

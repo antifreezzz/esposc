@@ -24,8 +24,9 @@
 
 #define ACID_SPLIT_MAX 64
 #define ACID_TYPE_PETRI (1 + ACID_PLAITS_MODELS) // 25 - чашка Петри (у слоя нет)
-#define ACID_TYPES (2 + ACID_PLAITS_MODELS)      // 0 - наш 303, 1..24 - модели Plaits, 25 - чашка Петри
-#define ACID_LAYER_OFF ACID_TYPES                // тип слоя «выкл» (у синтов его нет)
+#define ACID_TYPE_DRAW (2 + ACID_PLAITS_MODELS)  // 26 - свои формы MOD1..4 (у слоя бывает)
+#define ACID_TYPES (3 + ACID_PLAITS_MODELS)      // 0 - наш 303, 1..24 - модели Plaits, 25 - чашка, 26 - DRAW
+#define ACID_LAYER_OFF ACID_TYPES                // 27 - тип слоя «выкл» (у синтов его нет)
 #define ACID_KNOBS 16
 // Страницы ручек внутри: 0-9 штатные, 10-11 слои синтов, 12 Grids, 13 чашка Петри; свои страницы - следом
 // (acid_custom.h). На BSP номера другие: свои 10-15, слои 16-17, чашка 18, у Grids номера нет - перевод только
@@ -229,13 +230,20 @@ typedef struct acid_synth {
 // Память ручек для flash: метка, типы и сырые ручки обоих синтов и слоёв, тональность, затем ручки страниц
 // без своих knob[] (микс, ударка, тарелки, перкуссия, эффекты, Grids, чашка).
 #define ACID_SAVED_PAGES 9
-#define ACID_SYNTH_BLOB_V4 (4 + 2 * ACID_SLOTS * (1 + ACID_TYPES * ACID_KNOBS) + ACID_TONAL_KNOBS) // синты, слои
+// Размер блока синтов и слоёв при t типах: номер типа + его ручки на каждый слот.
+#define ACID_SYNTH_BLOB_SLOTS(t) (4 + 2 * ACID_SLOTS * (1 + (t) * ACID_KNOBS) + ACID_TONAL_KNOBS)
+// Версии 4..11 (до DRAW): 26 типов, у слоя «выкл» = 26. Размеры этих blob - исторические.
+#define ACID_TYPES_V11 26
+#define ACID_SYNTH_BLOB_V4 ACID_SYNTH_BLOB_SLOTS(ACID_TYPES_V11)
 #define ACID_SYNTH_BLOB_V5 (ACID_SYNTH_BLOB_V4 + ACID_SAVED_PAGES * ACID_KNOBS)
 #define ACID_SYNTH_BLOB_V7 (ACID_SYNTH_BLOB_V5 + 5) // версии 6-7: пять ручек реверба, без ширины
 #define ACID_SYNTH_BLOB_V8 (ACID_SYNTH_BLOB_V5 + ACID_REVERB_KNOBS)
 #define ACID_SYNTH_BLOB_V9 (ACID_SYNTH_BLOB_V8 + 3)
 #define ACID_SYNTH_BLOB_V10 (ACID_SYNTH_BLOB_V8 + ACID_PITCH_KNOBS)
-#define ACID_SYNTH_BLOB (ACID_SYNTH_BLOB_V10 + ACID_SLOTS)
+#define ACID_SYNTH_BLOB_V11 (ACID_SYNTH_BLOB_V10 + ACID_SLOTS)
+// Версия 12: + тип DRAW (27 типов), у слоя «выкл» стало 27.
+#define ACID_SYNTH_BLOB (ACID_SYNTH_BLOB_SLOTS(ACID_TYPES) + ACID_SAVED_PAGES * ACID_KNOBS + ACID_REVERB_KNOBS + \
+                         ACID_PITCH_KNOBS + ACID_SLOTS)
 
 
 // Умолчания всех ручек, тишина до первой ноты.

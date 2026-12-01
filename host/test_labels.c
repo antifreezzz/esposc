@@ -16,7 +16,7 @@ static int empty(int page, int enc, int type)
     case 6:
     case 7: return type == 0 && enc >= 10 && enc <= 12;
     case 10:
-    case 11: return type == 26 ? enc >= 2 : type == 0 && enc >= 10 && enc <= 12; // слой: как синт, OFF (26) - пусто
+    case 11: return type == 27 ? enc >= 2 : type == 0 && enc >= 10 && enc <= 12; // слой: как синт, OFF (27) - пусто
     case 8: return enc == 14; // FX: LYR HALF убран с экрана (Auto-Eco под капотом)
     case 12: return 0; // Grids: 13 PATTERN, 14 SWING, 15 ROLL
     default: return 0;
@@ -28,7 +28,7 @@ TEST(test_labels_cover_synth)
     uint8_t raw[16] = {0};
     for (int page = 0; page < PL_PAGES; page++) {
         CHECK(pl_page_name(page) != NULL);
-        int variants = (page == 6 || page == 7) ? 26 : (page == 10 || page == 11) ? 27 : (page >= 3 && page <= 5) ? 5 : 1;
+        int variants = (page == 6 || page == 7) ? 27 : (page == 10 || page == 11) ? 28 : (page >= 3 && page <= 5) ? 5 : 1;
         for (int t = 0; t < variants; t++) {
             raw[1] = (uint8_t)t;
             CHECK(pl_knob_label(page, 0, raw) == NULL); // энкодер 1 - страница, на круге его нет
@@ -68,7 +68,9 @@ TEST(test_ranges)
     range(9, 6, 0, 0, 7);   // лад
     range(9, 7, 0, 0, 11);  // тоника
     range(9, 8, 0, 52, 76); // шаг 1
-    range(6, 1, 0, 0, 25);  // тип синта (25 - PETRI)
+    range(6, 1, 0, 0, 26);  // тип синта (25 - PETRI, 26 - DRAW, 27 - «выкл» только у слоя)
+    range(10, 1, 0, 0, 27); // тип слоя: без PETRI, с «выкл»
+    range(10, 1, 27, 0, 27);
     range(6, 7, 0, 0, 1);   // wave 303
     range(6, 9, 0, 52, 76); // transpose 303
     range(7, 8, 11, 52, 76); // transpose Plaits
@@ -264,17 +266,17 @@ TEST(test_layer_labels)
     CHECK(strcmp(pl_knob_label(10, 2, raw), "CUTOFF") == 0);
     raw[1] = 21;
     CHECK(strcmp(pl_knob_label(11, 2, raw), "HARMONICS") == 0);
-    raw[1] = 26;
+    raw[1] = 27;
     CHECK(strcmp(pl_knob_label(10, 1, raw), "TYPE") == 0);
     CHECK(pl_knob_label(10, 2, raw) == NULL);
     char buf[12];
-    CHECK(strcmp(pl_value_text(10, 1, 26, raw, buf), "OFF") == 0);
-    CHECK(strcmp(pl_value_text(6, 1, 26, raw, buf), "OFF") != 0); // у синта OFF нет
+    CHECK(strcmp(pl_value_text(10, 1, 27, raw, buf), "OFF") == 0);
+    CHECK(strcmp(pl_value_text(6, 1, 27, raw, buf), "OFF") != 0); // у синта OFF нет
     int lo, hi;
     pl_knob_range(10, 1, raw, &lo, &hi);
-    CHECK(lo == 0 && hi == 26);
+    CHECK(lo == 0 && hi == 27);
     pl_knob_range(6, 1, raw, &lo, &hi);
-    CHECK(lo == 0 && hi == 25);
+    CHECK(lo == 0 && hi == 26);
     CHECK(pl_knob_skip(10, 1, raw) == 25 && pl_knob_skip(11, 1, raw) == 25); // слой не бывает PETRI
     CHECK(pl_knob_skip(6, 1, raw) == -1 && pl_knob_skip(10, 2, raw) == -1);
     CHECK(pl_labels_depend(10) && pl_labels_depend(11));
@@ -379,11 +381,11 @@ TEST(petri_labels)
     pl_knob_range(6, 8, raw, &lo, &hi);
     CHECK(lo == 0 && hi == 3);
     pl_knob_range(6, 1, raw, &lo, &hi);
-    CHECK(hi == 25);
-    pl_knob_range(10, 1, raw, &lo, &hi);
     CHECK(hi == 26);
-    raw[1] = 26;
-    CHECK(strcmp(pl_value_text(10, 1, 26, raw, buf), "OFF") == 0);
+    pl_knob_range(10, 1, raw, &lo, &hi);
+    CHECK(hi == 27);
+    raw[1] = 27;
+    CHECK(strcmp(pl_value_text(10, 1, 27, raw, buf), "OFF") == 0);
     CHECK(pl_knob_label(10, 2, raw) == NULL);
 }
 
