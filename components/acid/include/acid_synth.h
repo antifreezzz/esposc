@@ -108,6 +108,8 @@ typedef struct {
     float decay_s;     // спад огибающей фильтра обычной ноты
     float accent_amt;  // усиление громкости акцента
     float gain;        // громкость в миксе
+    float gain_s;      // сглаженная громкость в миксе
+    float gain_coef;   // коэффициент сглаживания громкости на сэмпл
     int transpose;     // полутоны
     // Live: ноты от MIDI.
     int8_t held[8];    // удерживаемые ноты, последняя сверху
@@ -148,6 +150,7 @@ typedef struct acid_synth {
     acid_petri_t petri[ACID_SLOTS]; // голоса чашки Петри синтов 1 и 2
     float petri_depth[3];           // маршруты: пожиратели -> срез, мутаген -> резонанс, вихрь и прыжок -> огибающая
     float layer_gain[ACID_SLOTS]; // FX энкодеры 13-14
+    float layer_gain_s[ACID_SLOTS];
     int layer_half;    // FX энкодер 15 (64 и выше): внутренний режим половинной частоты (для демо)
     uint8_t auto_half[ACID_SLOTS]; // приоритетный Auto-Eco по цене моделей ядра 0
     acid_kick_t kick;
@@ -158,6 +161,7 @@ typedef struct acid_synth {
     // Микс: его крутят ручки, до этого стартовые значения.
     float kick_gain, hat_gain, clap_gain, snare_gain;
     float drive, master;
+    float mix_coef, drive_s, master_s;
     float kick_vel, hat_vel, clap_vel, snare_vel; // velocity последнего удара, 0..1
     // Звук ударки (ручки страницы 1): сеттеры голосов берут все параметры сразу.
     float kick_tune, kick_sweep, kick_pitch_s, kick_amp_s;
@@ -175,15 +179,18 @@ typedef struct acid_synth {
     int16_t *fx_mem;   // буфер дилэя, выделяется один раз (s обнулён до первого init)
     float *st_mem;     // буфер статтера, так же
     float send1, send2, send_drums; // посылы в дилэй 0..1
+    float send1_s, send2_s, send_drums_s;
     acid_reverb_t reverb;
     float *rv_mem;                  // линии ревёрба, внутренняя память
     float rv_wet, rv_send1, rv_send2, rv_send_drums;
+    float rv_wet_s, rv_send1_s, rv_send2_s, rv_send_drums_s;
     float rv_narrow;                // 0 - полная ширина wet, 0.5 - моно
     float rv_duck;                  // ступень 3: уход за 10 мс, затем DSP стоит
     uint8_t rv_raw[ACID_REVERB_KNOBS];
     uint8_t pitch_raw[ACID_PITCH_KNOBS]; // подэкран PITCH: шаг слайда синтов 1-2, строй
     float rv_prev[ACID_SPLIT_MAX];  // посыл прошлого куска для цельного рендера
     float pan_l[ACID_PANS], pan_r[ACID_PANS]; // усиления каналов по источникам
+    float pan_l_s[ACID_PANS], pan_r_s[ACID_PANS];
     int dl_time, dl_fb, dl_tone;    // сырые ручки дилэя
     acid_tonal_t tonal; // страница 9: круг транспозиций синтов по тактам
     // Тарелки (страница 2): набор сэмплов снаружи, NULL - молчат. Сырые ручки: крэш, райд.
@@ -287,6 +294,8 @@ typedef struct {
 } acid_synth_src_t;
 void acid_synth_render_side(acid_synth_t *s, acid_synth_side_t *side, size_t n);
 void acid_synth_render_src(acid_synth_t *s, acid_synth_src_t *src, size_t n);
+// Ударка отдельно от синта 1: тот же кусок, пишет kick/hat/clap/snare в src. Живёт на том ядре, где выгоднее.
+void acid_synth_render_drums(acid_synth_t *s, acid_synth_src_t *src, size_t n);
 // layer0, layer1 - слои синтов (acid_synth_render_layer), NULL - нет. rv_send принимает посыл текущего куска,
 // rv_wl/rv_wr - wet прошлого куска от acid_synth_render_reverb.
 void acid_synth_render_mix_lr(acid_synth_t *s, float *l, float *r, size_t n, const float *slot1, const float *layer0,
@@ -295,6 +304,23 @@ void acid_synth_render_mix_lr(acid_synth_t *s, float *l, float *r, size_t n, con
 void acid_synth_render_reverb(acid_synth_t *s, const float *send, float *wl, float *wr, size_t n);
 // Слой синта k отдельно, уже с громкостью (k = 0: слой синта 1 на ядре 0 рядом с синтом 2).
 void acid_synth_render_layer(acid_synth_t *s, int k, float *out, size_t n);
+
+// Раскладка работы двух ядер на кусок: ударка куска может считаться на ядре 0 (до первого барьера),
+// слой синта - на ядре 1 (после эффектов, на кусок вперёд). На звук не влияет: владелец участка
+// меняется только между кусками, барьеры те же.
+typedef struct {
+    int8_t drums_c0;  // 1 - ударка куска на ядре 0
+    int8_t layer0_c1; // 1 - слой синта 1 на ядре 1
+    int8_t layer1_c1; // 1 - слой синта 2 на ядре 1
+} acid_split_t;
+// Измеренная цена участков за кусок, мкс. Нули - участок молчит.
+typedef struct {
+    int side, rev, slot1, layer0, layer1; // что считает ядро 0
+    int ev, v1, fx, drums;                // что считает ядро 1
+} acid_split_cost_t;
+// Раскладка с наименьшим худшим ядром. При равных ценах остаётся базовая (всё на своих местах),
+// чтобы владение участками не дёргалось каждый блок.
+acid_split_t acid_split_choose(const acid_split_cost_t *c);
 float acid_synth_pitch_hz(const acid_synth_t *s);
 float acid_slot_pitch(const acid_slot_t *v); // звучащая высота голоса, log2 Гц (со ступенями слайда) // высота слота 0
 void acid_synth_set_route(acid_synth_t *s, int layer_idx, int route);

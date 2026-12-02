@@ -1,5 +1,6 @@
 #include "store.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "acid_custom.h"
@@ -10,6 +11,7 @@
 #include "acid_scene.h"
 #include "acid_seq.h"
 #include "acid_synth.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -21,6 +23,7 @@
 #define NS "acid"
 #define MAX3(a, b, c) ((a) > (b) ? ((a) > (c) ? (a) : (c)) : ((b) > (c) ? (b) : (c)))
 #define BLOB_MAX MAX3(MAX3(ACID_SYNTH_BLOB, ACID_CUSTOM_BLOB, ACID_SCENE_BLOB), MAX3(ACID_SEQ_BLOB, ACID_MOD_BLOB, PL_GRIDS_BLOB), MAX3(ACID_DSEQ_BLOB, ACID_DRAW_BLOB, ACID_WT_BLOB))
+#define ALIGN4(n) (((n) + 3u) & ~3u)
 
 static const char *TAG = "store";
 
@@ -32,32 +35,22 @@ typedef struct {
     int dirty;
 } slot_t;
 
-static uint8_t s_buf_knobs[ACID_SYNTH_BLOB];
-static uint8_t s_buf_custom[ACID_CUSTOM_BLOB];
-static uint8_t s_buf_scenes[ACID_SCENE_BLOB];
-static uint8_t s_buf_seq[ACID_SEQ_BLOB];
-static uint8_t s_buf_mod[ACID_MOD_BLOB];
-static uint8_t s_buf_mode[16];
-static uint8_t s_buf_grids[PL_GRIDS_BLOB];
-static uint8_t s_buf_dseq[ACID_DSEQ_BLOB];
-static uint8_t s_buf_draw[ACID_DRAW_BLOB];
-static uint8_t s_buf_wt[ACID_WT_BLOB];
-
-// Ключ без слота store_save молча не пишет: каждый ключ store.h - здесь.
+// Ключ без слота store_save молча не пишет: каждый ключ store.h - здесь. Буферы выделяются в PSRAM при старте.
 static slot_t s_slots[] = {
-    {.key = STORE_KNOBS, .buf = s_buf_knobs, .cap = sizeof s_buf_knobs},
-    {.key = STORE_CUSTOM, .buf = s_buf_custom, .cap = sizeof s_buf_custom},
-    {.key = STORE_SCENES, .buf = s_buf_scenes, .cap = sizeof s_buf_scenes},
-    {.key = STORE_SEQ, .buf = s_buf_seq, .cap = sizeof s_buf_seq},
-    {.key = STORE_MOD, .buf = s_buf_mod, .cap = sizeof s_buf_mod},
-    {.key = STORE_MODE, .buf = s_buf_mode, .cap = sizeof s_buf_mode},
-    {.key = STORE_GRIDS, .buf = s_buf_grids, .cap = sizeof s_buf_grids},
-    {.key = STORE_DSEQ, .buf = s_buf_dseq, .cap = sizeof s_buf_dseq},
-    {.key = STORE_DRAW, .buf = s_buf_draw, .cap = sizeof s_buf_draw},
-    {.key = STORE_WT, .buf = s_buf_wt, .cap = sizeof s_buf_wt},
+    {.key = STORE_KNOBS, .cap = ACID_SYNTH_BLOB},
+    {.key = STORE_CUSTOM, .cap = ACID_CUSTOM_BLOB},
+    {.key = STORE_SCENES, .cap = ACID_SCENE_BLOB},
+    {.key = STORE_SEQ, .cap = ACID_SEQ_BLOB},
+    {.key = STORE_MOD, .cap = ACID_MOD_BLOB},
+    {.key = STORE_MODE, .cap = 16},
+    {.key = STORE_GRIDS, .cap = PL_GRIDS_BLOB},
+    {.key = STORE_DSEQ, .cap = ACID_DSEQ_BLOB},
+    {.key = STORE_DRAW, .cap = ACID_DRAW_BLOB},
+    {.key = STORE_WT, .cap = ACID_WT_BLOB},
 };
 #define NSLOTS ((int)(sizeof s_slots / sizeof s_slots[0]))
 
+static uint8_t *s_copy;
 static TaskHandle_t s_task;
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 
@@ -94,7 +87,6 @@ static void write_one(const char *key, const uint8_t *buf, size_t len)
 static void store_task(void *arg)
 {
     (void)arg;
-    static uint8_t copy[BLOB_MAX];
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         for (int i = 0; i < NSLOTS; i++) {
@@ -102,12 +94,12 @@ static void store_task(void *arg)
             int dirty = s_slots[i].dirty;
             size_t len = s_slots[i].len;
             if (dirty) {
-                memcpy(copy, s_slots[i].buf, len);
+                memcpy(s_copy, s_slots[i].buf, len);
                 s_slots[i].dirty = 0;
             }
             taskEXIT_CRITICAL(&s_lock);
             if (dirty) {
-                write_one(s_slots[i].key, copy, len);
+                write_one(s_slots[i].key, s_copy, len);
             }
         }
     }
@@ -122,6 +114,25 @@ esp_err_t store_start(void)
     }
     if (err != ESP_OK) {
         return err;
+    }
+    // Холодные буферы NVS переносим в PSRAM, освобождая внутреннюю DRAM для кэша и горячих таблиц.
+    size_t total = ALIGN4(BLOB_MAX);
+    for (int i = 0; i < NSLOTS; i++) {
+        total += ALIGN4(s_slots[i].cap);
+    }
+    uint8_t *slab = heap_caps_malloc(total, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!slab) {
+        slab = malloc(total);
+    }
+    if (!slab) {
+        return ESP_ERR_NO_MEM;
+    }
+    size_t off = 0;
+    s_copy = slab;
+    off += ALIGN4(BLOB_MAX);
+    for (int i = 0; i < NSLOTS; i++) {
+        s_slots[i].buf = slab + off;
+        off += ALIGN4(s_slots[i].cap);
     }
     xTaskCreatePinnedToCore(store_task, "store", 3072, NULL, 1, &s_task, 0);
     return ESP_OK;
@@ -142,7 +153,7 @@ size_t store_load(const char *key, void *buf, size_t cap)
 void store_save(const char *key, const void *buf, size_t len)
 {
     slot_t *sl = slot_of(key);
-    if (!sl || len > sl->cap) {
+    if (!sl || !sl->buf || !s_copy || len > sl->cap) {
         return;
     }
     taskENTER_CRITICAL(&s_lock);

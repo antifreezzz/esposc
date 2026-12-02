@@ -11,9 +11,12 @@ typedef struct {
     float sr;
     int drive, tone, howl;  // ручки 0..127; drive 0 - выключен
     float pre, post;        // усиление первой и второй ступени
+    float pre_s, post_s;    // сглаженные усиления первой и второй ступени
     float harm;             // гармоника ноты для полосового
-    float howl_g;           // обратная связь
-    float makeup;
+    float howl_g, howl_s;   // обратная связь и её сглаженное значение
+    float makeup, makeup_s; // компенсация громкости и её сглаженное значение
+    float smooth;           // коэффициент сглаживания параметров на сэмпл
+    float wet, wet_step;    // плавный вход/выход при включении и выключении перегруза
     acid_svf_t xover, sub_lp, post_hp; // раздел саба Линквица-Райли: ФНЧ+ФНЧ на саб, ФВЧ до и после перегруза
     acid_svf_t bp;          // полосовой тона, коэффициент bp.g
     float sub_d[ACID_DRIVE_OS_HIST]; // задержка саба под оверсемплинг
@@ -39,7 +42,7 @@ void acid_drive_set_rate(acid_drive_t *d, float sr);
 void acid_drive_set(acid_drive_t *d, int drive, int tone, int howl);
 static inline int acid_drive_on(const acid_drive_t *d)
 {
-    return d->drive > 0;
+    return d->drive > 0 || d->wet > 0.0f;
 }
 // Высота ноты, Гц: на управляющей частоте.
 void acid_drive_pitch(acid_drive_t *d, float note_hz);

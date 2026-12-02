@@ -6,3 +6,8 @@ idf_component_register(SRCS "acid_plaits.cc" ${PLAITS_SRCS}
 # TEST - переносимый режим Plaits (без ассемблера ARM), stdio нужен его user_data.h.
 target_compile_definitions(${COMPONENT_LIB} PRIVATE TEST)
 target_compile_options(${COMPONENT_LIB} PRIVATE -include stdio.h -w)
+# Быстрая математика: деления на константы через обратную величину (EspRcp на плате - не libm).
+target_compile_options(${COMPONENT_LIB} PRIVATE -freciprocal-math -fno-math-errno -fno-trapping-math)
+# -O3: модели Plaits лежат во флэше (IRAM не тратят), развёртка даёт меньше промахов кэша команд.
+# Замер 2a: сумма моделей 6384 -> 5900 мкс, модель 20 544 -> 384.
+target_compile_options(${COMPONENT_LIB} PRIVATE -O3)

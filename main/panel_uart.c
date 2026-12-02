@@ -111,19 +111,62 @@ static volatile int s_scene_due;
 static unsigned s_scene_data_due;
 static QueueHandle_t s_seq_chunk_q, s_scene_data_q, s_proj_ctl_q;
 
+// Биты непустых очередей приёма: при тишине по UART рендер не заходит в 15 спинлоков FreeRTOS на кусок.
+enum {
+    RX_EDIT,
+    RX_MOD_EDIT,
+    RX_SCENE,
+    RX_SEQ_CHUNK,
+    RX_SCENE_DATA,
+    RX_PROJ_CTL,
+    RX_PETRI,
+    RX_SEQ,
+    RX_WAVE,
+    RX_WT,
+    RX_GRIDS,
+    RX_DSEQ,
+    RX_DSEQ_PAT,
+    RX_SET,
+    RX_PAGE,
+};
+static uint32_t s_rx_pending;
+
+static inline void rx_push(QueueHandle_t q, int bit, const void *item)
+{
+    if (xQueueSend(q, item, 0) == pdTRUE) {
+        __atomic_fetch_or(&s_rx_pending, 1u << bit, __ATOMIC_RELEASE);
+    }
+}
+
+static inline int rx_pop(QueueHandle_t q, int bit, void *out)
+{
+    if (!q || !(__atomic_load_n(&s_rx_pending, __ATOMIC_ACQUIRE) & (1u << bit))) {
+        return 0;
+    }
+    if (xQueueReceive(q, out, 0) == pdTRUE) {
+        return 1;
+    }
+    __atomic_fetch_and(&s_rx_pending, ~(1u << bit), __ATOMIC_ACQ_REL);
+    if (uxQueueMessagesWaiting(q) > 0) {
+        __atomic_fetch_or(&s_rx_pending, 1u << bit, __ATOMIC_RELEASE);
+        return xQueueReceive(q, out, 0) == pdTRUE;
+    }
+    return 0;
+}
+
 int panel_uart_receive_edit(pl_custom_edit_t *out)
 {
-    return s_edit_q && xQueueReceive(s_edit_q, out, 0) == pdTRUE;
+    return rx_pop(s_edit_q, RX_EDIT, out);
 }
 
 int panel_uart_receive_mod_edit(pl_mod_edit_t *out)
 {
-    return s_mod_edit_q && xQueueReceive(s_mod_edit_q, out, 0) == pdTRUE;
+    return rx_pop(s_mod_edit_q, RX_MOD_EDIT, out);
 }
 
 int panel_uart_receive_scene(pl_scene_t *out)
 {
-    return s_scene_q && xQueueReceive(s_scene_q, out, 0) == pdTRUE;
+    return rx_pop(s_scene_q, RX_SCENE, out);
 }
 
 void panel_uart_custom_due(unsigned mask)
@@ -143,17 +186,17 @@ void panel_uart_scene_due(void)
 
 int panel_uart_receive_seq_chunk(pl_seq_chunk_t *out)
 {
-    return s_seq_chunk_q && xQueueReceive(s_seq_chunk_q, out, 0) == pdTRUE;
+    return rx_pop(s_seq_chunk_q, RX_SEQ_CHUNK, out);
 }
 
 int panel_uart_receive_scene_data(pl_scene_data_t *out)
 {
-    return s_scene_data_q && xQueueReceive(s_scene_data_q, out, 0) == pdTRUE;
+    return rx_pop(s_scene_data_q, RX_SCENE_DATA, out);
 }
 
 int panel_uart_receive_proj_ctl(uint8_t *op)
 {
-    return s_proj_ctl_q && xQueueReceive(s_proj_ctl_q, op, 0) == pdTRUE;
+    return rx_pop(s_proj_ctl_q, RX_PROJ_CTL, op);
 }
 
 void panel_uart_scene_data_due(unsigned mask)
@@ -163,7 +206,7 @@ void panel_uart_scene_data_due(unsigned mask)
 
 int panel_uart_receive_petri(acid_petri_frame_t *out)
 {
-    return s_petri_q && xQueueReceive(s_petri_q, out, 0) == pdTRUE;
+    return rx_pop(s_petri_q, RX_PETRI, out);
 }
 
 uint32_t panel_uart_petri_count(void)
@@ -174,7 +217,7 @@ uint32_t panel_uart_petri_count(void)
 int panel_uart_receive_seq(uint8_t *type, uint8_t p[PANEL_SEQ_MAX])
 {
     seq_frame_t f;
-    if (!s_seq_q || xQueueReceive(s_seq_q, &f, 0) != pdTRUE) {
+    if (!rx_pop(s_seq_q, RX_SEQ, &f)) {
         return 0;
     }
     *type = f.type;
@@ -194,7 +237,7 @@ void panel_uart_use_draw(const acid_draw_t *d)
 
 int panel_uart_receive_wave(pl_wave_frame_t *out)
 {
-    return s_wave_q && xQueueReceive(s_wave_q, out, 0) == pdTRUE;
+    return rx_pop(s_wave_q, RX_WAVE, out);
 }
 
 void panel_uart_use_wt(const acid_wt_t *w)
@@ -204,13 +247,13 @@ void panel_uart_use_wt(const acid_wt_t *w)
 
 int panel_uart_receive_wt(pl_wt_frame_t *out)
 {
-    return s_wt_q && xQueueReceive(s_wt_q, out, 0) == pdTRUE;
+    return rx_pop(s_wt_q, RX_WT, out);
 }
 
 int panel_uart_receive_grids(uint8_t *type, uint8_t p[PANEL_GRIDS_MAX])
 {
     grids_frame_t f;
-    if (!s_grids_q || xQueueReceive(s_grids_q, &f, 0) != pdTRUE) {
+    if (!rx_pop(s_grids_q, RX_GRIDS, &f)) {
         return 0;
     }
     *type = f.type;
@@ -236,7 +279,7 @@ void panel_uart_dseq_pos_due(void)
 int panel_uart_receive_dseq(uint8_t *type, uint8_t p[PANEL_DSEQ_MAX])
 {
     dseq_frame_t f;
-    if (!s_dseq_q || xQueueReceive(s_dseq_q, &f, 0) != pdTRUE) {
+    if (!rx_pop(s_dseq_q, RX_DSEQ, &f)) {
         return 0;
     }
     *type = f.type;
@@ -246,7 +289,7 @@ int panel_uart_receive_dseq(uint8_t *type, uint8_t p[PANEL_DSEQ_MAX])
 
 int panel_uart_receive_dseq_pat(pl_dseq_pat_drum_t *out)
 {
-    return s_dseq_pat_q && xQueueReceive(s_dseq_pat_q, out, 0) == pdTRUE;
+    return rx_pop(s_dseq_pat_q, RX_DSEQ_PAT, out);
 }
 
 void panel_uart_set_bsp_bpm(int bpm)
@@ -256,13 +299,13 @@ void panel_uart_set_bsp_bpm(int bpm)
 
 int panel_uart_receive(pl_set_t *out)
 {
-    return s_set_q && xQueueReceive(s_set_q, out, 0) == pdTRUE;
+    return rx_pop(s_set_q, RX_SET, out);
 }
 
 int panel_uart_receive_page(int *page)
 {
     uint8_t p;
-    if (!s_page_q || xQueueReceive(s_page_q, &p, 0) != pdTRUE) {
+    if (!rx_pop(s_page_q, RX_PAGE, &p)) {
         return 0;
     }
     *page = p;
@@ -503,44 +546,45 @@ static void link_task(void *arg)
                 if (type == PL_SET && len == sizeof(pl_set_t)) {
                     pl_set_t set;
                     memcpy(&set, p, sizeof set);
-                    xQueueSend(s_set_q, &set, 0);
+                    rx_push(s_set_q, RX_SET, &set);
                 } else if (type == PL_PAGE && len == 1) {
-                    xQueueSend(s_page_q, p, 0);
+                    rx_push(s_page_q, RX_PAGE, p);
                 } else if (type == PL_CUSTOM_EDIT && len == sizeof(pl_custom_edit_t)) {
-                    xQueueSend(s_edit_q, p, 0);
+                    rx_push(s_edit_q, RX_EDIT, p);
                 } else if (type == PL_MOD_EDIT && len == sizeof(pl_mod_edit_t)) {
-                    xQueueSend(s_mod_edit_q, p, 0);
+                    rx_push(s_mod_edit_q, RX_MOD_EDIT, p);
                 } else if (type == PL_SCENE && len == sizeof(pl_scene_t)) {
-                    xQueueSend(s_scene_q, p, 0);
+                    rx_push(s_scene_q, RX_SCENE, p);
                 } else if (type == PL_SEQ_PAT_CHUNK && len == sizeof(pl_seq_chunk_t)) {
-                    xQueueSend(s_seq_chunk_q, p, 0);
+                    rx_push(s_seq_chunk_q, RX_SEQ_CHUNK, p);
                 } else if (type == PL_SCENE_DATA && len == sizeof(pl_scene_data_t)) {
-                    xQueueSend(s_scene_data_q, p, 0);
+                    rx_push(s_scene_data_q, RX_SCENE_DATA, p);
                 } else if (type == PL_PROJ_CTL && len == 1) {
-                    xQueueSend(s_proj_ctl_q, p, 0);
+                    rx_push(s_proj_ctl_q, RX_PROJ_CTL, p);
                 } else if (type >= PL_PETRI_0 && type <= PL_PETRI_3) {
                     if (pl_petri_collect(&prx, type, p, len)) {
                         memcpy(pf.tab, prx.tab, sizeof pf.tab);
                         memcpy(pf.mods, prx.mods, sizeof pf.mods);
                         pf.jumps = prx.jumps;
                         xQueueOverwrite(s_petri_q, &pf); // синту нужна только последняя
+                        __atomic_fetch_or(&s_rx_pending, 1u << RX_PETRI, __ATOMIC_RELEASE);
                         s_petri_count++;
                     }
                 } else if (((type >= PL_SEQ_STEP && type <= PL_SEQ_BPM) || type == PL_SEQ_SCALE || type == PL_SEQ_LEN || type == PL_SEQ_DIV || type == PL_SEQ_DUP || type == PL_LAYER_ROUTE || type == PL_SEQ_LOCK || type == PL_SEQ_HOLD || type == PL_SEQ_COPY) && len <= PANEL_SEQ_MAX) {
                     seq_frame_t f = {.type = type};
                     memcpy(f.p, p, len);
-                    xQueueSend(s_seq_q, &f, 0);
+                    rx_push(s_seq_q, RX_SEQ, &f);
                 } else if ((type == PL_GRIDS_PAT || type == PL_GRIDS_CELL) && len <= PANEL_GRIDS_MAX) {
                     grids_frame_t f = {.type = type};
                     memcpy(f.p, p, len);
-                    xQueueSend(s_grids_q, &f, 0);
+                    rx_push(s_grids_q, RX_GRIDS, &f);
                 } else if ((type == PL_DSEQ_STEP || type == PL_DSEQ_CTRL || type == PL_DSEQ_ROW) &&
                            len <= PANEL_DSEQ_MAX) {
                     dseq_frame_t f = {.type = type};
                     memcpy(f.p, p, len);
-                    xQueueSend(s_dseq_q, &f, 0);
+                    rx_push(s_dseq_q, RX_DSEQ, &f);
                 } else if (type == PL_DSEQ_PAT_DRUM && len == sizeof(pl_dseq_pat_drum_t)) {
-                    xQueueSend(s_dseq_pat_q, p, 0);
+                    rx_push(s_dseq_pat_q, RX_DSEQ_PAT, p);
                 } else if (type == PL_DEMO) {
                     s_demo_due = 1;
                 } else if (type == PL_MODE && len == 1) {
@@ -548,14 +592,14 @@ static void link_task(void *arg)
                 } else if (type == PL_WAVE && len == sizeof(pl_wave_frame_t)) {
                     pl_wave_frame_t w;
                     memcpy(&w, p, sizeof w);
-                    xQueueSend(s_wave_q, &w, 0);
+                    rx_push(s_wave_q, RX_WAVE, &w);
                 } else if (type == PL_WT && len == sizeof(pl_wt_frame_t)) {
                     pl_wt_frame_t wt;
                     memcpy(&wt, p, sizeof wt);
-                    xQueueSend(s_wt_q, &wt, 0);
+                    rx_push(s_wt_q, RX_WT, &wt);
                 } else if (type == PL_HELLO) {
                     seq_frame_t hf = {.type = PL_SEQ_HOLD, .p = {0xFF, 0, 0}};
-                    xQueueSend(s_seq_q, &hf, 0);
+                    rx_push(s_seq_q, RX_SEQ, &hf);
                     s_snapshot_due = 1;
                     s_rec_due = 1;
                 } else if (type == PL_REC_CTL && len == 1) {

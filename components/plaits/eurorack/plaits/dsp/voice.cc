@@ -134,9 +134,10 @@ void Voice::Render(
       data = fm_patches_table[engine_index - 2];
     }
     e->LoadUserData(data);
-    e->Reset();
-
-    out_post_processor_.Reset();
+    if (engine_index != previous_engine_index_) {
+      e->Reset();
+      out_post_processor_.Reset();
+    }
     previous_engine_index_ = engine_index;
     reload_user_data_ = false;
   }

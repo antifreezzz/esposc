@@ -1,6 +1,7 @@
 // 2D-вейвтейбл DRAW (тип 26): хранилище acid_wt, 16 интегрированных волн 4x4, движок Plaits 24
 // (билинейный морфинг X/Y + реальный wavefolder), тип в синте и чтение старых blob.
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "acid.h"
@@ -284,6 +285,255 @@ TEST(test_blob_roundtrip_keeps_draw)
     CHECK(acid_synth_knob(b, SYN1 + 1, 4) == 90);
 }
 
+static float max_diff_lr_(const float *l, const float *r, int n, float pl, float pr)
+{
+    float md = 0.0f;
+    for (int i = 0; i < n; i++) {
+        float dl = fabsf(l[i] - pl);
+        float dr = fabsf(r[i] - pr);
+        if (dl > md) md = dl;
+        if (dr > md) md = dr;
+        pl = l[i];
+        pr = r[i];
+    }
+    return md;
+}
+
+static void setup_draw_drone_(int slot_page, int held_mode)
+{
+    acid_wt_init(&wt_);
+    acid_wt_osc_build(&wt_, tables_);
+    acid_plaits_set_draw_data(tables_);
+    acid_synth_init(&s_, SR);
+    acid_synth_set_knob(&s_, slot_page, 1, ACID_TYPE_DRAW);
+    acid_synth_set_knob(&s_, 0, slot_page == SYN1 ? 4 : 3, 0); // глушим второй голос
+    acid_synth_set_knob(&s_, 9, 5, held_mode);
+    acid_synth_render_lr(&s_, buf_, buf_ + 48000, 960);
+    acid_synth_set_drone(&s_, 1);
+    for (int i = 0; i < 4; i++) {
+        acid_synth_render_lr(&s_, buf_a_, buf_b_, 4800);
+    }
+}
+
+static void check_knob_no_click_(const char *label, int slot_page, int held_mode, int page, int enc, int v0, int v1,
+                                 int drag, float margin)
+{
+    float l[4800], r[4800];
+    setup_draw_drone_(slot_page, held_mode);
+    if (v0 >= 0) {
+        acid_synth_set_knob(&s_, page, enc, v0);
+        for (int i = 0; i < 2; i++) acid_synth_render_lr(&s_, l, r, 4800);
+    }
+    acid_synth_render_lr(&s_, l, r, 2400);
+    float before = max_diff_lr_(l + 1, r + 1, 2399, l[0], r[0]);
+
+    float worst = 0.0f;
+    if (!drag) {
+        for (int trial = 0; trial < 16; trial++) {
+            setup_draw_drone_(slot_page, held_mode);
+            if (v0 >= 0) {
+                acid_synth_set_knob(&s_, page, enc, v0);
+                for (int i = 0; i < 2; i++) acid_synth_render_lr(&s_, l, r, 4800);
+            }
+            for (int t = 0; t <= trial; t++) {
+                acid_synth_render_lr(&s_, l, r, 48);
+            }
+            float pl = l[47], pr = r[47];
+            acid_synth_set_knob(&s_, page, enc, v1);
+            for (int c = 0; c < 60; c++) {
+                acid_synth_render_lr(&s_, l, r, 32);
+                float md = max_diff_lr_(l, r, 32, pl, pr);
+                if (md > worst) worst = md;
+                pl = l[31];
+                pr = r[31];
+            }
+        }
+    } else {
+        setup_draw_drone_(slot_page, held_mode);
+        if (v0 >= 0) {
+            acid_synth_set_knob(&s_, page, enc, v0);
+            for (int i = 0; i < 2; i++) acid_synth_render_lr(&s_, l, r, 4800);
+        }
+        acid_synth_render_lr(&s_, l, r, 32);
+        float pl = l[31], pr = r[31];
+        int cur = v0;
+        int dir = v1 > v0 ? 8 : -8;
+        while ((dir > 0 && cur < v1) || (dir < 0 && cur > v1)) {
+            cur += dir;
+            if ((dir > 0 && cur > v1) || (dir < 0 && cur < v1)) cur = v1;
+            acid_synth_set_knob(&s_, page, enc, cur);
+            for (int c = 0; c < 15; c++) {
+                acid_synth_render_lr(&s_, l, r, 32);
+                float md = max_diff_lr_(l, r, 32, pl, pr);
+                if (md > worst) worst = md;
+                pl = l[31];
+                pr = r[31];
+            }
+        }
+    }
+    for (int i = 0; i < 4; i++) acid_synth_render_lr(&s_, l, r, 4800);
+    acid_synth_render_lr(&s_, l, r, 2400);
+    float after = max_diff_lr_(l + 1, r + 1, 2399, l[0], r[0]);
+    float ref = before > after ? before : after;
+    float limit = ref * 1.5f + margin;
+    if (!(worst < limit)) {
+        printf("    %s: worst=%.5f >= limit=%.5f (before=%.5f after=%.5f)\n", label, worst, limit, before, after);
+    }
+    CHECK(worst < limit);
+}
+
+TEST(test_draw_osc_morph_fold_pitch_no_click)
+{
+    check_knob_no_click_("WAVE X jump 0->127",   SYN1, 1, SYN1, 3, 0, 127, 0, 0.006f);
+    check_knob_no_click_("WAVE X drag 0->127",   SYN1, 1, SYN1, 3, 0, 127, 1, 0.006f);
+    check_knob_no_click_("WAVE Y jump 0->127",   SYN1, 1, SYN1, 4, 0, 127, 0, 0.006f);
+    check_knob_no_click_("FOLD jump 0->127",     SYN1, 1, SYN1, 2, 0, 127, 0, 0.006f);
+    check_knob_no_click_("FOLD drag 0->127",     SYN1, 1, SYN1, 2, 0, 127, 1, 0.006f);
+    check_knob_no_click_("TRANS jump 76->52",    SYN1, 2, SYN1, 8, 76, 52, 0, 0.006f);
+    acid_plaits_set_draw_data(NULL);
+}
+
+TEST(test_draw_wt_edit_no_click)
+{
+    acid_wt_init(&wt_);
+    acid_wt_osc_build(&wt_, tables_);
+    const int16_t *w = (const int16_t *)tables_;
+    for (int c = 0; c < ACID_WT_CELLS; c++) {
+        const int16_t *t = w + (size_t)c * (ACID_WT_POINTS + 4);
+        long sum = 0;
+        for (int i = 0; i < ACID_WT_POINTS; i++) {
+            sum += t[i];
+        }
+        long mean = sum / ACID_WT_POINTS;
+        if (!(labs(mean) < 200)) {
+            printf("    cell %d mean=%ld not zero-centered\n", c, mean);
+        }
+        CHECK(labs(mean) < 200);
+    }
+
+    static _Alignas(4) uint8_t cell_tables[ACID_WT_OSC_SIZE];
+    memset(cell_tables, 0xAA, sizeof cell_tables);
+    for (int c = 0; c < ACID_WT_CELLS; c++) {
+        acid_wt_osc_build_cell(&wt_, c, cell_tables);
+    }
+    CHECK(memcmp(cell_tables, tables_, sizeof tables_) == 0);
+
+    float l[4800], r[4800];
+    uint8_t inv[ACID_WT_POINTS], sqr[ACID_WT_POINTS];
+    for (int i = 0; i < ACID_WT_POINTS; i++) {
+        inv[i] = (uint8_t)(255 - wt_.pt[0][i]);
+        sqr[i] = (uint8_t)(i < 64 ? 240 : 16);
+    }
+
+    // Инверсия SIN (0,0) и смена SIN->SQR на лету
+    for (int kind = 0; kind < 2; kind++) {
+        const uint8_t *dst = kind == 0 ? inv : sqr;
+        setup_draw_drone_(SYN1, 1);
+        acid_synth_render_lr(&s_, l, r, 2400);
+        float before = max_diff_lr_(l + 1, r + 1, 2399, l[0], r[0]);
+        float worst = 0.0f;
+        for (int trial = 0; trial < 8; trial++) {
+            setup_draw_drone_(SYN1, 1);
+            for (int t = 0; t <= trial; t++) {
+                acid_synth_render_lr(&s_, l, r, 32);
+            }
+            float pl = l[31], pr = r[31];
+            acid_wt_set(&wt_, 0, dst);
+            acid_wt_osc_build(&wt_, tables_);
+            acid_plaits_reload_user_data(s_.slot[0].plaits);
+            for (int c = 0; c < 20; c++) {
+                acid_synth_render_lr(&s_, l, r, 32);
+                float md = max_diff_lr_(l, r, 32, pl, pr);
+                if (md > worst) worst = md;
+                pl = l[31];
+                pr = r[31];
+            }
+        }
+        for (int i = 0; i < 4; i++) acid_synth_render_lr(&s_, l, r, 4800);
+        acid_synth_render_lr(&s_, l, r, 2400);
+        float after = max_diff_lr_(l + 1, r + 1, 2399, l[0], r[0]);
+        float ref = before > after ? before : after;
+        float limit = ref * 1.5f + 0.008f;
+        if (!(worst < limit)) {
+            printf("    wt edit %s: worst=%.5f >= limit=%.5f (before=%.5f after=%.5f)\n",
+                   kind == 0 ? "invert" : "sqr", worst, limit, before, after);
+        }
+        CHECK(worst < limit);
+    }
+    acid_plaits_set_draw_data(NULL);
+}
+
+TEST(test_draw_perf_volume_and_mix_no_click)
+{
+    float l[4800], r[4800];
+    check_knob_no_click_("PERF V1 jump 85->0",     SYN1, 1, 0, 3, 85, 0,   0, 0.006f);
+    // Проверим, что при V1=0 после затухания сглаживания на выходе тишина
+    setup_draw_drone_(SYN1, 1);
+    acid_synth_set_knob(&s_, 0, 3, 0);
+    acid_synth_render_lr(&s_, l, r, 4800);
+    acid_synth_render_lr(&s_, l, r, 4800);
+    CHECK(rms_(l, 4800) < 1e-5f);
+
+    check_knob_no_click_("PERF V1 jump 0->127",    SYN1, 1, 0, 3, 0, 127,  0, 0.006f);
+    check_knob_no_click_("PERF V1 drag 85->0",     SYN1, 1, 0, 3, 85, 0,   1, 0.006f);
+    check_knob_no_click_("PERF V2 jump 85->0",     SYN1 + 1, 1, 0, 4, 85, 0, 0, 0.006f);
+    check_knob_no_click_("PERF MASTER jump 127->0",SYN1, 1, 0, 1, 127, 0,  0, 0.006f);
+    check_knob_no_click_("PERF MASTER jump 0->127",SYN1, 1, 0, 1, 0, 127,  0, 0.006f);
+    check_knob_no_click_("PERF MASTER drag 127->0",SYN1, 1, 0, 1, 127, 0,  1, 0.006f);
+    check_knob_no_click_("MIX DRIVE jump 54->127", SYN1, 1, 0, 2, 54, 127, 0, 0.006f);
+    check_knob_no_click_("MIX PAN V1 64->0",       SYN1, 1, 0, 13, 64, 0,  0, 0.006f);
+    check_knob_no_click_("MIX PAN V1 0->127",      SYN1, 1, 0, 13, 0, 127, 0, 0.006f);
+    check_knob_no_click_("SLOT DRIVE 0->1",        SYN1, 1, SYN1, 13, 0, 1,   0, 0.006f);
+    check_knob_no_click_("SLOT DRIVE 1->0",        SYN1, 1, SYN1, 13, 1, 0,   0, 0.006f);
+    check_knob_no_click_("SLOT DRIVE 1->127",      SYN1, 1, SYN1, 13, 1, 127, 0, 0.006f);
+
+    // LAYER GAIN (FX enc 12, индекс 12) с активным слоем 0 типа DRAW
+    acid_wt_init(&wt_);
+    acid_wt_osc_build(&wt_, tables_);
+    acid_plaits_set_draw_data(tables_);
+    acid_synth_init(&s_, SR);
+    acid_synth_set_knob(&s_, SYN1, 1, ACID_TYPE_DRAW);
+    acid_synth_set_knob(&s_, ACID_PAGE_LAYER1, 1, ACID_TYPE_DRAW);
+    acid_synth_set_knob(&s_, 0, 4, 0);
+    acid_synth_render_lr(&s_, l, r, 960);
+    acid_synth_set_drone(&s_, 1);
+    for (int i = 0; i < 4; i++) acid_synth_render_lr(&s_, l, r, 4800);
+    acid_synth_render_lr(&s_, l, r, 2400);
+    float before = max_diff_lr_(l + 1, r + 1, 2399, l[0], r[0]);
+    float worst = 0.0f;
+    for (int trial = 0; trial < 8; trial++) {
+        acid_synth_init(&s_, SR);
+        acid_synth_set_knob(&s_, SYN1, 1, ACID_TYPE_DRAW);
+        acid_synth_set_knob(&s_, ACID_PAGE_LAYER1, 1, ACID_TYPE_DRAW);
+        acid_synth_set_knob(&s_, 0, 4, 0);
+        acid_synth_render_lr(&s_, l, r, 960);
+        acid_synth_set_drone(&s_, 1);
+        for (int i = 0; i < 4; i++) acid_synth_render_lr(&s_, l, r, 4800);
+        for (int t = 0; t <= trial; t++) acid_synth_render_lr(&s_, l, r, 32);
+        float pl = l[31], pr = r[31];
+        acid_synth_set_knob(&s_, 8, 12, 0);
+        for (int c = 0; c < 60; c++) {
+            acid_synth_render_lr(&s_, l, r, 32);
+            float md = max_diff_lr_(l, r, 32, pl, pr);
+            if (md > worst) worst = md;
+            pl = l[31];
+            pr = r[31];
+        }
+    }
+    for (int i = 0; i < 4; i++) acid_synth_render_lr(&s_, l, r, 4800);
+    acid_synth_render_lr(&s_, l, r, 2400);
+    float after = max_diff_lr_(l + 1, r + 1, 2399, l[0], r[0]);
+    float ref = before > after ? before : after;
+    float limit = ref * 1.5f + 0.006f;
+    if (!(worst < limit)) {
+        printf("    LAYER GAIN 100->0: worst=%.5f >= limit=%.5f (before=%.5f after=%.5f)\n",
+               worst, limit, before, after);
+    }
+    CHECK(worst < limit);
+
+    acid_plaits_set_draw_data(NULL);
+}
+
 int main(void)
 {
     RUN(test_wt_blob_and_tables);
@@ -292,5 +542,8 @@ int main(void)
     RUN(test_draw_type_in_synth);
     RUN(test_blob_v11_layer_off_becomes_off);
     RUN(test_blob_roundtrip_keeps_draw);
+    RUN(test_draw_osc_morph_fold_pitch_no_click);
+    RUN(test_draw_wt_edit_no_click);
+    RUN(test_draw_perf_volume_and_mix_no_click);
     TEST_MAIN_END();
 }

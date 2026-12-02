@@ -2,6 +2,7 @@
 #include "test.h"
 
 #include <math.h>
+#include <string.h>
 
 #define SR 48000.0f
 #define MS(x) ((int)((x) * 48))
@@ -138,8 +139,72 @@ TEST(test_hat_choke_both_ways)
     CHECK_NEAR(hat_energy(0, 1, MS(5)), open_alone, 0.05 * open_alone); // открытый после закрытого
 }
 
+// Кусковой рендер *_run должен совпадать бит в бит с поштучным gain * *_next, включая тихий хвост.
+TEST(test_drums_run_matches_next_bit_exact)
+{
+    static const int chunks[6] = {1, 7, 13, 32, 96, 37};
+    float a[256], b[256];
+
+    acid_hat_t h1, h2;
+    acid_hat_init(&h1, SR);
+    acid_hat_init(&h2, SR);
+    for (int open = 0; open <= 1; open++) {
+        acid_hat_trigger(&h1, open);
+        acid_hat_trigger(&h2, open);
+        int done = 0, step = 0;
+        while (done < MS(350)) {
+            int n = chunks[step++ % 6];
+            acid_hat_run(&h1, 0.65f, a, n);
+            for (int i = 0; i < n; i++) {
+                b[i] = 0.65f * acid_hat_next(&h2);
+            }
+            CHECK(memcmp(a, b, (size_t)n * sizeof(float)) == 0);
+            done += n;
+        }
+        CHECK(memcmp(&h1, &h2, sizeof h1) == 0);
+    }
+
+    acid_clap_t c1, c2;
+    acid_clap_init(&c1, SR);
+    acid_clap_init(&c2, SR);
+    acid_clap_trigger(&c1);
+    acid_clap_trigger(&c2);
+    int done = 0, step = 0;
+    while (done < MS(1500)) {
+        int n = chunks[step++ % 6];
+        acid_clap_run(&c1, 0.85f, a, n);
+        for (int i = 0; i < n; i++) {
+            b[i] = 0.85f * acid_clap_next(&c2);
+        }
+        CHECK(memcmp(a, b, (size_t)n * sizeof(float)) == 0);
+        done += n;
+    }
+    CHECK(c1.t == -1 && memcmp(&c1, &c2, sizeof c1) == 0);
+
+    acid_snare_t s1, s2;
+    acid_snare_init(&s1, SR);
+    acid_snare_init(&s2, SR);
+    acid_snare_set(&s1, 210.0f, 0.72f, 0.09f);
+    acid_snare_set(&s2, 210.0f, 0.72f, 0.09f);
+    acid_snare_trigger(&s1);
+    acid_snare_trigger(&s2);
+    done = 0;
+    step = 0;
+    while (done < MS(1500)) {
+        int n = chunks[step++ % 6];
+        acid_snare_run(&s1, 0.9f, a, n);
+        for (int i = 0; i < n; i++) {
+            b[i] = 0.9f * acid_snare_next(&s2);
+        }
+        CHECK(memcmp(a, b, (size_t)n * sizeof(float)) == 0);
+        done += n;
+    }
+    CHECK(s1.body_env == 0.0f && s1.noise_env == 0.0f && memcmp(&s1, &s2, sizeof s1) == 0);
+}
+
 int main(void)
 {
+    RUN(test_drums_run_matches_next_bit_exact);
     RUN(test_hat_choke_both_ways);
     RUN(test_noise_range_and_mean);
     RUN(test_hat_silent_until_trigger);

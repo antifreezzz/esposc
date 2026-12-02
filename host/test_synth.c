@@ -143,6 +143,16 @@ TEST(test_pcm_rounds_like_lrintf)
         }
     }
     CHECK(bad == 0);
+
+    // Проверка крайних значений и половинок для моно-стерео и стерео.
+    static const float edge[8] = {-1.5f, -1.0f, -2.5f / 32767.0f, -0.5f / 32767.0f, 0.0f, 0.5f / 32767.0f, 2.5f / 32767.0f, 1.5f};
+    int16_t stereo[16];
+    acid_pcm_to_s16_stereo(edge, stereo, 8);
+    for (int i = 0; i < 8; i++) {
+        float c = edge[i] > 1.0f ? 1.0f : edge[i] < -1.0f ? -1.0f : edge[i];
+        int16_t want = (int16_t)lrintf(c * 32767.0f);
+        CHECK(stereo[2 * i] == want && stereo[2 * i + 1] == want);
+    }
 }
 
 TEST(test_pcm_gain)
@@ -178,6 +188,28 @@ TEST(test_bsp_page_mapping)
     CHECK(acid_page_to_bsp(ACID_PAGE_GRIDS) == -1);
 }
 
+// Кривые ручек: lin - ровный ход, expo - 2^x по log2 отношения, bip - двусторонний ход вокруг 64.
+TEST(test_knob_curves)
+{
+    acid_synth_init(&s, SR);
+    for (int v = 0; v <= 127; v++) {
+        acid_synth_set_knob(&s, 0, 1, v); // MIX: громкость
+        CHECK_NEAR(s.master, (float)v * (1.0f / 127.0f), 1e-6f);
+        acid_synth_set_knob(&s, 0, 2, v); // MIX: перегруз 0.3..3
+        CHECK(fabsf(s.drive / (0.3f * exp2f((float)v / 127.0f * log2f(3.0f / 0.3f))) - 1.0f) < 2e-4f);
+        acid_synth_set_knob(&s, 6, 2, v); // синт 1, 303: срез 60..3000 Гц
+        CHECK(fabsf(s.slot[0].cut_base / (60.0f * exp2f((float)v / 127.0f * log2f(3000.0f / 60.0f))) - 1.0f) <
+              2e-4f);
+    }
+    // bip: отклонение тембра Plaits, -1..+1 вниз и вверх от 64.
+    for (int v = 0; v <= 127; v++) {
+        acid_synth_set_knob(&s, ACID_PAGE_PETRI, 11, v);
+        float want = (float)(v - 64) / 63.0f;
+        want = want < -1.0f ? -1.0f : want;
+        CHECK_NEAR(s.petri_depth[0], want, 1e-6f);
+    }
+}
+
 int main(void)
 {
     RUN(test_bsp_page_mapping);
@@ -188,5 +220,6 @@ int main(void)
     RUN(test_pcm_rounds_like_lrintf);
     RUN(test_pcm_lr);
     RUN(test_pcm_gain);
+    RUN(test_knob_curves);
     TEST_MAIN_END();
 }

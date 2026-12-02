@@ -53,6 +53,7 @@ static const uint8_t PAN_DEFAULT[ACID_PANS] = {64, 64, 80, 48, 64};
 #define PAGE_SYNTH1 6
 #define MIX_CHUNK ACID_SPLIT_MAX // кусок буфера слота 1 в общем рендере
 #define FADE_N 192     // 4 мс ухода и столько же прихода при смене типа синтеза
+#define MIX_SMOOTH_S 0.006f // сглаживание громкостей, панорам и посылов (~6 мс)
 #define PLAITS_GAIN 1.0f // уровень Plaits относительно 303
 #define IDLE_BLOCKS 400  // 100 мс тишины без гейта: молчащий Plaits не считаем
 // Тишина Plaits: его выход после ноты не ноль, а +1 LSB (Clip16(1 + x)), у six-op хвост ±6 LSB. 8 LSB ~ -72 дБFS.
@@ -140,7 +141,7 @@ static int slot_cost_us(const acid_slot_t *v)
     }
     int c = t == 0 ? 146 : t == ACID_TYPE_PETRI ? PETRI_COST_US : t == ACID_TYPE_DRAW ? DRAW_COST_US
                                                                                     : PLAITS_COST_US[t - 1];
-    int drv = (t == v->type) ? acid_drive_on(&v->drv) : (v->knob[t][DRIVE_ENC] != KNOB_NONE && v->knob[t][DRIVE_ENC] > 0);
+    int drv = (t == v->type) ? (v->drv.drive > 0) : (v->knob[t][DRIVE_ENC] != KNOB_NONE && v->knob[t][DRIVE_ENC] > 0);
     return c + (drv ? DRIVE_COST_US : 0);
 }
 
@@ -171,6 +172,14 @@ static void update_auto_eco(acid_synth_t *s)
 }
 
 static void type_defaults(acid_synth_t *s, acid_slot_t *v);
+static int layer_on(const acid_slot_t *lv);
+static inline float slot_sr(const acid_synth_t *s, const acid_slot_t *v);
+
+static inline float smooth_step(float cur, float target, float coef)
+{
+    float d = target - cur;
+    return fabsf(d) < 1e-5f ? target : cur + d * coef;
+}
 
 static void slot_init(acid_slot_t *v, float sr, int type)
 {
@@ -217,6 +226,8 @@ static void slot_init(acid_slot_t *v, float sr, int type)
     v->decay_s = FENV_NORMAL_S;
     v->accent_amt = ACCENT_GAIN;
     v->gain = SYNTH_GAIN;
+    v->gain_s = SYNTH_GAIN;
+    v->gain_coef = 1.0f - expf(-1.0f / (MIX_SMOOTH_S * sr));
     v->transpose = 0;
     v->nheld = 0;
     v->now = 0;
@@ -258,9 +269,32 @@ int acid_synth_route(const acid_synth_t *s, int layer_idx)
     return s->layer_route[layer_idx];
 }
 
+static void snap_mix_smooth(acid_synth_t *s)
+{
+    for (int k = 0; k < ACID_SLOTS; k++) {
+        s->slot[k].gain_s = s->slot[k].gain;
+        s->layer[k].gain_s = s->layer[k].gain;
+        s->layer_gain_s[k] = s->layer_gain[k];
+    }
+    s->drive_s = s->drive;
+    s->master_s = s->master;
+    for (int k = 0; k < ACID_PANS; k++) {
+        s->pan_l_s[k] = s->pan_l[k];
+        s->pan_r_s[k] = s->pan_r[k];
+    }
+    s->send1_s = s->send1;
+    s->send2_s = s->send2;
+    s->send_drums_s = s->send_drums;
+    s->rv_wet_s = s->rv_wet;
+    s->rv_send1_s = s->rv_send1;
+    s->rv_send2_s = s->rv_send2;
+    s->rv_send_drums_s = s->rv_send_drums;
+}
+
 void acid_synth_init(acid_synth_t *s, float sr)
 {
     s->sr = sr;
+    s->mix_coef = 1.0f - expf(-1.0f / (MIX_SMOOTH_S * sr));
     s->seq = NULL;
     s->dseq = NULL;
     memset(s->bsp_held, 0, sizeof s->bsp_held);
@@ -381,6 +415,7 @@ void acid_synth_init(acid_synth_t *s, float sr)
     memset(s->mod_unset, 0, sizeof s->mod_unset);
     s->trig = 0;
     update_auto_eco(s);
+    snap_mix_smooth(s);
 }
 
 int acid_page_from_bsp(int v)
@@ -427,8 +462,6 @@ void acid_synth_set_bank(acid_synth_t *s, const acid_bank_t *b)
 {
     s->bank = b;
 }
-
-static int layer_on(const acid_slot_t *lv);
 
 static int duck_first_idx(const acid_synth_t *s)
 {
@@ -524,6 +557,8 @@ static float tune_oct(const acid_synth_t *s, int note)
 
 static float note_log2(const acid_synth_t *s, int note)
 {
+    // Не заменять на log2(440) + полутоны: powf округляет иначе, 29 нот расходятся на ulp, фаза генератора
+    // уползает за трек (замер: разница демо -59 dBFS). powf+log2f тут только на нажатии ноты.
     float x = log2f(acid_midi_to_hz(note));
     return s->pitch_raw[2] ? x + tune_oct(s, note) : x;
 }
@@ -724,23 +759,41 @@ static void drum_on(acid_synth_t *s, int note, int vel)
     }
 }
 
-static float lin(int v, float a, float b)
+static inline float lin(int v, float a, float b)
 {
-    return a + (b - a) * (float)v / 127.0f;
+    return a + (b - a) * (float)v * (1.0f / 127.0f); // без деления на каждом вызове
 }
 
-static float expo(int v, float a, float b)
+// 2^x по дробной части; log2(b/a) у констант складывает компилятор (иначе libm на управляющей частоте).
+static inline __attribute__((always_inline)) float expo(int v, float a, float b)
 {
-    return a * exp2f((float)v / 127.0f * log2f(b / a));
+    return a * acid_exp2_acc((float)v * (1.0f / 127.0f) * log2f(b / a));
 }
 
 static void page_mix(acid_synth_t *s, int slot, int v)
 {
     switch (slot) {
-    case 1: s->master = lin(v, 0.0f, 1.0f); break;
-    case 2: s->drive = expo(v, 0.3f, 3.0f); break;
+    case 1:
+        s->master = lin(v, 0.0f, 1.0f);
+        if (s->clock_now == 0) s->master_s = s->master;
+        break;
+    case 2:
+        s->drive = expo(v, 0.3f, 3.0f);
+        if (s->clock_now == 0) s->drive_s = s->drive;
+        break;
     case 3:
-    case 4: s->slot[slot - 3].gain = s->layer[slot - 3].gain = lin(v, 0.0f, 1.5f * SYNTH_GAIN); break; // и слою
+    case 4: {
+        int k = slot - 3;
+        float g = lin(v, 0.0f, 1.5f * SYNTH_GAIN);
+        s->slot[k].gain = s->layer[k].gain = g; // и слою
+        if (s->clock_now == 0 || s->slot[k].now == 0) {
+            s->slot[k].gain_s = g;
+        }
+        if (s->clock_now == 0 || !layer_on(&s->layer[k])) {
+            s->layer[k].gain_s = g;
+        }
+        break;
+    }
     case 5: s->kick_gain = lin(v, 0.0f, 2.0f); break;
     case 6: s->hat_gain = lin(v, 0.0f, 0.6f); break;
     case 7: s->clap_gain = lin(v, 0.0f, 1.2f); break;
@@ -749,8 +802,20 @@ static void page_mix(acid_synth_t *s, int slot, int v)
     case 10: acid_pump_set_release(&s->pump, expo(v, 0.03f, 0.9f)); break;
     case 11: acid_djf_set(&s->djf, v, s->djf.res_knob); break;
     case 12: acid_djf_set(&s->djf, s->djf.knob, v); break;
-    case 13: acid_pan((float)v, &s->pan_l[ACID_PAN_SYNTH1], &s->pan_r[ACID_PAN_SYNTH1]); break;
-    case 14: acid_pan((float)v, &s->pan_l[ACID_PAN_SYNTH2], &s->pan_r[ACID_PAN_SYNTH2]); break;
+    case 13:
+        acid_pan((float)v, &s->pan_l[ACID_PAN_SYNTH1], &s->pan_r[ACID_PAN_SYNTH1]);
+        if (s->clock_now == 0) {
+            s->pan_l_s[ACID_PAN_SYNTH1] = s->pan_l[ACID_PAN_SYNTH1];
+            s->pan_r_s[ACID_PAN_SYNTH1] = s->pan_r[ACID_PAN_SYNTH1];
+        }
+        break;
+    case 14:
+        acid_pan((float)v, &s->pan_l[ACID_PAN_SYNTH2], &s->pan_r[ACID_PAN_SYNTH2]);
+        if (s->clock_now == 0) {
+            s->pan_l_s[ACID_PAN_SYNTH2] = s->pan_l[ACID_PAN_SYNTH2];
+            s->pan_r_s[ACID_PAN_SYNTH2] = s->pan_r[ACID_PAN_SYNTH2];
+        }
+        break;
     default: break;
     }
 }
@@ -770,9 +835,27 @@ static void page_drums(acid_synth_t *s, int slot, int v)
     case 10: s->snare_tune = expo(v, 120.0f, 350.0f); break;
     case 11: s->snare_snappy = lin(v, 0.0f, 1.0f); break;
     case 12: s->snare_decay_s = expo(v, 0.03f, 0.3f); break;
-    case 13: acid_pan((float)v, &s->pan_l[ACID_PAN_HAT], &s->pan_r[ACID_PAN_HAT]); return;
-    case 14: acid_pan((float)v, &s->pan_l[ACID_PAN_CLAP], &s->pan_r[ACID_PAN_CLAP]); return;
-    case 15: acid_pan((float)v, &s->pan_l[ACID_PAN_SNARE], &s->pan_r[ACID_PAN_SNARE]); return;
+    case 13:
+        acid_pan((float)v, &s->pan_l[ACID_PAN_HAT], &s->pan_r[ACID_PAN_HAT]);
+        if (s->clock_now == 0) {
+            s->pan_l_s[ACID_PAN_HAT] = s->pan_l[ACID_PAN_HAT];
+            s->pan_r_s[ACID_PAN_HAT] = s->pan_r[ACID_PAN_HAT];
+        }
+        return;
+    case 14:
+        acid_pan((float)v, &s->pan_l[ACID_PAN_CLAP], &s->pan_r[ACID_PAN_CLAP]);
+        if (s->clock_now == 0) {
+            s->pan_l_s[ACID_PAN_CLAP] = s->pan_l[ACID_PAN_CLAP];
+            s->pan_r_s[ACID_PAN_CLAP] = s->pan_r[ACID_PAN_CLAP];
+        }
+        return;
+    case 15:
+        acid_pan((float)v, &s->pan_l[ACID_PAN_SNARE], &s->pan_r[ACID_PAN_SNARE]);
+        if (s->clock_now == 0) {
+            s->pan_l_s[ACID_PAN_SNARE] = s->pan_l[ACID_PAN_SNARE];
+            s->pan_r_s[ACID_PAN_SNARE] = s->pan_r[ACID_PAN_SNARE];
+        }
+        return;
     default: return;
     }
     acid_kick_set(&s->kick, s->kick_tune, s->kick_sweep, s->kick_pitch_s, s->kick_amp_s);
@@ -801,9 +884,9 @@ static void page_drums2(acid_synth_t *s, int slot, int v)
     }
 }
 
-static float bip(int v)
+static inline float bip(int v)
 {
-    float x = (float)(v - 64) / 63.0f;
+    float x = (float)(v - 64) * (1.0f / 63.0f);
     return x < -1.0f ? -1.0f : x;
 }
 
@@ -927,7 +1010,7 @@ static void type_defaults(acid_synth_t *s, acid_slot_t *v)
 {
     slot_set_glide(v, s->sr, GLIDE_S);
     v->transpose = 0;
-    acid_drive_set(&v->drv, 0, DRIVE_TONE, 0);
+    acid_drive_init(&v->drv, slot_sr(s, v));
     if (v->type == ACID_LAYER_OFF) {
         return; // слой выключен: ни модели, ни ручек
     }
@@ -1007,9 +1090,18 @@ static void page_fx(acid_synth_t *s, int slot, int v)
     switch (slot) {
     case 1: acid_crush_set(&s->crush, v, s->crush.rate_knob); break;
     case 2: acid_crush_set(&s->crush, s->crush.bits_knob, v); break;
-    case 3: s->send1 = lin(v, 0.0f, 1.0f); break;
-    case 4: s->send2 = lin(v, 0.0f, 1.0f); break;
-    case 5: s->send_drums = lin(v, 0.0f, 1.0f); break;
+    case 3:
+        s->send1 = lin(v, 0.0f, 1.0f);
+        if (s->clock_now == 0) s->send1_s = s->send1;
+        break;
+    case 4:
+        s->send2 = lin(v, 0.0f, 1.0f);
+        if (s->clock_now == 0) s->send2_s = s->send2;
+        break;
+    case 5:
+        s->send_drums = lin(v, 0.0f, 1.0f);
+        if (s->clock_now == 0) s->send_drums_s = s->send_drums;
+        break;
     case 6: s->dl_time = v <= 4 ? v : s->dl_time; break;
     case 7: s->dl_fb = v; break;
     case 8: s->dl_tone = v; break;
@@ -1017,10 +1109,20 @@ static void page_fx(acid_synth_t *s, int slot, int v)
     case 10: acid_delay_set_motion(&s->delay, v, s->delay.width); break;
     case 11: acid_delay_set_motion(&s->delay, s->delay.motion, v); break;
     case 12:
-    case 13: s->layer_gain[slot - 12] = lin(v, 0.0f, 1.0f); break;
+    case 13: {
+        int k = slot - 12;
+        s->layer_gain[k] = lin(v, 0.0f, 1.0f);
+        if (s->clock_now == 0 || !layer_on(&s->layer[k])) {
+            s->layer_gain_s[k] = s->layer_gain[k];
+        }
+        break;
+    }
     case 14: s->layer_half = v >= 64; break;
     case 15:
         s->rv_wet = lin(v, 0.0f, 1.0f);
+        if (v == 0 || s->clock_now == 0) {
+            s->rv_wet_s = s->rv_wet;
+        }
         if (v == 0) {
             acid_reverb_init(&s->reverb, s->rv_mem);
             acid_reverb_set(&s->reverb, s->rv_raw[3], s->rv_raw[4]);
@@ -1126,9 +1228,18 @@ static void page_reverb(acid_synth_t *s, int slot, int v)
 {
     s->rv_raw[slot - 1] = (uint8_t)v;
     switch (slot) {
-    case 1: s->rv_send1 = lin(v, 0.0f, 1.0f); break;
-    case 2: s->rv_send2 = lin(v, 0.0f, 1.0f); break;
-    case 3: s->rv_send_drums = lin(v, 0.0f, 1.0f); break;
+    case 1:
+        s->rv_send1 = lin(v, 0.0f, 1.0f);
+        if (s->clock_now == 0) s->rv_send1_s = s->rv_send1;
+        break;
+    case 2:
+        s->rv_send2 = lin(v, 0.0f, 1.0f);
+        if (s->clock_now == 0) s->rv_send2_s = s->rv_send2;
+        break;
+    case 3:
+        s->rv_send_drums = lin(v, 0.0f, 1.0f);
+        if (s->clock_now == 0) s->rv_send_drums_s = s->rv_send_drums;
+        break;
     case 4:
     case 5: acid_reverb_set(&s->reverb, s->rv_raw[3], s->rv_raw[4]); break;
     case 6: s->rv_narrow = (float)(127 - v) * (1.0f / 254.0f); break;
@@ -2052,7 +2163,13 @@ static float control_update(acid_synth_t *s, acid_slot_t *v)
     float pitch = pitch_out(v);
     if (pitch != v->ctl_log2) {
         v->ctl_log2 = pitch;
+#ifdef __XTENSA__
+        // На плате точный полином (0.0005 цента) вместо libm. На ПК exp2f: демо сравнивается с эталоном,
+        // и любая работа над частотой сдвигает фазу генератора (замер: ряд Тейлора 3e-5 дал -14 dBFS).
+        v->ctl_hz = acid_exp2_acc(pitch);
+#else
         v->ctl_hz = exp2f(pitch);
+#endif
     }
     float hz = v->ctl_hz;
     acid_osc_set_freq(&v->osc, hz, slot_sr(s, v));
@@ -2082,6 +2199,7 @@ static void plaits_refill(acid_slot_t *v, int gate)
         acid_drive_pitch(&v->drv, acid_exp2(pitch_out(v)));
     }
     if (!gate && v->idle >= IDLE_BLOCKS) {
+        v->gain_s = v->gain;
         memset(v->pbuf, 0, sizeof v->pbuf);
         return;
     }
@@ -2166,10 +2284,15 @@ static float plaits_next(acid_slot_t *v, int gate)
         plaits_refill(v, gate);
     }
     float y = v->pbuf[v->ppos++];
-    if (acid_drive_on(&v->drv)) {
-        return acid_drive_run(&v->drv, y * PLAITS_GAIN) * v->gain; // громкость слота после: не меняет характер
+    float g = v->gain_s;
+    if (g != v->gain) {
+        g = smooth_step(g, v->gain, v->half ? 2.0f * v->gain_coef : v->gain_coef);
+        v->gain_s = g;
     }
-    return y * (PLAITS_GAIN * v->gain);
+    if (acid_drive_on(&v->drv)) {
+        return acid_drive_run(&v->drv, y * PLAITS_GAIN) * g; // громкость слота после: не меняет характер
+    }
+    return y * (PLAITS_GAIN * g);
 }
 
 // Кусок голоса Plaits: те же сэмплы, что n вызовов plaits_next, но блок pbuf уходит в выход одним проходом.
@@ -2187,15 +2310,32 @@ static void plaits_run(acid_slot_t *v, int gate, float *out, int n)
         int m = ACID_PLAITS_BLOCK - v->ppos;
         m = m > n ? n : m;
         const float *y = &v->pbuf[v->ppos];
-        if (acid_drive_on(&v->drv)) {
-            for (int i = 0; i < m; i++) {
-                out[i] = acid_drive_run(&v->drv, y[i] * PLAITS_GAIN) * v->gain;
+        float gs = v->gain_s, gt = v->gain;
+        if (gs == gt) {
+            if (acid_drive_on(&v->drv)) {
+                for (int i = 0; i < m; i++) {
+                    out[i] = acid_drive_run(&v->drv, y[i] * PLAITS_GAIN) * gt;
+                }
+            } else {
+                float g = PLAITS_GAIN * gt;
+                for (int i = 0; i < m; i++) {
+                    out[i] = y[i] * g;
+                }
             }
         } else {
-            float g = PLAITS_GAIN * v->gain;
-            for (int i = 0; i < m; i++) {
-                out[i] = y[i] * g;
+            float c = v->half ? 2.0f * v->gain_coef : v->gain_coef;
+            if (acid_drive_on(&v->drv)) {
+                for (int i = 0; i < m; i++) {
+                    gs = smooth_step(gs, gt, c);
+                    out[i] = acid_drive_run(&v->drv, y[i] * PLAITS_GAIN) * gs;
+                }
+            } else {
+                for (int i = 0; i < m; i++) {
+                    gs = smooth_step(gs, gt, c);
+                    out[i] = y[i] * (PLAITS_GAIN * gs);
+                }
             }
+            v->gain_s = gs;
         }
         v->ppos += m;
         out += m;
@@ -2204,7 +2344,7 @@ static void plaits_run(acid_slot_t *v, int gate, float *out, int n)
 }
 
 // Сэмпл голоса 303 с громкостью слота.
-static inline float voice_next(acid_synth_t *s, acid_slot_t *v, int gate)
+static inline __attribute__((always_inline)) float voice_next(acid_synth_t *s, acid_slot_t *v, int gate)
 {
     if (slot_glide_advance(v, &gate)) {
         acid_decay_trigger(&v->fenv, 1.0f);
@@ -2217,6 +2357,7 @@ static inline float voice_next(acid_synth_t *s, acid_slot_t *v, int gate)
     acid_amp_gate(&v->amp, gate);
     if (!gate && v->amp.value < AMP_SLEEP) {
         v->amp.value = 0.0f; // спит: осциллятор и фильтр стоят, с новой нотой продолжат с того же места
+        v->gain_s = v->gain;
         return 0.0f;
     }
     if (v->ctrl_left == 0) {
@@ -2237,10 +2378,15 @@ static inline float voice_next(acid_synth_t *s, acid_slot_t *v, int gate)
     }
     float y = acid_ladder_tick(&v->flt, x, &v->lc);
     amp *= v->accent_gain;
-    if (acid_drive_on(&v->drv)) {
-        return acid_drive_run(&v->drv, y * amp) * v->gain; // акцент бьёт в перегруз сильнее, громкость слота после
+    float g = v->gain_s;
+    if (g != v->gain) {
+        g = smooth_step(g, v->gain, v->half ? 2.0f * v->gain_coef : v->gain_coef);
+        v->gain_s = g;
     }
-    return y * (amp * v->gain);
+    if (acid_drive_on(&v->drv)) {
+        return acid_drive_run(&v->drv, y * amp) * g; // акцент бьёт в перегруз сильнее, громкость слота после
+    }
+    return y * (amp * g);
 }
 
 // Коэффициенты фильтра PETRI раз в CTRL_BLOCK: срез и огибающая в октавах, маршруты из модуляций таблицы.
@@ -2266,9 +2412,10 @@ static void petri_ctrl(acid_synth_t *s, acid_slot_t *v)
 }
 
 // Сэмпл голоса PETRI с громкостью слота: сумма голосов чашки -> ladder -> перегруз.
-static inline float petri_next(acid_synth_t *s, acid_slot_t *v)
+static inline __attribute__((always_inline)) float petri_next(acid_synth_t *s, acid_slot_t *v)
 {
     if (!acid_petri_active(v->pet)) {
+        v->gain_s = v->gain;
         return 0.0f; // молчит: ни таблиц, ни фильтра
     }
     if (v->ctrl_left == 0) {
@@ -2278,10 +2425,15 @@ static inline float petri_next(acid_synth_t *s, acid_slot_t *v)
     v->ctrl_left--;
     acid_decay_next(&v->fenv);
     float y = acid_ladder_tick(&v->flt, acid_petri_osc(v->pet), &v->lc);
-    if (acid_drive_on(&v->drv)) {
-        return acid_drive_run(&v->drv, y * PETRI_GAIN) * v->gain;
+    float g = v->gain_s;
+    if (g != v->gain) {
+        g = smooth_step(g, v->gain, v->half ? 2.0f * v->gain_coef : v->gain_coef);
+        v->gain_s = g;
     }
-    return y * (PETRI_GAIN * v->gain);
+    if (acid_drive_on(&v->drv)) {
+        return acid_drive_run(&v->drv, y * PETRI_GAIN) * g;
+    }
+    return y * (PETRI_GAIN * g);
 }
 
 // Громкость смены типа: уход, переключение, приход.
@@ -2402,7 +2554,12 @@ static inline float layer_add(acid_synth_t *s, int k, float y)
     } else {
         out = lv->hlast;
     }
-    return y + s->layer_gain[k] * *d * out;
+    float lg = s->layer_gain_s[k];
+    if (lg != s->layer_gain[k]) {
+        lg = smooth_step(lg, s->layer_gain[k], s->mix_coef);
+        s->layer_gain_s[k] = lg;
+    }
+    return y + lg * *d * out;
 }
 
 // Слой синта k поверх out: полная и половинная частота (при обычных условиях) считаются кусками.
@@ -2417,8 +2574,9 @@ static void layer_mix(acid_synth_t *s, int k, float *out, size_t n)
         }
         int half = s->layer_half || s->auto_half[k] || s->tight >= 2;
         int ducked = s->tight >= 4 || (s->tight == 3 && k == duck_first_idx(s));
+        int lg_ok = (s->layer_gain_s[k] == s->layer_gain[k]);
         if (half && lv->half && !ducked && s->layer_duck[k] == 1.0f && lv->fade == 0 && lv->pend_note < 0 &&
-            lv->hph == 0 && (n - i) >= 2) {
+            lv->hph == 0 && lg_ok && (n - i) >= 2) {
             size_t pairs = (n - i) / 2;
             if (pairs > MIX_CHUNK) {
                 pairs = MIX_CHUNK;
@@ -2436,7 +2594,7 @@ static void layer_mix(acid_synth_t *s, int k, float *out, size_t n)
             i += 2 * pairs;
             continue;
         }
-        if (half || lv->half || ducked || s->layer_duck[k] != 1.0f || lv->fade != 0) {
+        if (half || lv->half || ducked || s->layer_duck[k] != 1.0f || lv->fade != 0 || !lg_ok) {
             out[i] = layer_add(s, k, out[i]);
             i++;
             continue;
@@ -2479,11 +2637,50 @@ void acid_synth_render_src(acid_synth_t *s, acid_synth_src_t *src, size_t n)
     slot_run(s, &s->slot[0], src->y, (int)n);
     s->clock_now += (uint32_t)n;
     ACID_PROF_ADD(ACID_PROF_SYNTH1, t);
+}
+
+void acid_synth_render_drums(acid_synth_t *s, acid_synth_src_t *src, size_t n)
+{
+    ACID_PROF_T(t);
     acid_kick_run(&s->kick, s->kick_gain * s->kick_vel, src->kick, (int)n); // голос за голосом, не сэмпл за сэмплом
     acid_hat_run(&s->hat, s->hat_gain * s->hat_vel, src->hat, (int)n);
     acid_clap_run(&s->clap, s->clap_gain * s->clap_vel, src->clap, (int)n);
     acid_snare_run(&s->snare, s->snare_gain * s->snare_vel, src->snare, (int)n);
     ACID_PROF_ADD(ACID_PROF_DRUMS, t);
+}
+
+// Раскладка по ядрам: перебираем, что снять с нагруженного ядра, и берём вариант с меньшим худшим ядром.
+// Буферы ударки (512 Б на кусок) читает смесь на ядре 1: если ударку унести на ядро 0, эти строки кэша
+// едут между ядрами каждый кусок, и это дороже самой ударки (замер: stress +61 мкс на блок). Слои, наоборот,
+// на ядре 1 только выигрывают: их буфер читает то же ядро.
+#define ACID_SPLIT_MARGIN 12    // мкс за кусок: смена раскладки должна выигрывать заметно
+#define ACID_SPLIT_DRUM_MOVE 50 // мкс за кусок: перенос буферов ударки на другое ядро
+
+acid_split_t acid_split_choose(const acid_split_cost_t *c)
+{
+    const acid_split_t base = {0, 0, 0};
+    // Ядро 0 просыпается только после фазы событий на ядре 1, поэтому в его время входит и ev.
+    int c1_base = c->ev + c->v1 + c->fx + c->drums;
+    int c0_base = c->ev + c->side + c->rev + c->slot1 + c->layer0 + c->layer1;
+    int base_max = c1_base > c0_base ? c1_base : c0_base;
+    acid_split_t best = base;
+    int best_max = 0;
+    int have = 0;
+    for (int v = 1; v < 8; v++) {
+        acid_split_t p = {(int8_t)(v & 1), (int8_t)((v >> 1) & 1), (int8_t)((v >> 2) & 1)};
+        int c1 = c->ev + c->v1 + c->fx + (p.drums_c0 ? ACID_SPLIT_DRUM_MOVE : c->drums) +
+                 (p.layer0_c1 ? c->layer0 : 0) + (p.layer1_c1 ? c->layer1 : 0);
+        int c0 = c->ev + c->side + c->rev + c->slot1 + (p.layer0_c1 ? 0 : c->layer0) +
+                 (p.layer1_c1 ? 0 : c->layer1) + (p.drums_c0 ? c->drums : 0);
+        int m = c0 > c1 ? c0 : c1;
+        if (!have || m < best_max) {
+            best_max = m;
+            best = p;
+            have = 1;
+        }
+    }
+    // Смена владельца участка должна выигрывать заметно, иначе остаёмся на базовой раскладке.
+    return best_max + ACID_SPLIT_MARGIN <= base_max ? best : base;
 }
 
 void acid_synth_render_reverb(acid_synth_t *s, const float *send, float *wl, float *wr, size_t n)
@@ -2499,17 +2696,45 @@ void acid_synth_render_reverb(acid_synth_t *s, const float *send, float *wl, flo
     }
 }
 
+static inline void mix_step_smooth(acid_synth_t *s)
+{
+    float c = s->mix_coef;
+    for (int k = 0; k < ACID_PANS; k++) {
+        if (s->pan_l_s[k] != s->pan_l[k]) s->pan_l_s[k] = smooth_step(s->pan_l_s[k], s->pan_l[k], c);
+        if (s->pan_r_s[k] != s->pan_r[k]) s->pan_r_s[k] = smooth_step(s->pan_r_s[k], s->pan_r[k], c);
+    }
+    if (s->send1_s != s->send1) s->send1_s = smooth_step(s->send1_s, s->send1, c);
+    if (s->send2_s != s->send2) s->send2_s = smooth_step(s->send2_s, s->send2, c);
+    if (s->send_drums_s != s->send_drums) s->send_drums_s = smooth_step(s->send_drums_s, s->send_drums, c);
+    if (s->rv_send1_s != s->rv_send1) s->rv_send1_s = smooth_step(s->rv_send1_s, s->rv_send1, c);
+    if (s->rv_send2_s != s->rv_send2) s->rv_send2_s = smooth_step(s->rv_send2_s, s->rv_send2, c);
+    if (s->rv_send_drums_s != s->rv_send_drums) {
+        s->rv_send_drums_s = smooth_step(s->rv_send_drums_s, s->rv_send_drums, c);
+    }
+}
+
 void acid_synth_render_mix_lr(acid_synth_t *s, float *l, float *r, size_t n, const float *slot1, const float *layer0,
                               const float *layer1, const acid_synth_src_t *src, const acid_synth_side_t *side, float *rv_send,
                               const float *rv_wl, const float *rv_wr)
 {
     ACID_PROF_T(t);
+    uint32_t tp = ACID_PROF_NOW(); // отметка для разбивки fx
+    (void)tp;
     // Стерео: панорамы по источникам, бочка в центре. Эффекты - проходами по куску: каждый зависит только от
     // своего входа и состояния, так что результат тот же, что сэмпл за сэмплом.
-    const float *pl = s->pan_l, *pr = s->pan_r;
+    int mix_moving = s->send1_s != s->send1 || s->send2_s != s->send2 || s->send_drums_s != s->send_drums ||
+                     s->rv_send1_s != s->rv_send1 || s->rv_send2_s != s->rv_send2 ||
+                     s->rv_send_drums_s != s->rv_send_drums;
+    for (int k = 0; k < ACID_PANS && !mix_moving; k++) {
+        mix_moving = s->pan_l_s[k] != s->pan_l[k] || s->pan_r_s[k] != s->pan_r[k];
+    }
+    const float *pl = s->pan_l_s, *pr = s->pan_r_s;
     float send[MIX_CHUNK], pump[MIX_CHUNK];
     acid_pump_run(&s->pump, pump, (int)n);
     for (size_t i = 0; i < n; i++) {
+        if (mix_moving) {
+            mix_step_smooth(s);
+        }
         float y = src->y[i];
         float s1 = slot1[i];
         if (layer0) {
@@ -2532,19 +2757,27 @@ void acid_synth_render_mix_lr(acid_synth_t *s, float *l, float *r, size_t n, con
         float cl = side->cyl[i], cr = side->cyr[i]; // уже стерео с балансом
         float ql = side->pcl[i], qr = side->pcr[i]; // перкуссия, уже с панорамой
         // Посылы до пампинга и панорамы: повторы не качаются вместе с сухим звуком. Бочка в ревёрб не идёт.
-        send[i] = s->send1 * y + s->send2 * s1 + s->send_drums * (hat + clap + snare + 0.5f * (cl + cr + ql + qr));
-        rv_send[i] = s->rv_send1 * y + s->rv_send2 * s1 +
-                     s->rv_send_drums * (hat + clap + snare + 0.5f * (cl + cr + ql + qr));
+        send[i] = s->send1_s * y + s->send2_s * s1 + s->send_drums_s * (hat + clap + snare + 0.5f * (cl + cr + ql + qr));
+        rv_send[i] = s->rv_send1_s * y + s->rv_send2_s * s1 +
+                     s->rv_send_drums_s * (hat + clap + snare + 0.5f * (cl + cr + ql + qr));
         l[i] = kick + pump[i] * (pl[ACID_PAN_SYNTH1] * y + pl[ACID_PAN_SYNTH2] * s1 + pl[ACID_PAN_HAT] * hat +
                                  pl[ACID_PAN_CLAP] * clap + pl[ACID_PAN_SNARE] * snare + cl + ql);
         r[i] = kick + pump[i] * (pr[ACID_PAN_SYNTH1] * y + pr[ACID_PAN_SYNTH2] * s1 + pr[ACID_PAN_HAT] * hat +
                                  pr[ACID_PAN_CLAP] * clap + pr[ACID_PAN_SNARE] * snare + cr + qr);
     }
+    ACID_PROF_SPAN(ACID_PROF_FXMIX, tp);
+    tp = ACID_PROF_NOW();
     acid_delay_mix2(&s->delay, send, l, r, (int)n);
+    ACID_PROF_SPAN(ACID_PROF_FXDELAY, tp);
+    tp = ACID_PROF_NOW();
     int both_layers = layer_on(&s->layer[0]) && layer_on(&s->layer[1]);
     int rv_ducked = s->tight >= (both_layers ? 4 : 3);
-    if (rv_wl && s->rv_wet > 0.0f && (s->rv_duck > 0.0f || !rv_ducked)) {
+    if (rv_wl && (s->rv_wet > 0.0f || s->rv_wet_s > 0.0f) && (s->rv_duck > 0.0f || !rv_ducked)) {
+        float ws = s->rv_wet_s, c = s->mix_coef;
         for (size_t i = 0; i < n; i++) {
+            if (ws != s->rv_wet) {
+                ws = smooth_step(ws, s->rv_wet, c);
+            }
             float duck = s->rv_duck;
             if (rv_ducked) {
                 s->rv_duck = duck > ACID_DUCK_DOWN ? duck - ACID_DUCK_DOWN : 0.0f;
@@ -2552,19 +2785,33 @@ void acid_synth_render_mix_lr(acid_synth_t *s, float *l, float *r, size_t n, con
                 s->rv_duck = duck < 1.0f - ACID_DUCK_UP ? duck + ACID_DUCK_UP : 1.0f;
             }
             // Ширина: каналы wet сходятся к середине. На полной ширине narrow 0 и wet проходит как есть.
-            float g = s->rv_wet * duck, cross = s->rv_narrow * (rv_wl[i] - rv_wr[i]);
+            float g = ws * duck, cross = s->rv_narrow * (rv_wl[i] - rv_wr[i]);
             l[i] += g * (rv_wl[i] - cross);
             r[i] += g * (rv_wr[i] + cross);
         }
+        s->rv_wet_s = ws;
     }
+    ACID_PROF_SPAN(ACID_PROF_FXRV, tp);
+    tp = ACID_PROF_NOW();
     acid_stutter_run2(&s->stutter, l, r, (int)n);
     acid_crush_run2(&s->crush, l, r, (int)n);
     acid_djf_run2(&s->djf, l, r, (int)n);
+    ACID_PROF_SPAN(ACID_PROF_FXOTHER, tp);
+    tp = ACID_PROF_NOW();
+    int md_moving = s->master_s != s->master || s->drive_s != s->drive;
+    float ms = s->master_s, ds = s->drive_s, c = s->mix_coef;
     for (size_t i = 0; i < n; i++) {
-        l[i] = s->master * OUT_PEAK * acid_tanh(s->drive * l[i]);
-        r[i] = s->master * OUT_PEAK * acid_tanh(s->drive * r[i]);
+        if (md_moving) {
+            if (ms != s->master) ms = smooth_step(ms, s->master, c);
+            if (ds != s->drive) ds = smooth_step(ds, s->drive, c);
+        }
+        l[i] = ms * OUT_PEAK * acid_tanh(ds * l[i]);
+        r[i] = ms * OUT_PEAK * acid_tanh(ds * r[i]);
     }
-    ACID_PROF_ADD(ACID_PROF_FX, t);
+    s->master_s = ms;
+    s->drive_s = ds;
+    ACID_PROF_SPAN(ACID_PROF_FXSAT, tp);
+    ACID_PROF_SPAN(ACID_PROF_FX, t);
 }
 
 void acid_synth_render_with_lr(acid_synth_t *s, float *l, float *r, size_t n, const float *slot1)
@@ -2577,6 +2824,7 @@ void acid_synth_render_with_lr(acid_synth_t *s, float *l, float *r, size_t n, co
         acid_synth_render_layer(s, 0, layer0, m);
         acid_synth_render_layer(s, 1, layer1, m);
         acid_synth_render_src(s, &src, m);
+        acid_synth_render_drums(s, &src, m);
         acid_synth_render_side(s, &side, m);
         acid_synth_render_reverb(s, s->rv_prev, rv_wl, rv_wr, m);
         acid_synth_render_mix_lr(s, l + off, r + off, m, slot1 + off, layer0, layer1, &src, &side, s->rv_prev, rv_wl, rv_wr);
@@ -2751,6 +2999,7 @@ int acid_synth_import(acid_synth_t *s, const void *buf, size_t len)
         drone_retune(s);
     }
     update_auto_eco(s);
+    snap_mix_smooth(s);
     return 1;
 }
 

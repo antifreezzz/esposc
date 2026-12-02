@@ -28,5 +28,6 @@ int acid_wt_take_save(acid_wt_t *w);
 size_t acid_wt_export(const acid_wt_t *w, void *buf, size_t cap);
 int acid_wt_import(acid_wt_t *w, const void *buf, size_t len);
 
-// Сборка 16 интегрированных волн (4224 Б). Скретч статический: безопасно на стеке 4 КБ, звать в фазе событий.
+// Сборка 16 интегрированных волн (4224 Б) или одной ячейки 0..15. Скретч статический: безопасно на стеке 4 КБ, звать в фазе событий.
 void acid_wt_osc_build(const acid_wt_t *w, uint8_t *tables);
+void acid_wt_osc_build_cell(const acid_wt_t *w, int cell, uint8_t *tables);

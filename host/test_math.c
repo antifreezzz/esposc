@@ -69,6 +69,50 @@ TEST(test_fine_tan_matches_libm)
     CHECK(worst < 2e-6f);
 }
 
+// 2^x без libm (acid_exp2_acc): замена exp2f в ручках и усилениях. Полином 5-й степени по дробной части,
+// ошибка ниже 2e-4 (0.0003 полутона, на слух ноль).
+TEST(test_fast_exp2_close)
+{
+    float worst = 0.0f;
+    for (float x = -10.0f; x <= 12.0f; x += 1e-3f) {
+        float e = fabsf(acid_exp2_acc(x) / exp2f(x) - 1.0f);
+        worst = e > worst ? e : worst;
+    }
+    CHECK(worst < 2e-4f);
+}
+
+// Кривая прежнего acid_exp2 (ряд Тейлора 4-й степени) зашита в эталонный звук реверба и модальной ударки.
+// Функция обязана совпадать с ней бит в бит, пока эталоны не пересняты.
+TEST(test_legacy_exp2_unchanged)
+{
+    int same = 1;
+    for (float x = -20.0f; x <= 20.0f; x += 1e-3f) {
+        int i = (int)x;
+        i -= x < (float)i;
+        float f = x - (float)i;
+        float m = 1.0f + f * (0.6931472f + f * (0.2402265f + f * (0.0555041f + f * 0.0096181f)));
+        union {
+            float f;
+            int32_t i;
+        } u = {m};
+        u.i += i * (1 << 23);
+        same &= acid_exp2(x) == u.f;
+    }
+    CHECK(same);
+}
+
+// tan (Паде 3/2) без деления: ошибка растёт к 0.45 частоты выборки, но держится ниже 3.5%.
+TEST(test_fast_tan_close)
+{
+    float worst = 0.0f;
+    for (int i = 1; i <= 20000; i++) {
+        float x = 1.42f * (float)i / 20000.0f;
+        float e = fabsf(acid_tan(x) / tanf(x) - 1.0f);
+        worst = e > worst ? e : worst;
+    }
+    CHECK(worst < 0.035f);
+}
+
 TEST(test_svf_cached_coefs_bit_exact)
 {
     acid_svf_t f = {0};
@@ -94,6 +138,9 @@ TEST(test_svf_cached_coefs_bit_exact)
 int main(void)
 {
     RUN(test_fast_rcp_exact_enough);
+    RUN(test_fast_exp2_close);
+    RUN(test_legacy_exp2_unchanged);
+    RUN(test_fast_tan_close);
     RUN(test_fine_tan_matches_libm);
     RUN(test_fast_sin_exact_enough);
     RUN(test_svf_cached_coefs_bit_exact);
