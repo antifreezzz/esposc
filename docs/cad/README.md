@@ -1,4 +1,10 @@
-# Корпуса esposc в FreeCAD
+# Корпуса esposc (архив FreeCAD)
+
+> **Актуальный CAD корпуса - параметрический OpenSCAD в [openscad/README.md](openscad/README.md)**
+> (`esposc_frame.scad`, готовые STL в `openscad/stl/`, автопроверка пересечений через `openscad/export_stl.py`).
+> Файлы FreeCAD (`.FCStd`) и HTML-генератор в этой папке оставлены как архив.
+
+## Архивные сборки FreeCAD
 
 | Вариант | Только детали корпуса | STL по деталям | Сборка с электроникой | Габарит корпуса |
 | --- | --- | --- | --- | --- |
