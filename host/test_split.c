@@ -485,7 +485,7 @@ TEST(test_sched_slot_cost)
     v.type = v.sel_type = ACID_TYPE_POLY_VA;
     CHECK(acid_sched_slot_cost_us(&v) == POLY_VA_COST_US);
     v.type = v.sel_type = ACID_TYPE_POLY_EP;
-    CHECK(acid_sched_slot_cost_us(&v) == 0); // заглушка до 4c
+    CHECK(acid_sched_slot_cost_us(&v) == POLY_EP_COST_US);
     v.type = v.sel_type = ACID_TYPE_OFF;
     CHECK(acid_sched_slot_cost_us(&v) == 0);
     v.type = v.sel_type = ACID_TYPES;

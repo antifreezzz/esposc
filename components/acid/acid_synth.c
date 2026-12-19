@@ -831,11 +831,6 @@ static void knob_petri(acid_synth_t *s, acid_voice_t *sl, int slot, int v)
     sl->ctrl_left = 0;
 }
 
-static int is_poly_stub(int type)
-{
-    return type == ACID_TYPE_POLY_EP;
-}
-
 // Полифонический VA (тип 27): 11 ручек движка E3..E13, E9 - транспозиция голоса.
 static void knob_poly_va(acid_synth_t *s, acid_voice_t *sl, int slot, int val)
 {
@@ -844,6 +839,18 @@ static void knob_poly_va(acid_synth_t *s, acid_voice_t *sl, int slot, int val)
         transpose_set(sl, val);
     } else if (slot >= ACID_PVA_WAVE && slot <= ACID_PVA_REL) {
         acid_poly_va_set_param(&sl->poly.va, slot, (uint8_t)val);
+    }
+    sl->ctrl_left = 0;
+}
+
+// Полифоническое электропиано (тип 28): 11 ручек движка E3..E13, E9 - транспозиция голоса.
+static void knob_poly_ep(acid_synth_t *s, acid_voice_t *sl, int slot, int val)
+{
+    (void)s;
+    if (slot == ACID_PEP_TRANS) {
+        transpose_set(sl, val);
+    } else if (slot >= ACID_PEP_CHAR && slot <= ACID_PEP_DETUNE) {
+        acid_poly_ep_set_param(&sl->poly.ep, slot, (uint8_t)val);
     }
     sl->ctrl_left = 0;
 }
@@ -865,8 +872,8 @@ static void knob_apply(acid_synth_t *s, acid_voice_t *v, int slot, int val)
         }
     } else if (v->type == ACID_TYPE_POLY_VA) {
         knob_poly_va(s, v, slot, val);
-    } else if (is_poly_stub(v->type)) {
-        // Движок POLY EP появится на этапе 4c; ручки только копятся в knob[].
+    } else if (v->type == ACID_TYPE_POLY_EP) {
+        knob_poly_ep(s, v, slot, val);
     } else if (v->type == ACID_TYPE_DRAW) {
         knob_draw(s, v, slot, val);
     } else {
@@ -903,8 +910,13 @@ static void type_defaults_plain(acid_synth_t *s, acid_voice_t *v)
         }
         v->p_accent = PLAITS_ACCENT;
         v->ctrl_left = 0;
-    } else if (is_poly_stub(v->type)) {
-        // Заглушка POLY EP до этапа 4c: движок молчит, ручки применяются при её реализации.
+    } else if (v->type == ACID_TYPE_POLY_EP) {
+        acid_poly_ep_init(&v->poly.ep, acid_voice_slot_sr(s, v));
+        for (int i = TYPE_ENC + 1; i <= ACID_PEP_DETUNE; i++) {
+            knob_apply(s, v, i, RAW_POLY[i]);
+        }
+        v->p_accent = PLAITS_ACCENT;
+        v->ctrl_left = 0;
     } else if (v->type == ACID_TYPE_DRAW) {
         acid_plaits_params_t *p = &v->pp;
         p->model = 0; // нативный DRAW не ходит в модели Plaits
@@ -997,6 +1009,11 @@ static void type_switch(acid_synth_t *s, acid_voice_t *v)
             acid_poly_va_note_on(&v->poly.va, n, acid_voice_note_hz(s, acid_voice_slot_note(s, v, n)), 0.8f,
                                  v->accented);
         }
+        for (int i = 0; v->type == ACID_TYPE_POLY_EP && i < v->nheld; i++) {
+            int n = v->held[i];
+            acid_poly_ep_note_on(&v->poly.ep, n, acid_voice_note_hz(s, acid_voice_slot_note(s, v, n)), 0.8f,
+                                 v->accented);
+        }
         v->ctrl_left = 0;
     }
     v->ppos = ACID_PLAITS_BLOCK;
@@ -1067,6 +1084,12 @@ static void poly_copy_params(const acid_synth_t *s, const acid_voice_t *src, aci
         for (int i = ACID_PVA_WAVE; i <= ACID_PVA_REL; i++) {
             if (i != ACID_PVA_TRANS) {
                 acid_poly_va_set_param(&dst->poly.va, i, src->poly.va.raw[i]);
+            }
+        }
+    } else if (dst->type == ACID_TYPE_POLY_EP && src->type == ACID_TYPE_POLY_EP) {
+        for (int i = ACID_PEP_CHAR; i <= ACID_PEP_DETUNE; i++) {
+            if (i != ACID_PEP_TRANS) {
+                acid_poly_ep_set_param(&dst->poly.ep, i, src->poly.ep.raw[i]);
             }
         }
     }
@@ -1178,6 +1201,11 @@ static void poly_type_switch(acid_synth_t *s, acid_voice_t *v, int leader)
         for (int i = 0; v->type == ACID_TYPE_POLY_VA && i < v->nheld; i++) {
             int n = v->held[i];
             acid_poly_va_note_on(&v->poly.va, n, acid_voice_note_hz(s, acid_voice_slot_note(s, v, n)), 0.8f,
+                                 v->accented);
+        }
+        for (int i = 0; v->type == ACID_TYPE_POLY_EP && i < v->nheld; i++) {
+            int n = v->held[i];
+            acid_poly_ep_note_on(&v->poly.ep, n, acid_voice_note_hz(s, acid_voice_slot_note(s, v, n)), 0.8f,
                                  v->accented);
         }
         v->ctrl_left = 0;
@@ -1679,7 +1707,7 @@ static int raw_knob(const acid_synth_t *s, int page, int enc)
         const uint8_t *def = sl->sel_type == 0                                                     ? RAW_303
                              : sl->sel_type == ACID_TYPE_PETRI                               ? RAW_PETRI
                              : sl->sel_type == ACID_TYPE_DRAW                                ? RAW_DRAW
-                             : (sl->sel_type == ACID_TYPE_POLY_VA || is_poly_stub(sl->sel_type)) ? RAW_POLY
+                             : (sl->sel_type == ACID_TYPE_POLY_VA || sl->sel_type == ACID_TYPE_POLY_EP) ? RAW_POLY
                                                                                               : RAW_PLAITS;
         return k != KNOB_NONE ? k : def[enc];
     }

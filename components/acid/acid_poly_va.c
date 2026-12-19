@@ -20,7 +20,7 @@ static float pva_time(float s)
 static float pva_decay_coef(float tau_s, float sr)
 {
     tau_s = pva_time(tau_s);
-    return acid_exp2(-1.44269504f * acid_rcp(tau_s * sr));
+    return acid_exp2_acc(-1.44269504f * acid_rcp(tau_s * sr));
 }
 
 static void pva_recalc_param(acid_poly_va_t *e, int id)

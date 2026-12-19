@@ -6,6 +6,7 @@
 #include "acid_engine.h"
 #include "acid_mod.h"
 #include "acid_poly_va.h"
+#include "acid_poly_ep.h"
 #include "acid_vfilt.h"
 #include "acid_voice.h"
 
@@ -86,6 +87,9 @@ static void note_on_ex(acid_synth_t *s, acid_voice_t *v, int note, int vel, uint
         } else if (v->type == ACID_TYPE_POLY_VA) {
             acid_poly_va_notes_off(&v->poly.va);
             acid_poly_va_note_on(&v->poly.va, note, acid_voice_note_hz(s, sn), (float)vel / 127.0f, vel > ACCENT_VEL);
+        } else if (v->type == ACID_TYPE_POLY_EP) {
+            acid_poly_ep_notes_off(&v->poly.ep);
+            acid_poly_ep_note_on(&v->poly.ep, note, acid_voice_note_hz(s, sn), (float)vel / 127.0f, vel > ACCENT_VEL);
         }
         v->ctrl_left = 0;
         return;
@@ -119,6 +123,9 @@ static void note_on_ex(acid_synth_t *s, acid_voice_t *v, int note, int vel, uint
         acid_vfilt_decay_trigger(&v->fenv, 1.0f);
     } else if (v->type == ACID_TYPE_POLY_VA) {
         acid_poly_va_note_on(&v->poly.va, note, acid_voice_note_hz(s, acid_voice_slot_note(s, v, note)),
+                             (float)vel / 127.0f, vel > ACCENT_VEL);
+    } else if (v->type == ACID_TYPE_POLY_EP) {
+        acid_poly_ep_note_on(&v->poly.ep, note, acid_voice_note_hz(s, acid_voice_slot_note(s, v, note)),
                              (float)vel / 127.0f, vel > ACCENT_VEL);
     }
     v->ctrl_left = 0; // новая нота: пересчитать сразу
@@ -276,6 +283,8 @@ static void poly_steal_clear(acid_voice_t *v)
     }
     if (v->type == ACID_TYPE_POLY_VA) {
         acid_poly_va_notes_off(&v->poly.va);
+    } else if (v->type == ACID_TYPE_POLY_EP) {
+        acid_poly_ep_notes_off(&v->poly.ep);
     }
     v->nheld = 0;
     v->pend_note = -1;
@@ -480,6 +489,8 @@ static void route_clear_voice(acid_voice_t *v)
 {
     if (v->type == ACID_TYPE_POLY_VA) {
         acid_poly_va_notes_off(&v->poly.va);
+    } else if (v->type == ACID_TYPE_POLY_EP) {
+        acid_poly_ep_notes_off(&v->poly.ep);
     }
     v->nheld = 0;
     v->pend_note = -1;
@@ -577,6 +588,8 @@ void acid_router_notes_off(acid_synth_t *s)
         }
         if (v->type == ACID_TYPE_POLY_VA) {
             acid_poly_va_notes_off(&v->poly.va);
+        } else if (v->type == ACID_TYPE_POLY_EP) {
+            acid_poly_ep_notes_off(&v->poly.ep);
         }
     }
 }

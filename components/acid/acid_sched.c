@@ -12,13 +12,11 @@ int acid_sched_slot_cost_us(const acid_voice_t *v)
     if (t < 0 || t >= ACID_TYPES) {
         return 0;
     }
-    if (t == ACID_TYPE_POLY_EP) {
-        return 0; // заглушка до 4c: движок молчит
-    }
     int c = t == 0 ? ACID_303_COST_US
             : t == ACID_TYPE_PETRI ? PETRI_COST_US
             : t == ACID_TYPE_DRAW ? DRAW_COST_US
             : t == ACID_TYPE_POLY_VA ? POLY_VA_COST_US
+            : t == ACID_TYPE_POLY_EP ? POLY_EP_COST_US
                                     : PLAITS_COST_US[t - 1];
     int drv = (t == v->type) ? (v->drv.drive > 0) : (v->knob[t][DRIVE_ENC] != KNOB_NONE && v->knob[t][DRIVE_ENC] > 0);
     return c + (drv ? DRIVE_COST_US : 0);

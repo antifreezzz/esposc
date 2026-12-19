@@ -3,17 +3,7 @@
 #include "acid_sched.h"
 #include "acid_osc.h"
 #include "acid_poly_va.h"
-
-// Заглушка POLY EP до этапа 4c: движок молчит.
-static int poly_stub_render(void *state, const acid_voice_ctl_t *ctl, float *out, int n)
-{
-    (void)state;
-    (void)ctl;
-    for (int i = 0; i < n; i++) {
-        out[i] = 0.0f;
-    }
-    return 0;
-}
+#include "acid_poly_ep.h"
 
 static void pva_init(void *st, float sr) { acid_poly_va_init(st, sr); }
 static void pva_reset(void *st) { acid_poly_va_reset(st); }
@@ -41,6 +31,33 @@ static int pva_render(void *st, const acid_voice_ctl_t *ctl, float *out, int n)
 {
     (void)ctl;
     return acid_poly_va_render(st, out, n);
+}
+static void pep_init(void *st, float sr) { acid_poly_ep_init(st, sr); }
+static void pep_reset(void *st) { acid_poly_ep_reset(st); }
+static void pep_set_rate(void *st, float sr) { acid_poly_ep_set_rate(st, sr); }
+static void pep_note_on(void *st, int note, float vel, int accent, int legato)
+{
+    (void)legato;
+    if (st) {
+        acid_poly_ep_note_on(st, note, acid_midi_to_hz(note), vel, accent);
+    }
+}
+static void pep_note_off(void *st, int note)
+{
+    if (st) {
+        acid_poly_ep_note_off(st, note);
+    }
+}
+static void pep_set_param(void *st, int id, uint8_t raw)
+{
+    if (st) {
+        acid_poly_ep_set_param(st, id, raw);
+    }
+}
+static int pep_render(void *st, const acid_voice_ctl_t *ctl, float *out, int n)
+{
+    (void)ctl;
+    return acid_poly_ep_render(st, out, n);
 }
 
 // Адаптеры движков подключаются к ops по мере перевода голоса на общий тракт.
@@ -95,7 +112,9 @@ static const acid_engine_ops_t ENGINE_OPS[ACID_TYPES] = {
     [27] = {.name = "POLY VA", .is_poly = 1, .uses_vfilt = 0, .cost_us_48k = POLY_VA_COST_US, .init = pva_init,
             .reset = pva_reset, .set_rate = pva_set_rate, .note_on = pva_note_on, .note_off = pva_note_off,
             .set_param = pva_set_param, .render = pva_render},
-    [28] = {.name = "POLY EP", .is_poly = 1, .uses_vfilt = 0, .cost_us_48k = 0, .render = poly_stub_render},
+    [28] = {.name = "POLY EP", .is_poly = 1, .uses_vfilt = 0, .cost_us_48k = POLY_EP_COST_US, .init = pep_init,
+            .reset = pep_reset, .set_rate = pep_set_rate, .note_on = pep_note_on, .note_off = pep_note_off,
+            .set_param = pep_set_param, .render = pep_render},
 };
 
 const acid_engine_ops_t *acid_engine_get(int type)

@@ -43,7 +43,7 @@ static void init_va(int page)
     acid_synth_set_knob(&s, page, 9, 0);    // E10 ATK короткая
     acid_synth_set_knob(&s, page, 10, 40);  // E11 DEC
     acid_synth_set_knob(&s, page, 11, 127); // E12 SUS максимум
-    acid_synth_set_knob(&s, page, 12, 40);  // E13 REL
+    acid_synth_set_knob(&s, page, 12, 0);   // E13 REL короткий
 }
 
 static void note_on(int ch, int note, int vel)
