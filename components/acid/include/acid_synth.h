@@ -180,7 +180,11 @@ typedef struct acid_synth {
     // Пул голосов чашки Петри: статический, без malloc; назначен не более чем двум активным PETRI-голосам.
     acid_petri_t petri_pool[ACID_PETRI_ACTIVE];
     float petri_depth[3];           // маршруты: пожиратели -> срез, мутаген -> резонанс, вихрь и прыжок -> огибающая
-    uint8_t auto_half[ACID_SLOTS]; // приоритетный Auto-Eco по цене моделей ядра 0
+    uint8_t auto_half[ACID_VOICES]; // единый Auto-Eco по голосам (индекс voice[k]): половинная частота
+    // Измерения для планировщика и Auto-Eco (мкс за кусок): пишет фаза событий/рендера ядра 1.
+    int sched_us[ACID_VOICES];
+    int sched_drums_us, sched_side_us, sched_rev_us, sched_ev_us, sched_fx_us;
+    uint16_t eco_calm; // гистерезис Auto-Eco: вызовы подряд ниже порога возврата
     acid_kick_t kick;
     acid_hat_t hat;
     acid_clap_t clap;
@@ -256,6 +260,7 @@ typedef struct acid_synth {
     uint8_t lock_base[ACID_SEQ_SYNTHS][ACID_KNOBS];
     uint16_t lock_mask[ACID_SEQ_SYNTHS];
 
+    uint8_t rv_both_layers; // снимок на фазе событий: оба слоя V3/V4 активны (для rv_duck в миксе)
     int save;          // ручка или тип поменялись: память ручек пора записать
 } acid_synth_t;
 
@@ -320,8 +325,14 @@ void acid_synth_render_drums(acid_synth_t *s, acid_synth_src_t *src, size_t n);
 void acid_synth_render_mix_lr(acid_synth_t *s, float *l, float *r, size_t n, const float *slot1, const float *layer0,
                               const float *layer1, const acid_synth_src_t *src, const acid_synth_side_t *side, float *rv_send,
                               const float *rv_wl, const float *rv_wr);
+// Обобщенный микс 4 голосов: vbuf[k] - готовый буфер voice[k] (на кусок вперёд), src - только ударка.
+void acid_synth_render_mix_voices_lr(acid_synth_t *s, float *l, float *r, size_t n, const float *const vbuf[ACID_VOICES],
+                                     const acid_synth_src_t *src, const acid_synth_side_t *side, float *rv_send,
+                                     const float *rv_wl, const float *rv_wr);
 void acid_synth_render_reverb(acid_synth_t *s, const float *send, float *wl, float *wr, size_t n);
-// Слой синта k отдельно, уже с громкостью (k = 0: слой синта 1 на ядре 0 рядом с синтом 2).
+// Голос k отдельно (k = 0..3), уже с громкостью и половинной частотой: один и тот же путь для всех голосов.
+void acid_synth_render_voice(acid_synth_t *s, int k, float *out, size_t n);
+// Слой синта k (голос 2+k) отдельно, уже с громкостью.
 void acid_synth_render_layer(acid_synth_t *s, int k, float *out, size_t n);
 
 #include "acid_sched.h"

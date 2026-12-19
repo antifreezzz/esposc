@@ -96,10 +96,10 @@ TEST(test_half_knob_is_switch)
     acid_synth_set_knob(&h, PAGE_FX, 14, 127);
     CHECK(acid_synth_knob(&h, PAGE_FX, 14) == 0);
     acid_synth_set_knob(&h, ACID_PAGE_LAYER1, 1, 0);
-    h.auto_half[0] = 1;
+    h.auto_half[ACID_SLOTS] = 1;
     acid_synth_render_layer(&h, 0, yf, 8);
     CHECK(h.voice[2].half);
-    h.auto_half[0] = 0;
+    h.auto_half[ACID_SLOTS] = 0;
     acid_synth_render_layer(&h, 0, yf, 8);
     CHECK(!h.voice[2].half);
 }
@@ -207,44 +207,41 @@ TEST(test_half_plaits_decay_compensated)
     CHECK(abs(wf - wh) <= wf * 35 / 100 + 2);
 }
 
-// Auto-Eco: снижение частоты ядра 0 выбирает младший по приоритету голос (LAYER/DUO раньше OWN TRACK).
+// Auto-Eco: единый для 4 голосов, LAYER уходит на 24 кГц раньше OWN, а хвост снимается с гистерезисом.
 TEST(test_auto_eco_priority)
 {
     static acid_synth_t s;
     float tmp[64];
 
     acid_synth_init(&s, SR);
-    acid_synth_set_knob(&s, 7, 1, 0);
+    acid_synth_set_knob(&s, 6, 1, 21); // V1 MODAL
+    acid_synth_set_knob(&s, 7, 1, 0);  // V2 303
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1, 1, 0);
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1 + 1, 1, 0);
+    acid_synth_flush_switches(&s);
     acid_synth_render_layer(&s, 0, tmp, 64);
     acid_synth_render_layer(&s, 1, tmp, 64);
-    CHECK(!s.auto_half[0] && !s.auto_half[1] && !s.voice[2].half && !s.voice[3].half);
+    CHECK(!s.auto_half[2] && !s.auto_half[3] && !s.voice[2].half && !s.voice[3].half);
 
-    acid_synth_set_knob(&s, 7, 1, 21); // MODAL
-    acid_synth_set_knob(&s, 7, 13, 100);
-    acid_synth_set_knob(&s, ACID_PAGE_LAYER1, 1, 21); // V3 MODAL
-    acid_synth_set_route(&s, 2, ACID_ROUTE_OWN, 2);
-    acid_synth_set_knob(&s, ACID_PAGE_LAYER1 + 1, 1, 20); // V4 STRING + drive
-    acid_synth_set_knob(&s, ACID_PAGE_LAYER1 + 1, 13, 100);
-    acid_synth_set_route(&s, 3, ACID_ROUTE_LAYER, 0);
-    CHECK(s.auto_half[1] == 1 && s.auto_half[0] == 0);
+    // LAYER V4 (voice3) тяжелее OWN V3 (voice2): при нагрузке выше порога LAYER уходит первым.
+    acid_synth_set_knob(&s, ACID_PAGE_LAYER1, 1, 21); // V3 MODAL, OWN-дорожка
+    acid_synth_set_knob(&s, ACID_PAGE_LAYER1 + 1, 1, 21);
+    acid_synth_set_knob(&s, ACID_PAGE_LAYER1 + 1, 13, 127); // V4 MODAL + перегруз
+    s.sched_fx_us = 420;
+    acid_synth_flush_switches(&s);
+    CHECK(s.auto_half[3] == 1 && s.auto_half[2] == 0);
     acid_synth_render_layer(&s, 0, tmp, 64);
     acid_synth_render_layer(&s, 1, tmp, 64);
     CHECK(!s.voice[2].half && s.voice[3].half);
 
-    // Обратный порядок ролей: V3 в LAYER должен уступать раньше, чем V4 в OWN_TRACK.
-    acid_synth_set_knob(&s, ACID_PAGE_LAYER1, 1, 21);
-    acid_synth_set_knob(&s, ACID_PAGE_LAYER1, 13, 100);
-    acid_synth_set_route(&s, 2, ACID_ROUTE_LAYER, 0);
-    acid_synth_set_knob(&s, ACID_PAGE_LAYER1 + 1, 1, 21);
-    acid_synth_set_knob(&s, ACID_PAGE_LAYER1 + 1, 13, 0);
-    acid_synth_set_route(&s, 3, ACID_ROUTE_OWN, 3);
-    CHECK(s.auto_half[0] == 1 && s.auto_half[1] == 0);
-
-    // Экстремальная нагрузка: оба дополнительных голоса уходят в Auto-Eco.
-    acid_synth_set_knob(&s, ACID_PAGE_LAYER1 + 1, 13, 127);
-    CHECK(s.auto_half[0] == 1 && s.auto_half[1] == 1);
+    // Нагрузка вернулась: возврат на 48 кГц только после ACID_ECO_HOLD вызовов подряд.
+    s.sched_fx_us = 0;
+    for (int i = 0; i < ACID_ECO_HOLD - 1; i++) {
+        acid_synth_flush_switches(&s);
+    }
+    CHECK(s.auto_half[3] == 1);
+    acid_synth_flush_switches(&s);
+    CHECK(s.auto_half[3] == 0);
 }
 
 // Ступень 3 защиты приглушает только младший по приоритету голос; ступень 4 - оба.

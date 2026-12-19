@@ -965,8 +965,8 @@ void acid_voice_run(acid_synth_t *s, acid_voice_t *v, float *out, int n)
     slot_run(s, v, out, n);
 }
 
-// Слой на половинную частоту или обратно: перегруз под новую частоту, высота и фильтр - на ближайшем сэмпле.
-static void layer_rate(acid_synth_t *s, acid_voice_t *lv, int half)
+// Голос на половинную частоту или обратно: перегруз под новую частоту, высота и фильтр - на ближайшем сэмпле.
+static void voice_rate(acid_synth_t *s, acid_voice_t *lv, int half)
 {
     lv->half = half;
     lv->hph = 0;
@@ -989,28 +989,34 @@ static int duck_first_idx(const acid_synth_t *s)
     return acid_sched_layer_prio(s, 0) <= acid_sched_layer_prio(s, 1) ? 0 : 1;
 }
 
-// Сэмпл слоя синта k, добавить к y. Время слоя идёт всегда: стек нот совпадает с синтом.
-static inline float layer_add(acid_synth_t *s, int k, float y)
+// Сэмпл голоса vk, добавить к y. Время голоса идёт всегда; у слоёв (2..3) выключенный голос не трогаем.
+static inline float voice_add(acid_synth_t *s, int vk, float y)
 {
-    acid_voice_t *lv = &s->voice[ACID_SLOTS + k];
-    if (!acid_voice_layer_on(lv)) {
+    acid_voice_t *lv = &s->voice[vk];
+    int layer = vk >= ACID_SLOTS;
+    if (layer && !acid_voice_layer_on(lv)) {
         return y; // выключенный слой не трогаем вовсе: стек нот возьмёт у синта при включении
     }
     slot_tick(s, lv);
-    // Защита на ступенях 3-4: слой плавно уходит и, затихнув, не считается.
-    float *d = &s->layer_duck[k];
-    int ducked = s->tight >= 4 || (s->tight == 3 && k == duck_first_idx(s));
-    if (ducked) {
-        if (*d == 0.0f) {
-            return y;
+    float duck = 1.0f;
+    if (layer) {
+        // Защита на ступенях 3-4: слой плавно уходит и, затихнув, не считается.
+        int k = vk - ACID_SLOTS;
+        float *d = &s->layer_duck[k];
+        int ducked = s->tight >= 4 || (s->tight == 3 && k == duck_first_idx(s));
+        if (ducked) {
+            if (*d == 0.0f) {
+                return y;
+            }
+            *d = *d > ACID_DUCK_DOWN ? *d - ACID_DUCK_DOWN : 0.0f;
+        } else if (*d < 1.0f) {
+            *d = *d < 1.0f - ACID_DUCK_UP ? *d + ACID_DUCK_UP : 1.0f;
         }
-        *d = *d > ACID_DUCK_DOWN ? *d - ACID_DUCK_DOWN : 0.0f;
-    } else if (*d < 1.0f) {
-        *d = *d < 1.0f - ACID_DUCK_UP ? *d + ACID_DUCK_UP : 1.0f;
+        duck = *d;
     }
-    int half = s->auto_half[k] || s->tight >= 2; // Auto-Eco или защита
+    int half = s->auto_half[vk] || (layer && s->tight >= 2); // Auto-Eco или защита
     if (half != lv->half) {
-        layer_rate(s, lv, half);
+        voice_rate(s, lv, half);
     }
     float out;
     if (!lv->half) {
@@ -1024,23 +1030,27 @@ static inline float layer_add(acid_synth_t *s, int k, float y)
     } else {
         out = lv->hlast;
     }
-    return y + *d * out; // громкость, панорама и посылы шины - в acid_synth_render_mix_lr
+    return y + duck * out; // громкость, панорама и посылы шины - в acid_synth_render_mix_lr
 }
 
-// Слой синта k поверх out: полная и половинная частота (при обычных условиях) считаются кусками.
-static void layer_mix(acid_synth_t *s, int k, float *out, size_t n)
+// Голос vk куском: полная и половинная частота (при обычных условиях) считаются кусками.
+// Один путь для всех 4 голосов: у слоёв дополнительно защита по приоритету и выключение в OFF.
+static void voice_mix(acid_synth_t *s, int vk, float *out, size_t n)
 {
-    acid_voice_t *lv = &s->voice[ACID_SLOTS + k];
+    acid_voice_t *lv = &s->voice[vk];
+    int layer = vk >= ACID_SLOTS;
+    int k = layer ? vk - ACID_SLOTS : 0;
     float tmp[MIX_CHUNK];
     size_t i = 0;
     while (i < n) {
-        if (!acid_voice_layer_on(lv)) {
+        if (layer && !acid_voice_layer_on(lv)) {
             return;
         }
-        int half = s->auto_half[k] || s->tight >= 2;
-        int ducked = s->tight >= 4 || (s->tight == 3 && k == duck_first_idx(s));
-        if (half && lv->half && !ducked && s->layer_duck[k] == 1.0f && lv->fade == 0 && lv->pend_note < 0 &&
-            lv->hph == 0 && (n - i) >= 2) {
+        int half = s->auto_half[vk] || (layer && s->tight >= 2);
+        int ducked = layer && (s->tight >= 4 || (s->tight == 3 && k == duck_first_idx(s)));
+        float d = layer ? s->layer_duck[k] : 1.0f;
+        if (half && lv->half && !ducked && d == 1.0f && lv->fade == 0 && lv->pend_note < 0 && lv->hph == 0 &&
+            (n - i) >= 2) {
             size_t pairs = (n - i) / 2;
             if (pairs > MIX_CHUNK) {
                 pairs = MIX_CHUNK;
@@ -1058,8 +1068,8 @@ static void layer_mix(acid_synth_t *s, int k, float *out, size_t n)
             i += 2 * pairs;
             continue;
         }
-        if (half || lv->half || ducked || s->layer_duck[k] != 1.0f || lv->fade != 0) {
-            out[i] = layer_add(s, k, out[i]);
+        if (half || lv->half || ducked || d != 1.0f || lv->fade != 0) {
+            out[i] = voice_add(s, vk, out[i]);
             i++;
             continue;
         }
@@ -1073,7 +1083,12 @@ static void layer_mix(acid_synth_t *s, int k, float *out, size_t n)
     }
 }
 
+void acid_voice_voice_mix(acid_synth_t *s, int k, float *out, size_t n)
+{
+    voice_mix(s, k, out, n);
+}
+
 void acid_voice_layer_mix(acid_synth_t *s, int k, float *out, size_t n)
 {
-    layer_mix(s, k, out, n);
+    voice_mix(s, ACID_SLOTS + k, out, n);
 }

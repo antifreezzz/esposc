@@ -48,5 +48,7 @@ void acid_voice_slot_tick(acid_synth_t *s, acid_voice_t *v);
 float acid_voice_next(acid_synth_t *s, acid_voice_t *v, int gate);
 // Куском: разбор типа раз на кусок, внутри без межфайловых вызовов на сэмпл.
 void acid_voice_run(acid_synth_t *s, acid_voice_t *v, float *out, int n);
-// Слой синта k поверх out: полная и половинная частота считаются кусками.
+// Голос voice[k] поверх out: полная и половинная частота считаются кусками.
+void acid_voice_voice_mix(acid_synth_t *s, int k, float *out, size_t n);
+// Слой синта k (голос 2+k) поверх out.
 void acid_voice_layer_mix(acid_synth_t *s, int k, float *out, size_t n);

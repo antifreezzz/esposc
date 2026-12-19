@@ -362,7 +362,7 @@ TEST(petri_v3_half_keeps_pitch)
         acid_synth_petri(&s, &pf);
         send(&s, ACID_MIDI_NOTE_ON, 6, 57, 100); // A3 = 220 Гц
         if (half) {
-            s.auto_half[0] = 1; // половинная частота V3
+            s.tight = 2; // защита переводит слои на половинную частоту (как Auto-Eco)
         }
         rms(9600); // кроссфейд таблицы и атака
         CHECK(s.voice[2].half == half);

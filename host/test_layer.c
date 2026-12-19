@@ -235,7 +235,7 @@ TEST(test_guard_skips_half_when_knob_on)
 {
     init2();
     acid_synth_set_knob(&b, ACID_PAGE_LAYER1, 1, 0);
-    b.auto_half[0] = 1; // голос V3 уже понижен Auto-Eco
+    b.auto_half[ACID_SLOTS] = 1; // голос V3 уже понижен Auto-Eco
     load_n(&b, 1.0f, 30 + ACID_LOAD_STEP);
     CHECK(b.tight == 3);
 }

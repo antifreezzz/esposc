@@ -313,7 +313,7 @@ TEST(test_glide_linear_half_layer)
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1 + 1, 1, 0); // слой синта 2 - 303
     render(9600); // переключение типа и Auto-Eco
     CHECK(s.voice[3].type == 0);
-    s.auto_half[1] = 1; // V4 на половинной частоте
+    s.tight = 2; // V4 (слой) на половинной частоте
     render(9600);
     CHECK(s.voice[3].half == 1);
     linear_case(&s.voice[3], SEQ2, 0.06);

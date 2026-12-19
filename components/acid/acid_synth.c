@@ -291,10 +291,14 @@ void acid_synth_init(acid_synth_t *s, float sr)
         s->duo_rr[k] = 0;
         s->duo_last_voice[k] = -1;
     }
-    s->auto_half[0] = s->auto_half[1] = 0;
+    memset(s->auto_half, 0, sizeof s->auto_half);
+    memset(s->sched_us, 0, sizeof s->sched_us);
+    s->sched_drums_us = s->sched_side_us = s->sched_rev_us = s->sched_ev_us = s->sched_fx_us = 0;
+    s->eco_calm = 0;
     s->petri_depth[0] = -0.6f;
     s->petri_depth[1] = 0.7f;
     s->petri_depth[2] = 0.6f;
+    s->rv_both_layers = 0;
     s->save = 0;
     acid_kick_init(&s->kick, sr);
     acid_hat_init(&s->hat, sr);
@@ -452,7 +456,7 @@ void acid_synth_set_load(acid_synth_t *s, float load)
         }
         int l0 = acid_voice_layer_on(&s->voice[ACID_SLOTS]), l1 = acid_voice_layer_on(&s->voice[ACID_SLOTS + 1]);
         int layers = l0 || l1, both_layers = l0 && l1; // без слоёв ступеням 2-4 нечего делать
-        int all_half = (!l0 || s->auto_half[0]) && (!l1 || s->auto_half[1]);
+        int all_half = (!l0 || s->auto_half[ACID_SLOTS]) && (!l1 || s->auto_half[ACID_SLOTS + 1]);
         if (s->tight == 1 && layers && (load >= ACID_LOAD_OVER || ++s->hot >= ACID_LOAD_STEP)) {
             // Одного голоса перкуссии не хватило: слои на половинную частоту, а если активные уже на half -
             // сразу приглушаем младший слой.
@@ -963,6 +967,10 @@ void acid_synth_flush_switches(acid_synth_t *s)
             type_switch(s, &s->voice[k]);
         }
     }
+    // Единый Auto-Eco в фазе событий: ядро 0 спит, частота голосов выбирается до рендера кусков.
+    acid_sched_auto_eco(s);
+    s->rv_both_layers = (uint8_t)(acid_voice_layer_on(&s->voice[ACID_SLOTS]) &&
+                                  acid_voice_layer_on(&s->voice[ACID_SLOTS + 1]));
 }
 
 // Запрос типа голоса: PETRI занимает слот пула, не больше двух активных PETRI на синт.
@@ -1984,19 +1992,30 @@ void acid_synth_midi(acid_synth_t *s, const acid_midi_event_t *ev)
     }
 }
 
+void acid_synth_render_voice(acid_synth_t *s, int k, float *out, size_t n)
+{
+    if (k < 0 || k >= ACID_VOICES) {
+        memset(out, 0, n * sizeof *out);
+        return;
+    }
+    memset(out, 0, n * sizeof *out);
+    acid_voice_voice_mix(s, k, out, n);
+}
+
 void acid_synth_render_slot(acid_synth_t *s, int k, float *out, size_t n)
 {
     if (k < 0 || k >= ACID_VOICES) {
         memset(out, 0, n * sizeof *out);
         return;
     }
-    acid_voice_run(s, &s->voice[k], out, (int)n);
+    // Для голосов 0/1 без половинной частоты это прежний прямой прогон slot_run, бит в бит.
+    memset(out, 0, n * sizeof *out);
+    acid_voice_voice_mix(s, k, out, n);
 }
 
 void acid_synth_render_layer(acid_synth_t *s, int k, float *out, size_t n)
 {
-    memset(out, 0, n * sizeof *out);
-    acid_voice_layer_mix(s, k, out, n);
+    acid_synth_render_voice(s, ACID_SLOTS + k, out, n);
 }
 
 void acid_synth_render_side(acid_synth_t *s, acid_synth_side_t *side, size_t n)
@@ -2012,7 +2031,7 @@ void acid_synth_render_side(acid_synth_t *s, acid_synth_side_t *side, size_t n)
 void acid_synth_render_src(acid_synth_t *s, acid_synth_src_t *src, size_t n)
 {
     ACID_PROF_T(t);
-    acid_voice_run(s, &s->voice[0], src->y, (int)n);
+    acid_synth_render_voice(s, 0, src->y, n);
     ACID_PROF_ADD(ACID_PROF_SYNTH1, t);
 }
 
@@ -2080,9 +2099,9 @@ static int mix_moving(const acid_synth_t *s)
     return 0;
 }
 
-void acid_synth_render_mix_lr(acid_synth_t *s, float *l, float *r, size_t n, const float *slot1, const float *layer0,
-                              const float *layer1, const acid_synth_src_t *src, const acid_synth_side_t *side, float *rv_send,
-                              const float *rv_wl, const float *rv_wr)
+static void mix_voices_impl(acid_synth_t *s, float *l, float *r, size_t n, const float *const vb[ACID_VOICES],
+                            const acid_synth_src_t *src, const acid_synth_side_t *side, float *rv_send,
+                            const float *rv_wl, const float *rv_wr)
 {
     ACID_PROF_T(t);
     s->clock_now += (uint32_t)n; // время клока идёт в неподвижном пути ядра 1, не в рендере V1
@@ -2098,7 +2117,7 @@ void acid_synth_render_mix_lr(acid_synth_t *s, float *l, float *r, size_t n, con
         if (moving) {
             mix_step_smooth(s);
         }
-        float vx[ACID_VOICES] = {src->y[i], slot1[i], layer0 ? layer0[i] : 0.0f, layer1 ? layer1[i] : 0.0f};
+        float vx[ACID_VOICES] = {vb[0][i], vb[1][i], vb[2] ? vb[2][i] : 0.0f, vb[3] ? vb[3][i] : 0.0f};
         float mix_l = 0.0f, mix_r = 0.0f, dl = 0.0f, rv = 0.0f;
         for (int k = 0; k < ACID_VOICES; k++) {
             const acid_voice_bus_t *b = &s->voice[k].bus;
@@ -2123,7 +2142,7 @@ void acid_synth_render_mix_lr(acid_synth_t *s, float *l, float *r, size_t n, con
     acid_delay_mix2(&s->delay, send, l, r, (int)n);
     ACID_PROF_SPAN(ACID_PROF_FXDELAY, tp);
     tp = ACID_PROF_NOW();
-    int both_layers = acid_voice_layer_on(&s->voice[ACID_SLOTS]) && acid_voice_layer_on(&s->voice[ACID_SLOTS + 1]);
+    int both_layers = s->rv_both_layers;
     int rv_ducked = s->tight >= (both_layers ? 4 : 3);
     if (rv_wl && (s->rv_wet > 0.0f || s->rv_wet_s > 0.0f) && (s->rv_duck > 0.0f || !rv_ducked)) {
         float ws = s->rv_wet_s, c = s->mix_coef;
@@ -2165,6 +2184,21 @@ void acid_synth_render_mix_lr(acid_synth_t *s, float *l, float *r, size_t n, con
     s->drive_s = ds;
     ACID_PROF_SPAN(ACID_PROF_FXSAT, tp);
     ACID_PROF_SPAN(ACID_PROF_FX, t);
+}
+
+void acid_synth_render_mix_lr(acid_synth_t *s, float *l, float *r, size_t n, const float *slot1, const float *layer0,
+                              const float *layer1, const acid_synth_src_t *src, const acid_synth_side_t *side, float *rv_send,
+                              const float *rv_wl, const float *rv_wr)
+{
+    const float *vb[ACID_VOICES] = {src->y, slot1, layer0, layer1};
+    mix_voices_impl(s, l, r, n, vb, src, side, rv_send, rv_wl, rv_wr);
+}
+
+void acid_synth_render_mix_voices_lr(acid_synth_t *s, float *l, float *r, size_t n, const float *const vbuf[ACID_VOICES],
+                                     const acid_synth_src_t *src, const acid_synth_side_t *side, float *rv_send,
+                                     const float *rv_wl, const float *rv_wr)
+{
+    mix_voices_impl(s, l, r, n, vbuf, src, side, rv_send, rv_wl, rv_wr);
 }
 
 void acid_synth_render_with_lr(acid_synth_t *s, float *l, float *r, size_t n, const float *slot1)
