@@ -2,6 +2,7 @@
 #include "acid_draw.h"
 #include "acid_draw_page.h"
 #include "acid_engine.h"
+#include "acid_vfilt.h"
 #include "acid_voice.h"
 #include "test.h"
 
@@ -57,28 +58,28 @@ static void type(int t)
 
 static float slot_hz(int k)
 {
-    return exp2f(s.slot[k].pitch_log2);
+    return exp2f(s.voice[k].pitch_log2);
 }
 
 TEST(test_slot_type_is_screen_value)
 {
     type(3);
-    CHECK(s.slot[0].type == 3);
+    CHECK(s.voice[0].type == 3);
     type(24);
-    CHECK(s.slot[0].type == 24);
+    CHECK(s.voice[0].type == 24);
     type(27); // вне списка (25 - PETRI, 26 - DRAW, 27 - «выкл» только у слоя): игнор
-    CHECK(s.slot[0].type == 24);
+    CHECK(s.voice[0].type == 24);
     type(127);
-    CHECK(s.slot[0].type == 24);
+    CHECK(s.voice[0].type == 24);
     type(0);
-    CHECK(s.slot[0].type == 0);
+    CHECK(s.voice[0].type == 0);
 }
 
 TEST(test_slot_defaults)
 {
     live();
-    CHECK(s.slot[0].type == 0);
-    CHECK(s.slot[1].type == FM2);
+    CHECK(s.voice[0].type == 0);
+    CHECK(s.voice[1].type == FM2);
 }
 
 TEST(test_slot_type_select)
@@ -86,12 +87,12 @@ TEST(test_slot_type_select)
     live();
     page(6);
     type(24);
-    CHECK(s.slot[0].type == 24);
+    CHECK(s.voice[0].type == 24);
     type(FM2);
-    CHECK(s.slot[0].type == FM2);
+    CHECK(s.voice[0].type == FM2);
     type(0);
-    CHECK(s.slot[0].type == 0);
-    CHECK(s.slot[1].type == FM2); // другой синт не задет
+    CHECK(s.voice[0].type == 0);
+    CHECK(s.voice[1].type == FM2); // другой синт не задет
 }
 
 TEST(test_slot_plaits_plays)
@@ -99,7 +100,7 @@ TEST(test_slot_plaits_plays)
     live();
     page(6);
     type(FM2);
-    CHECK(s.slot[0].type == FM2);
+    CHECK(s.voice[0].type == FM2);
     cc(4, 0); // timbre 0: FM без модуляции, чистый синус
     on(BASS, 45, 100);
     rms(4800);
@@ -124,7 +125,7 @@ TEST(test_slot_plaits_level)
     live();
     page(6);
     type(FM2);
-    CHECK(s.slot[0].type == FM2);
+    CHECK(s.voice[0].type == FM2);
     on(BASS, 45, 100);
     rms(2400);
     float rfm = rms(24000);
@@ -137,7 +138,7 @@ static void trace_trigger(int blocks, int *lows, int *highs)
     *lows = *highs = 0;
     for (int b = 0; b < blocks; b++) {
         rms(BLK);
-        if (s.slot[0].pp.trigger) {
+        if (s.voice[0].pp.trigger) {
             (*highs)++;
         } else {
             (*lows)++;
@@ -159,7 +160,7 @@ TEST(test_plaits_slot_retrigger)
     trace_trigger(40, &lows, &highs);
     CHECK(lows >= 1);
     CHECK(highs >= 30);
-    CHECK(s.slot[0].pp.trigger == 1);
+    CHECK(s.voice[0].pp.trigger == 1);
 }
 
 TEST(test_plaits_slot_slide)
@@ -199,7 +200,7 @@ static void check_switch(int t)
     float before = max_jump(960);
     cc(2, t);
     float during = max_jump(2 * 192 + 48);
-    CHECK(s.slot[0].type == t);
+    CHECK(s.voice[0].type == t);
     float after = max_jump(960);
     float ref = before > after ? before : after;
     CHECK(during < ref * 1.2f + 0.005f);
@@ -219,18 +220,18 @@ TEST(test_slot_knob_memory)
     live();
     page(6);
     cc(3, 0); // 303: cutoff
-    CHECK_NEAR(s.slot[0].cut_base, 60.0f, 0.1f);
+    CHECK_NEAR(s.voice[0].cut_base, 60.0f, 0.1f);
     type(FM2);
     cc(3, 100); // Plaits: harmonics
-    CHECK_NEAR(s.slot[0].pp.harmonics, 100 / 127.0f, 1e-4f);
+    CHECK_NEAR(s.voice[0].pp.harmonics, 100 / 127.0f, 1e-4f);
     type(0);
-    CHECK_NEAR(s.slot[0].cut_base, 60.0f, 0.1f);
+    CHECK_NEAR(s.voice[0].cut_base, 60.0f, 0.1f);
     type(FM2);
-    CHECK_NEAR(s.slot[0].pp.harmonics, 100 / 127.0f, 1e-4f);
+    CHECK_NEAR(s.voice[0].pp.harmonics, 100 / 127.0f, 1e-4f);
     type(FM2 + 1); // эту модель не трогали: умолчания, а не ручки FM
-    CHECK_NEAR(s.slot[0].pp.harmonics, 0.5f, 1e-6f);
+    CHECK_NEAR(s.voice[0].pp.harmonics, 0.5f, 1e-6f);
     page(7);
-    CHECK_NEAR(s.slot[1].pp.harmonics, 0.5f, 1e-6f); // синт 2 со своей памятью
+    CHECK_NEAR(s.voice[1].pp.harmonics, 0.5f, 1e-6f); // синт 2 со своей памятью
 }
 
 // Смена типа не выполняется посреди рендера: уход ставит switch_pending, а type_switch идёт только в фазе событий.
@@ -241,36 +242,36 @@ TEST(test_slot_switch_pending_out_of_render)
     on(BASS, 45, 127);
     rms(960);
     cc(2, FM2);
-    CHECK(s.slot[0].type == 0);
-    CHECK(s.slot[0].fade > 0);
-    CHECK(s.slot[0].switch_pending == 0);
+    CHECK(s.voice[0].type == 0);
+    CHECK(s.voice[0].fade > 0);
+    CHECK(s.voice[0].switch_pending == 0);
     static acid_synth_src_t src;
     for (int i = 0; i < 3; i++) {
         acid_synth_render_src(&s, &src, ACID_SPLIT_MAX); // уход 192 сэмпла
     }
-    CHECK(s.slot[0].type == 0); // старый тип ещё не сменён рендером
-    CHECK(s.slot[0].fade == 0);
-    CHECK(s.slot[0].switch_pending == 1);
-    uint32_t now0 = s.slot[0].now;
+    CHECK(s.voice[0].type == 0); // старый тип ещё не сменён рендером
+    CHECK(s.voice[0].fade == 0);
+    CHECK(s.voice[0].switch_pending == 1);
+    uint32_t now0 = s.voice[0].now;
     acid_synth_render_src(&s, &src, ACID_SPLIT_MAX);
     int zeros = 1;
     for (int i = 0; i < ACID_SPLIT_MAX; i++) {
         zeros &= src.y[i] == 0.0f;
     }
     CHECK(zeros); // пока висит смена, голос молчит
-    CHECK(s.slot[0].type == 0);
-    CHECK(s.slot[0].switch_pending == 1);
-    CHECK(s.slot[0].now == now0 + ACID_SPLIT_MAX); // время голоса идёт
+    CHECK(s.voice[0].type == 0);
+    CHECK(s.voice[0].switch_pending == 1);
+    CHECK(s.voice[0].now == now0 + ACID_SPLIT_MAX); // время голоса идёт
     acid_synth_flush_switches(&s);                 // фаза событий
-    CHECK(s.slot[0].switch_pending == 0);
-    CHECK(s.slot[0].type == FM2);
-    CHECK(s.slot[0].fade == -192);
+    CHECK(s.voice[0].switch_pending == 0);
+    CHECK(s.voice[0].type == FM2);
+    CHECK(s.voice[0].fade == -192);
     for (int i = 0; i < 3; i++) {
         acid_synth_render_src(&s, &src, ACID_SPLIT_MAX); // приход нового типа
     }
-    CHECK(s.slot[0].type == FM2);
-    CHECK(s.slot[0].fade == 0);
-    CHECK(s.slot[0].switch_pending == 0);
+    CHECK(s.voice[0].type == FM2);
+    CHECK(s.voice[0].fade == 0);
+    CHECK(s.voice[0].switch_pending == 0);
     acid_synth_render_slot(&s, 0, buf, 4800);
     double sq = 0.0;
     for (int i = 0; i < 4800; i++) {
@@ -291,15 +292,15 @@ TEST(test_slot_switch_pending_retypes)
     for (int i = 0; i < 3; i++) {
         acid_synth_render_src(&s, &src, ACID_SPLIT_MAX);
     }
-    CHECK(s.slot[0].switch_pending == 1);
+    CHECK(s.voice[0].switch_pending == 1);
     cc(2, 3); // передумали, пока смена висит
-    CHECK(s.slot[0].type == 0);
-    CHECK(s.slot[0].fade == 0);
-    CHECK(s.slot[0].switch_pending == 1);
+    CHECK(s.voice[0].type == 0);
+    CHECK(s.voice[0].fade == 0);
+    CHECK(s.voice[0].switch_pending == 1);
     acid_synth_flush_switches(&s);
-    CHECK(s.slot[0].type == 3);
-    CHECK(s.slot[0].switch_pending == 0);
-    CHECK(s.slot[0].fade == -192);
+    CHECK(s.voice[0].type == 3);
+    CHECK(s.voice[0].switch_pending == 0);
+    CHECK(s.voice[0].fade == -192);
 }
 
 // Ручка сразу после смены типа (тип ещё уходит) - выбранному типу, как на экране, а не уходящему.
@@ -310,11 +311,11 @@ TEST(test_slot_knob_during_switch)
     cc(3, 0); // 303: cutoff
     cc(2, FM2);
     cc(3, 100); // уже Plaits: harmonics
-    CHECK(s.slot[0].type == 0);
-    CHECK_NEAR(s.slot[0].cut_base, 60.0f, 0.1f); // 303 не тронут
+    CHECK(s.voice[0].type == 0);
+    CHECK_NEAR(s.voice[0].cut_base, 60.0f, 0.1f); // 303 не тронут
     rms(960);
-    CHECK(s.slot[0].type == FM2);
-    CHECK_NEAR(s.slot[0].pp.harmonics, 100 / 127.0f, 1e-4f);
+    CHECK(s.voice[0].type == FM2);
+    CHECK_NEAR(s.voice[0].pp.harmonics, 100 / 127.0f, 1e-4f);
 }
 
 TEST(test_slot_plaits_page)
@@ -322,7 +323,7 @@ TEST(test_slot_plaits_page)
     live();
     page(6);
     type(FM2);
-    acid_slot_t *v = &s.slot[0];
+    acid_voice_t *v = &s.voice[0];
     cc(3, 127);
     CHECK_NEAR(v->pp.harmonics, 1.0f, 1e-6f);
     cc(4, 0);
@@ -387,8 +388,8 @@ TEST(test_slot_plaits_sleeps_after_note)
         for (int i = 0; i < 10; i++) {
             acid_synth_render_slot(&s, 1, buf, 48000); // 10 с хвоста
         }
-        if (s.slot[1].idle < 400) { // IDLE_BLOCKS
-            printf("  type %d: idle %d\n", t, s.slot[1].idle);
+        if (s.voice[1].idle < 400) { // IDLE_BLOCKS
+            printf("  type %d: idle %d\n", t, s.voice[1].idle);
             CHECK(0);
         }
     }
@@ -402,10 +403,10 @@ TEST(test_slot_303_sleeps_after_note)
     rms(4800);
     off(BASS, 45);
     rms(48000);
-    float ph = s.slot[0].osc.phase;
+    float ph = s.voice[0].osc.phase;
     float r = rms(4800);
     CHECK(r == 0.0f);
-    CHECK(s.slot[0].osc.phase == ph);
+    CHECK(s.voice[0].osc.phase == ph);
     on(BASS, 45, 100);
     CHECK(rms(4800) > 0.01f);
 }
@@ -449,10 +450,10 @@ TEST(test_slot_export_import)
     acid_synth_init(&b, SR);
     acid_synth_notes_off(&b);
     CHECK(acid_synth_import(&b, blob, sizeof blob) == 1);
-    CHECK(b.slot[0].type == 5);
-    CHECK_NEAR(b.slot[0].pp.timbre, 1.0f, 1e-6f);
-    CHECK(b.slot[1].type == 0);
-    CHECK_NEAR(b.slot[1].res, 0.0f, 1e-6f);
+    CHECK(b.voice[0].type == 5);
+    CHECK_NEAR(b.voice[0].pp.timbre, 1.0f, 1e-6f);
+    CHECK(b.voice[1].type == 0);
+    CHECK_NEAR(b.voice[1].res, 0.0f, 1e-6f);
     blob[0] ^= 0xFF; // чужой или битый blob не применяется
     CHECK(acid_synth_import(&b, blob, sizeof blob) == 0);
 }
@@ -504,7 +505,7 @@ TEST(test_slot_import_applies_type)
     acid_synth_export(&s, blob, sizeof blob);
     acid_synth_init(&b, SR);
     CHECK(acid_synth_import(&b, blob, sizeof blob));
-    CHECK(b.slot[0].type == FM2);
+    CHECK(b.voice[0].type == FM2);
 }
 
 // Страницы без своих knob[] синтов (микс, ударка, тарелки, перкуссия, эффекты, Grids, чашка) - тоже в blob.
@@ -599,7 +600,7 @@ TEST(test_blob_v4_still_imports)
     acid_synth_init(&b, SR);
     acid_synth_notes_off(&b);
     CHECK(acid_synth_import(&b, blob, v4) == 1);
-    CHECK(b.slot[0].type == FM2);
+    CHECK(b.voice[0].type == FM2);
     static acid_synth_t d;
     acid_synth_init(&d, SR);
     CHECK(acid_synth_knob(&b, 0, 1) == acid_synth_knob(&d, 0, 1));
@@ -655,16 +656,16 @@ TEST(test_voice_chunk_matches_single_step)
     acid_synth_midi(&b, &ev);
 
     static float warm_a[320], chunk[384], single[384];
-    acid_voice_run(&a, &a.slot[0], warm_a, 320);
+    acid_voice_run(&a, &a.voice[0], warm_a, 320);
     for (int i = 0; i < 320; i++) {
-        acid_voice_slot_tick(&b, &b.slot[0]);
-        (void)acid_voice_next(&b, &b.slot[0], b.slot[0].nheld > 0);
+        acid_voice_slot_tick(&b, &b.voice[0]);
+        (void)acid_voice_next(&b, &b.voice[0], b.voice[0].nheld > 0);
     }
 
-    acid_voice_run(&a, &a.slot[0], chunk, 384);
+    acid_voice_run(&a, &a.voice[0], chunk, 384);
     for (int i = 0; i < 384; i++) {
-        acid_voice_slot_tick(&b, &b.slot[0]);
-        single[i] = acid_voice_next(&b, &b.slot[0], b.slot[0].nheld > 0);
+        acid_voice_slot_tick(&b, &b.voice[0]);
+        single[i] = acid_voice_next(&b, &b.voice[0], b.voice[0].nheld > 0);
     }
 
     double energy = 0.0;
@@ -678,7 +679,175 @@ TEST(test_voice_chunk_matches_single_step)
     CHECK(finite);
     CHECK(energy > 0.01);
     CHECK(diff == 0);
-    CHECK(a.slot[0].now == b.slot[0].now);
+    CHECK(a.voice[0].now == b.voice[0].now);
+}
+
+// Симметричный voice[0..3]: шина каждого голоса заполняется из ручек и обновляется при их повороте.
+TEST(test_voice_bus_init_and_sync)
+{
+    live();
+    CHECK_NEAR(s.voice[0].bus.gain, s.voice[0].gain, 1e-6f);
+    CHECK_NEAR(s.voice[1].bus.gain, s.voice[1].gain, 1e-6f);
+    CHECK_NEAR(s.voice[2].bus.gain, s.voice[2].gain * s.layer_gain[0], 1e-6f);
+    CHECK_NEAR(s.voice[3].bus.gain, s.voice[3].gain * s.layer_gain[1], 1e-6f);
+    CHECK_NEAR(s.voice[0].bus.pan_l, s.pan_l[ACID_PAN_SYNTH1], 1e-6f);
+    CHECK_NEAR(s.voice[0].bus.pan_r, s.pan_r[ACID_PAN_SYNTH1], 1e-6f);
+    CHECK_NEAR(s.voice[2].bus.pan_l, s.pan_l[ACID_PAN_SYNTH1], 1e-6f);
+    CHECK_NEAR(s.voice[1].bus.pan_l, s.pan_l[ACID_PAN_SYNTH2], 1e-6f);
+    CHECK_NEAR(s.voice[3].bus.pan_l, s.pan_l[ACID_PAN_SYNTH2], 1e-6f);
+    CHECK_NEAR(s.voice[0].bus.delay_send, 0.0f, 1e-6f);
+    CHECK_NEAR(s.voice[1].bus.delay_send, 0.0f, 1e-6f);
+    CHECK_NEAR(s.voice[0].bus.reverb_send, 64.0f / 127.0f, 1e-6f);
+
+    acid_synth_set_knob(&s, 0, 3, 127); // громкость V1
+    CHECK_NEAR(s.voice[0].gain, 1.35f, 1e-5f);
+    CHECK_NEAR(s.voice[0].bus.gain, 1.35f, 1e-5f);
+    CHECK_NEAR(s.voice[2].bus.gain, 1.35f * s.layer_gain[0], 1e-5f);
+    acid_synth_set_knob(&s, 8, 12, 64); // громкость V3 (FX 13)
+    CHECK_NEAR(s.layer_gain[0], 64.0f / 127.0f, 1e-6f);
+    CHECK_NEAR(s.voice[2].bus.gain, s.voice[2].gain * s.layer_gain[0], 1e-6f);
+
+    acid_synth_set_knob(&s, 0, 13, 0); // панорама V1 влево
+    CHECK_NEAR(s.voice[0].bus.pan_l, s.pan_l[ACID_PAN_SYNTH1], 1e-6f);
+    CHECK_NEAR(s.voice[2].bus.pan_l, s.pan_l[ACID_PAN_SYNTH1], 1e-6f);
+    acid_synth_set_knob(&s, 0, 14, 127); // панорама V2 вправо
+    CHECK_NEAR(s.voice[1].bus.pan_l, s.pan_l[ACID_PAN_SYNTH2], 1e-6f);
+    CHECK_NEAR(s.voice[3].bus.pan_l, s.pan_l[ACID_PAN_SYNTH2], 1e-6f);
+
+    acid_synth_set_knob(&s, 8, 3, 127); // посыл дилэя V1
+    CHECK_NEAR(s.voice[0].bus.delay_send, 1.0f, 1e-6f);
+    CHECK_NEAR(s.voice[2].bus.delay_send, 1.0f, 1e-6f);
+    CHECK_NEAR(s.voice[1].bus.delay_send, 0.0f, 1e-6f);
+    acid_synth_set_knob(&s, ACID_PAGE_REVERB, 2, 127); // посыл реверба V2
+    CHECK_NEAR(s.voice[1].bus.reverb_send, 1.0f, 1e-6f);
+    CHECK_NEAR(s.voice[3].bus.reverb_send, 1.0f, 1e-6f);
+    CHECK_NEAR(s.voice[0].bus.reverb_send, 64.0f / 127.0f, 1e-6f);
+}
+
+// Симметрия голосов: V3 и V4 (voice[2] и voice[3]) играют как самостоятельные 303 на своих дорожках.
+TEST(test_voice_symmetric_render)
+{
+    live();
+    acid_synth_set_knob(&s, ACID_PAGE_LAYER1, 1, 0);
+    acid_synth_set_knob(&s, ACID_PAGE_LAYER1 + 1, 1, 0);
+    acid_synth_set_route(&s, 0, ACID_ROUTE_OWN_TRACK);
+    acid_synth_set_route(&s, 1, ACID_ROUTE_OWN_TRACK);
+    rms(960);
+    CHECK(s.voice[2].type == 0 && s.voice[3].type == 0);
+    on(6, 45, 100); // V3
+    float r3 = rms(4800);
+    CHECK(r3 > 0.005f);
+    CHECK(s.voice[2].nheld == 1 && s.voice[0].nheld == 0 && s.voice[3].nheld == 0);
+    off(6, 45);
+    rms(4800);
+    on(7, 52, 100); // V4
+    float r4 = rms(4800);
+    CHECK(r4 > 0.005f);
+    CHECK(s.voice[3].nheld == 1 && s.voice[1].nheld == 0);
+    off(7, 52);
+    rms(4800);
+}
+
+// Тройное правило сна: пока резонанс ladder или вой перегруза активны, голос не обрывается в ноль.
+TEST(test_voice_triple_sleep_filter_tail)
+{
+    live();
+    acid_synth_set_knob(&s, 6, 3, 115);  // высокий, но затухающий резонанс 303
+    acid_synth_set_knob(&s, 6, 2, 110);  // срез
+    on(BASS, 45, 120);
+    rms(4800);
+    off(BASS, 45);
+    for (int i = 0; i < 200 && s.voice[0].amp.value != 0.0f; i++) {
+        rms(64);
+    }
+    CHECK(s.voice[0].amp.value == 0.0f); // движок замолчал
+    CHECK(!acid_vfilt_ladder_quiet(&s.voice[0].flt, 1e-4f)); // но фильтр ещё звенит
+    float prev = last;
+    int nonzero = 0;
+    float max_jump = 0.0f;
+    for (int k = 0; k < 1000; k++) {
+        acid_synth_render(&s, buf, 64);
+        for (int i = 0; i < 64; i++) {
+            if (buf[i] != 0.0f) {
+                nonzero++;
+            }
+            float j = fabsf(buf[i] - prev);
+            max_jump = j > max_jump ? j : max_jump;
+            prev = buf[i];
+        }
+        if (acid_vfilt_ladder_quiet(&s.voice[0].flt, 1e-4f) && s.voice[0].amp.value == 0.0f && k > 2) {
+            break;
+        }
+    }
+    CHECK(nonzero > 0); // хвост фильтра не срезан сразу
+    CHECK(max_jump < 0.5f); // без щелчка на стыке
+    rms(4800);
+    CHECK(rms(4800) == 0.0f); // после затухания голос спит
+}
+
+TEST(test_voice_triple_sleep_drive_tail)
+{
+    live();
+    acid_synth_set_knob(&s, 6, 2, 100);
+    acid_synth_set_knob(&s, 6, 13, 127); // перегруз
+    acid_synth_set_knob(&s, 6, 15, 127); // вой
+    on(BASS, 45, 120);
+    rms(4800);
+    off(BASS, 45);
+    for (int i = 0; i < 300 && s.voice[0].amp.value != 0.0f; i++) {
+        rms(64);
+    }
+    CHECK(s.voice[0].amp.value == 0.0f);
+    CHECK(acid_drive_on(&s.voice[0].drv));
+    CHECK(s.voice[0].drv.quiet < ACID_DRIVE_SLEEP); // перегруз ещё доживает вой
+    float prev = last;
+    int nonzero = 0;
+    float max_jump = 0.0f;
+    for (int k = 0; k < 1000; k++) {
+        acid_synth_render(&s, buf, 64);
+        for (int i = 0; i < 64; i++) {
+            if (buf[i] != 0.0f) {
+                nonzero++;
+            }
+            float j = fabsf(buf[i] - prev);
+            max_jump = j > max_jump ? j : max_jump;
+            prev = buf[i];
+        }
+        if (s.voice[0].drv.quiet == ACID_DRIVE_SLEEP && acid_vfilt_ladder_quiet(&s.voice[0].flt, 1e-4f)) {
+            break;
+        }
+    }
+    CHECK(nonzero > 0); // хвост воя перегруза не срезан
+    CHECK(max_jump < 0.5f);
+    rms(4800);
+    CHECK(rms(4800) == 0.0f);
+    CHECK(s.voice[0].drv.quiet == ACID_DRIVE_SLEEP);
+}
+
+// 303 с самовозбуждением лесенки на RES=127 и воем перегруза после отпускания ноты всё равно засыпает:
+// VCA-хвост tail_gain спадает до нуля, перегруз получает точный ноль и досчитывает свои 0.5 с до сна.
+TEST(test_voice_self_osc_drive_sleeps)
+{
+    live();
+    acid_synth_set_knob(&s, 6, 3, 127);  // RES=127: лесенка сама звенит бесконечно
+    acid_synth_set_knob(&s, 6, 13, 127); // DRIVE=127
+    acid_synth_set_knob(&s, 6, 15, 127); // HOWL=127
+    on(BASS, 45, 120);
+    rms(4800);
+    off(BASS, 45);
+    acid_voice_t *v = &s.voice[0];
+    int slept = 0;
+    for (int i = 0; i < 40; i++) {
+        rms(4800);
+        if (v->tail_gain == 0.0f && v->drv.quiet == ACID_DRIVE_SLEEP) {
+            slept = 1;
+            break;
+        }
+    }
+    CHECK(slept); // голос обязан уснуть даже при бесконечном самовозбуждении фильтра
+    CHECK(v->tail_gain == 0.0f);
+    CHECK(v->drv.quiet == ACID_DRIVE_SLEEP);
+    CHECK(rms(4800) == 0.0f); // после сна выход ровно ноль
 }
 
 TEST(test_slot_draw_user_bank)
@@ -690,7 +859,7 @@ TEST(test_slot_draw_user_bank)
     acid_draw_page_build(&d, page);
     acid_plaits_set_user_data(page);
     type(13);
-    CHECK(s.slot[0].type == 13);
+    CHECK(s.voice[0].type == 13);
     on(BASS, 45, 100);
     float r = rms(4800);
     if (!(r > 0.005f)) {
@@ -723,6 +892,11 @@ int main(void)
     RUN(test_slot_save_flag);
     RUN(test_engine_registry);
     RUN(test_voice_chunk_matches_single_step);
+    RUN(test_voice_bus_init_and_sync);
+    RUN(test_voice_symmetric_render);
+    RUN(test_voice_triple_sleep_filter_tail);
+    RUN(test_voice_triple_sleep_drive_tail);
+    RUN(test_voice_self_osc_drive_sleeps);
     RUN(test_slot_draw_user_bank);
     RUN(test_slot_export_import);
     RUN(test_tonal_blob_roundtrip);

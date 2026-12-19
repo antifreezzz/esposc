@@ -440,7 +440,7 @@ TEST(test_draw_wt_edit_no_click)
             float pl = l[31], pr = r[31];
             acid_wt_set(&wt_, 0, dst);
             acid_wt_osc_build(&wt_, tables_);
-            acid_plaits_reload_user_data(s_.slot[0].plaits);
+            acid_plaits_reload_user_data(s_.voice[0].plaits);
             for (int c = 0; c < 20; c++) {
                 acid_synth_render_lr(&s_, l, r, 32);
                 float md = max_diff_lr_(l, r, 32, pl, pr);

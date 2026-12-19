@@ -112,10 +112,10 @@ TEST(test_demo_muted_after_panel)
     CHECK(knob(0, 2) == 99);
     // ноты демо идут дальше
     midi(ACID_SRC_DEMO, ACID_MIDI_NOTE_ON, 36, 120);
-    CHECK(s.slot[0].nheld == 0); // канал 0 не синт; проверяем канал 5 ниже
+    CHECK(s.voice[0].nheld == 0); // канал 0 не синт; проверяем канал 5 ниже
     acid_midi_event_t on = {.type = ACID_MIDI_NOTE_ON, .ch = 4, .d1 = 48, .d2 = 100};
     acid_link_midi(&l, &s, &on, ACID_SRC_DEMO, &ev);
-    CHECK(s.slot[0].nheld == 1);
+    CHECK(s.voice[0].nheld == 1);
     acid_link_init(&l);
     CHECK(!l.demo_muted);
     demo(2, 20);

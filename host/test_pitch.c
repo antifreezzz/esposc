@@ -36,7 +36,7 @@ static void render(int n)
 }
 
 // Отклонение звучащей высоты голоса v от ноты note равномерного строя, в центах.
-static double cents(const acid_slot_t *v, int note)
+static double cents(const acid_voice_t *v, int note)
 {
     return 1200.0 * ((double)acid_slot_pitch(v) - log2((double)acid_midi_to_hz(note)));
 }
@@ -48,8 +48,8 @@ TEST(test_defaults_equal)
     CHECK(acid_synth_knob(&s, P, 0) == 0 && acid_synth_knob(&s, P, ACID_PITCH_KNOBS + 1) == 0);
     on(BASS, 52);
     render(64);
-    CHECK(acid_slot_pitch(&s.slot[0]) == s.slot[0].target_log2);
-    CHECK(s.slot[0].target_log2 == log2f(acid_midi_to_hz(52))); // равномерный строй - ровно прежняя высота
+    CHECK(acid_slot_pitch(&s.voice[0]) == s.voice[0].target_log2);
+    CHECK(s.voice[0].target_log2 == log2f(acid_midi_to_hz(52))); // равномерный строй - ровно прежняя высота
 }
 
 TEST(test_tuning_just_and_root)
@@ -59,17 +59,17 @@ TEST(test_tuning_just_and_root)
     CHECK(acid_synth_knob(&s, P, 3) == ACID_TUNING_JUST);
     on(BASS, 52); // E: чистая большая терция от C, 5/4
     render(64);
-    CHECK_NEAR(cents(&s.slot[0], 52), -13.69, 0.05);
+    CHECK_NEAR(cents(&s.voice[0], 52), -13.69, 0.05);
     on(BASS, 55); // G: 3/2 (гладкий слайд: ждём доезда)
     render(4 * 48000);
-    CHECK_NEAR(cents(&s.slot[0], 55), 1.96, 1.0); // гладкий глайд во float застревает в ~0.8 цента от цели
+    CHECK_NEAR(cents(&s.voice[0], 55), 1.96, 1.0); // гладкий глайд во float застревает в ~0.8 цента от цели
     // Тоника страницы 9 - D: строй считается от неё.
     live();
     acid_synth_set_knob(&s, 9, 7, 2);
     acid_synth_set_knob(&s, P, 3, ACID_TUNING_JUST);
     on(BASS, 54); // F# - терция от D
     render(64);
-    CHECK_NEAR(cents(&s.slot[0], 54), -13.69, 0.05);
+    CHECK_NEAR(cents(&s.voice[0], 54), -13.69, 0.05);
 }
 
 TEST(test_tuning_presets)
@@ -94,14 +94,14 @@ TEST(test_tuning_presets)
             acid_synth_set_knob(&s, P, 3, T[i].t);
             on(BASS, note[k]);
             render(64);
-            CHECK_NEAR(cents(&s.slot[0], note[k]), want[k], 0.05);
+            CHECK_NEAR(cents(&s.voice[0], note[k]), want[k], 0.05);
         }
     }
     live();
     acid_synth_set_knob(&s, P, 3, ACID_TUNING_BAYATI);
     on(BASS, 50); // вторая ступень на четверть тона ниже
     render(64);
-    CHECK_NEAR(cents(&s.slot[0], 50), -50.0, 0.05);
+    CHECK_NEAR(cents(&s.voice[0], 50), -50.0, 0.05);
 }
 
 TEST(test_list_ignore)
@@ -118,7 +118,7 @@ TEST(test_list_ignore)
 
 // Слайд октавой вверх: каждые 1/12 мс смотрим звучащую высоту голоса. Возвращает число разных значений,
 // grid - ступень сетки в полутонах (0 - гладко, проверка сетки не делается).
-static int slide_values(acid_slot_t *v, int ch, int from, int to, double grid, int *on_grid, int *monotonic)
+static int slide_values(acid_voice_t *v, int ch, int from, int to, double grid, int *on_grid, int *monotonic)
 {
     on(ch, from);
     render(4800);
@@ -146,11 +146,11 @@ TEST(test_glide_semitone_steps)
     live();
     acid_synth_set_knob(&s, P, 1, ACID_GLIDE_SEMI);
     int grid, mono;
-    int n = slide_values(&s.slot[0], BASS, 45, 57, 1.0, &grid, &mono);
+    int n = slide_values(&s.voice[0], BASS, 45, 57, 1.0, &grid, &mono);
     CHECK(grid && mono);
     CHECK(n >= 10 && n <= 13); // 12 ступеней лесенкой, не сотни
-    CHECK(fabs(cents(&s.slot[0], 57)) < 1e-3);
-    CHECK(s.slot[0].ctl_log2 == acid_slot_pitch(&s.slot[0])); // осциллятор 303 берёт ту же высоту
+    CHECK(fabs(cents(&s.voice[0], 57)) < 1e-3);
+    CHECK(s.voice[0].ctl_log2 == acid_slot_pitch(&s.voice[0])); // осциллятор 303 берёт ту же высоту
 }
 
 TEST(test_glide_quarter_steps)
@@ -158,7 +158,7 @@ TEST(test_glide_quarter_steps)
     live();
     acid_synth_set_knob(&s, P, 1, ACID_GLIDE_QUARTER);
     int grid, mono;
-    int n = slide_values(&s.slot[0], BASS, 45, 57, 0.5, &grid, &mono);
+    int n = slide_values(&s.voice[0], BASS, 45, 57, 0.5, &grid, &mono);
     CHECK(grid && mono);
     CHECK(n >= 20 && n <= 25);
 }
@@ -167,7 +167,7 @@ TEST(test_glide_smooth_unchanged)
 {
     live();
     int grid, mono;
-    int n = slide_values(&s.slot[0], BASS, 45, 57, 0, &grid, &mono);
+    int n = slide_values(&s.voice[0], BASS, 45, 57, 0, &grid, &mono);
     CHECK(mono && n > 200);
 }
 
@@ -178,14 +178,14 @@ TEST(test_glide_per_synth_and_layer)
     acid_synth_set_knob(&s, P, 2, ACID_GLIDE_SEMI);
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1 + 1, 1, 0); // слой синта 2 - 303
     int grid, mono;
-    int n = slide_values(&s.slot[1], SEQ2, 45, 57, 1.0, &grid, &mono);
+    int n = slide_values(&s.voice[1], SEQ2, 45, 57, 1.0, &grid, &mono);
     CHECK(grid && n <= 13);
-    CHECK(fabs(cents(&s.layer[1], 57)) < 1e-3);
+    CHECK(fabs(cents(&s.voice[3], 57)) < 1e-3);
     on(SEQ2, 45);
     render(480);
-    double st = cents(&s.layer[1], 45) / 100.0;
+    double st = cents(&s.voice[3], 45) / 100.0;
     CHECK(fabs(st - floor(st + 0.5)) < 1e-3);
-    n = slide_values(&s.slot[0], BASS, 45, 57, 0, &grid, &mono);
+    n = slide_values(&s.voice[0], BASS, 45, 57, 0, &grid, &mono);
     CHECK(n > 200);
 }
 
@@ -195,7 +195,7 @@ static void ramp_case(int mode, double grid, int steps)
     live();
     acid_synth_set_knob(&s, P, 1, mode);
     CHECK(acid_synth_knob(&s, P, 1) == mode);
-    acid_slot_t *v = &s.slot[0];
+    acid_voice_t *v = &s.voice[0];
     on(BASS, 45);
     render(4800);
     on(BASS, 57);
@@ -243,10 +243,10 @@ TEST(test_glide_steps_plaits)
     render(4800);
     on(BASS, 57);
     int ok = 1, moved = 0;
-    float first = s.slot[0].pp.note;
+    float first = s.voice[0].pp.note;
     for (int i = 0; i < 400; i++) {
         render(12);
-        float x = s.slot[0].pp.note;
+        float x = s.voice[0].pp.note;
         ok &= fabsf(x - floorf(x + 0.5f)) < 1e-3f;
         moved |= x != first;
     }
@@ -254,7 +254,7 @@ TEST(test_glide_steps_plaits)
 }
 
 // Слайд from -> to: моменты смены звучащей высоты голоса v (сэмпл от ноты to), число смен за len сэмплов.
-static int step_times(acid_slot_t *v, int ch, int from, int to, int *at, int max, int len)
+static int step_times(acid_voice_t *v, int ch, int from, int to, int *at, int max, int len)
 {
     on(ch, from);
     render(4800);
@@ -276,7 +276,7 @@ static int step_times(acid_slot_t *v, int ch, int from, int to, int *at, int max
 }
 
 // Лесенка линейная: ступень за время глайда T (умолчание 0.06 с), каждая держится T, последняя - ровно цель.
-static void linear_case(acid_slot_t *v, int ch, double t_s)
+static void linear_case(acid_voice_t *v, int ch, double t_s)
 {
     int at[16];
     int T = (int)(t_s * SR + 0.5);
@@ -292,17 +292,17 @@ TEST(test_glide_linear_semi)
 {
     live();
     acid_synth_set_knob(&s, P, 1, ACID_GLIDE_SEMI);
-    linear_case(&s.slot[0], BASS, 0.06);
+    linear_case(&s.voice[0], BASS, 0.06);
     // Ручка GLIDE 303 (энкодер 9) задаёт T: 127 - 0.3 с на ступень.
     live();
     acid_synth_set_knob(&s, P, 1, ACID_GLIDE_SEMI);
     acid_synth_set_knob(&s, 6, 8, 127);
-    linear_case(&s.slot[0], BASS, 0.3);
+    linear_case(&s.voice[0], BASS, 0.3);
     // Ручка после выбора лесенки и наоборот - то же.
     live();
     acid_synth_set_knob(&s, 6, 8, 127);
     acid_synth_set_knob(&s, P, 1, ACID_GLIDE_SEMI);
-    linear_case(&s.slot[0], BASS, 0.3);
+    linear_case(&s.voice[0], BASS, 0.3);
 }
 
 // Слой на половинной частоте: шаг на сэмпл слоя вдвое, время ступени то же.
@@ -313,8 +313,8 @@ TEST(test_glide_linear_half_layer)
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1 + 1, 1, 0); // слой синта 2 - 303
     acid_synth_set_knob(&s, 8, 14, 127);                // LYR HALF
     render(9600);
-    CHECK(s.layer[1].half == 1);
-    linear_case(&s.layer[1], SEQ2, 0.06);
+    CHECK(s.voice[3].half == 1);
+    linear_case(&s.voice[3], SEQ2, 0.06);
 }
 
 // Plaits: та же линейная лесенка (высота модели берётся раз на блок 12 сэмплов).
@@ -324,7 +324,7 @@ TEST(test_glide_linear_plaits)
     acid_synth_set_knob(&s, 6, 1, 1); // синт 1 - VA VCF
     render(9600);
     acid_synth_set_knob(&s, P, 1, ACID_GLIDE_SEMI);
-    linear_case(&s.slot[0], BASS, 0.06);
+    linear_case(&s.voice[0], BASS, 0.06);
 }
 
 // Полулесенка на линейном слайде: полступени стоим, полступени едем. Мёртвая зона у ступени не нужна:
@@ -334,7 +334,7 @@ TEST(test_glide_ramp_halves)
 {
     live();
     acid_synth_set_knob(&s, P, 1, ACID_GLIDE_SEMI_RAMP);
-    acid_slot_t *v = &s.slot[0];
+    acid_voice_t *v = &s.voice[0];
     on(BASS, 45);
     render(4800);
     on(BASS, 52);
@@ -355,9 +355,9 @@ TEST(test_glide_steps_tuned)
     acid_synth_set_knob(&s, P, 3, ACID_TUNING_JUST);
     acid_synth_set_knob(&s, P, 1, ACID_GLIDE_SEMI);
     int grid, mono;
-    slide_values(&s.slot[0], BASS, 48, 52, 0, &grid, &mono);
+    slide_values(&s.voice[0], BASS, 48, 52, 0, &grid, &mono);
     CHECK(mono);
-    CHECK_NEAR(cents(&s.slot[0], 52), -13.69, 0.05);
+    CHECK_NEAR(cents(&s.voice[0], 52), -13.69, 0.05);
 }
 
 // Артикуляция лесенки: на каждой ступени заново бьёт огибающая фильтра 303 (и триггер Plaits),
@@ -366,7 +366,7 @@ TEST(test_glide_art)
 {
     live();
     acid_synth_set_knob(&s, P, 1, ACID_GLIDE_SEMI_ART);
-    acid_slot_t *v = &s.slot[0];
+    acid_voice_t *v = &s.voice[0];
     on(BASS, 45);
     render(4800);
     on(BASS, 49); // 4 полутона вверх
@@ -411,7 +411,7 @@ TEST(test_pitch_gate_ladder)
     CHECK(acid_synth_knob(&s, P, 4) == 127 && acid_synth_knob(&s, P, 5) == 127);
     acid_synth_set_knob(&s, P, 1, ACID_GLIDE_SEMI);
     acid_synth_set_knob(&s, P, 4, 64); // ~50% ступени
-    acid_slot_t *v = &s.slot[0];
+    acid_voice_t *v = &s.voice[0];
     on(BASS, 45);
     render(4800);
     CHECK(v->amp.gate == 1); // обычная нота не режется
@@ -436,7 +436,7 @@ TEST(test_pitch_gate_ladder)
     int open2 = 0;
     for (int i = 0; i < total; i++) {
         acid_synth_render(&s, buf, 1);
-        open2 += s.slot[1].amp.gate;
+        open2 += s.voice[1].amp.gate;
     }
     CHECK(open2 == total);
 }

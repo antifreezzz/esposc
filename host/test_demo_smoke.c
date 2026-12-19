@@ -69,9 +69,10 @@ static void play_cycle(seen_t *z, int c)
             ss += (double)(l[i] + r[i]) * (l[i] + r[i]);
         }
         int pet = 0;
-        for (int k = 0; k < 2; k++) {
-            pet |= s.slot[k].type == ACID_TYPE_PETRI && acid_petri_active(&s.petri[k]);
-            z->petri_freeze |= s.petri[k].m > 0.5f;
+        for (int k = 0; k < ACID_VOICES; k++) {
+            acid_petri_t *p = s.voice[k].pet;
+            pet |= s.voice[k].type == ACID_TYPE_PETRI && p && acid_petri_active(p);
+            z->petri_freeze |= p && p->m > 0.5f;
         }
         z->petri |= pet;
         z->petri_knob |= s.raw[ACID_PAGE_PETRI][5] != 3 || s.raw[ACID_PAGE_PETRI][8] != 1; // пожиратели, вихри
@@ -84,20 +85,20 @@ static void play_cycle(seen_t *z, int c)
             sl = sd = ss = 0.0;
             w = 0;
         }
-        const acid_slot_t *v = &s.slot[0];
+        const acid_voice_t *v = &s.voice[0];
         if (v->type == 0 && v->amp.value > 0.01f) {
             z->wave[v->wave & 1] = 1;
         }
-        z->models[s.slot[1].type] = 1;
+        z->models[s.voice[1].type] = 1;
         if (v->type == 0 && v->amp.value > 0.01f) {
             z->howl_303 |= acid_drive_on(&v->drv) && v->drv.howl > 64;
             z->whistle |= v->res > 1.0f;
         }
         for (int k = 0; k < 2; k++) {
-            z->drive_plaits |= s.slot[k].type != 0 && acid_drive_on(&s.slot[k].drv);
+            z->drive_plaits |= s.voice[k].type != 0 && acid_drive_on(&s.voice[k].drv);
         }
         for (int k = 0; k < 2; k++) {
-            const acid_slot_t *lv = &s.layer[k];
+            const acid_voice_t *lv = &s.voice[ACID_SLOTS + k];
             z->layer[k] |= lv->type != ACID_LAYER_OFF && lv->nheld > 0;
             z->layer_vol |= s.layer_gain[k] != 100.0f / 127.0f;
             z->layer_half |= s.layer_half && lv->half && lv->nheld > 0;
@@ -228,7 +229,7 @@ TEST(test_demo_reset_clean)
     }
     acid_synth_init(&s, SR);
     acid_synth_notes_off(&s);
-    CHECK(s.slot[0].nheld == 0 && s.slot[1].nheld == 0);
+    CHECK(s.voice[0].nheld == 0 && s.voice[1].nheld == 0);
     float p = 0.0f;
     for (int k = 0; k < 2 * 48000 / CH; k++) {
         acid_synth_render_lr(&s, l, r, CH);

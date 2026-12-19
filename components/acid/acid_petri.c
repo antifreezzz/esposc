@@ -199,8 +199,46 @@ void acid_petri_kill(acid_petri_t *p)
 
 void acid_petri_set_env(acid_petri_t *p, float attack_s, float release_s)
 {
+    p->attack_s = attack_s;
+    p->release_s = release_s;
     p->ea = 1.0f - expf(-1.0f / (attack_s * p->sr));
     p->er = 1.0f - expf(-1.0f / (release_s * p->sr));
+}
+
+void acid_petri_set_rate(acid_petri_t *p, float sr)
+{
+    if (sr <= 0.0f) {
+        return;
+    }
+    int slow = p->dx == p->dx_slow; // текущий кроссфейд медленный или быстрый
+    p->sr = sr;
+    p->dx_live = 1.0f / (XFADE_LIVE_S * sr);
+    p->dx_slow = 1.0f / (XFADE_SLOW_S * sr);
+    p->dx = slow ? p->dx_slow : p->dx_live;
+    p->mc = 1.0f - expf(-1.0f / (FREEZE_S * sr));
+    // Счётчик молчания пересчитываем пропорционально времени: тем же долям порога.
+    uint32_t old_max = p->quiet_max;
+    p->quiet_max = (uint32_t)(QUIET_S * sr);
+    if (old_max > 0 && p->quiet_max > 0) {
+        uint64_t q = (uint64_t)p->quiet * (uint64_t)p->quiet_max / (uint64_t)old_max;
+        p->quiet = q > p->quiet_max ? p->quiet_max : (uint32_t)q;
+    } else {
+        p->quiet = 0;
+    }
+    if (p->quiet > p->quiet_max) {
+        p->quiet = p->quiet_max;
+    }
+    float a = p->attack_s > 0.0f ? p->attack_s : 0.01f;
+    float r = p->release_s > 0.0f ? p->release_s : 0.6f;
+    p->ea = 1.0f - expf(-1.0f / (a * sr));
+    p->er = 1.0f - expf(-1.0f / (r * sr));
+    // Звучащие голоса меняют шаг фазы под новую частоту: фаза и огибающая остаются на месте.
+    for (int k = 0; k < ACID_PETRI_VOICES; k++) {
+        acid_petri_voice_t *v = &p->v[k];
+        if (v->on) {
+            v->inc = (uint32_t)(v->hz * (4294967296.0f / sr));
+        }
+    }
 }
 
 void acid_petri_freeze(acid_petri_t *p, int on)

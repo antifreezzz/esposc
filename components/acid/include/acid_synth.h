@@ -23,10 +23,10 @@
 #include "acid_tonal.h"
 
 #define ACID_SPLIT_MAX 64
-#define ACID_TYPE_PETRI (1 + ACID_PLAITS_MODELS) // 25 - чашка Петри (у слоя нет)
-#define ACID_TYPE_DRAW (2 + ACID_PLAITS_MODELS)  // 26 - свои формы MOD1..4 (у слоя бывает)
+#define ACID_TYPE_PETRI (1 + ACID_PLAITS_MODELS) // 25 - чашка Петри (теперь на любом голосе)
+#define ACID_TYPE_DRAW (2 + ACID_PLAITS_MODELS)  // 26 - свои формы MOD1..4
 #define ACID_TYPES (3 + ACID_PLAITS_MODELS)      // 0 - наш 303, 1..24 - модели Plaits, 25 - чашка, 26 - DRAW
-#define ACID_LAYER_OFF ACID_TYPES                // 27 - тип слоя «выкл» (у синтов его нет)
+#define ACID_LAYER_OFF ACID_TYPES                // 27 - тип «выкл» у V3/V4 (у V1/V2 его нет)
 #define ACID_KNOBS 16
 #define KNOB_NONE 0xFF
 #define DRIVE_ENC 13 // энкодеры 14-16 страницы синта: перегруз, тон, вой (у 303 и Plaits одни)
@@ -44,12 +44,12 @@
 enum { ACID_GLIDE_SMOOTH, ACID_GLIDE_SEMI, ACID_GLIDE_QUARTER, ACID_GLIDE_SEMI_RAMP, ACID_GLIDE_QUARTER_RAMP,
        ACID_GLIDE_SEMI_ART, ACID_GLIDE_QUARTER_ART, ACID_GLIDES };
 
-// Режимы маршрутизации дополнительных голосов layer[0] и layer[1]
+// Режимы маршрутизации голосов voice[2] (V3) и voice[3] (V4)
 enum {
-    ACID_ROUTE_LAYER_S1 = 0, // унисон с slot[0] (дорожка 0 / MIDI к. 5)
-    ACID_ROUTE_LAYER_S2,     // унисон с slot[1] (дорожка 1 / MIDI к. 6)
-    ACID_ROUTE_DUO_S1,       // дуофония (чередование) с slot[0]
-    ACID_ROUTE_DUO_S2,       // дуофония (чередование) с slot[1]
+    ACID_ROUTE_LAYER_S1 = 0, // унисон с voice[0] (дорожка 0 / MIDI к. 5)
+    ACID_ROUTE_LAYER_S2,     // унисон с voice[1] (дорожка 1 / MIDI к. 6)
+    ACID_ROUTE_DUO_S1,       // дуофония (чередование) с voice[0]
+    ACID_ROUTE_DUO_S2,       // дуофония (чередование) с voice[1]
     ACID_ROUTE_OWN_TRACK,    // своя дорожка секвенсера (2 или 3) и MIDI к. 7 / к. 8
     ACID_ROUTES
 };
@@ -64,10 +64,22 @@ enum { ACID_TUNING_EQUAL, ACID_TUNING_JUST, ACID_TUNING_PYTHAG, ACID_TUNING_MEAN
 #define ACID_BSP_USER_FIRST 10
 #define ACID_BSP_LAYER1 16
 
-// Синт-слот: тип синтеза, голоса 303 и Plaits, ручки по типам, стек нот.
-// Слот 0 - синт 1 (SEQ1), слот 1 - синт 2 (SEQ2).
+// Голоса: 0-3 = V1/V2 (бывшие slot[0..1]) и V3/V4 (бывшие layer[0..1]).
+#define ACID_SLOTS 2
+#define ACID_VOICES 4
+// Пул активных чашек Петри: не больше двух голосов одновременно могут быть PETRI.
+#define ACID_PETRI_ACTIVE 2
+
+// Шина голоса: громкость, панорама и посылы. В 1b-1 заполняется из старых ручек V1..V4.
 typedef struct {
-    int idx;           // синт 0 или 1 (у слоя - его синт): тональность, каналы
+    float gain, gain_s;
+    float pan_l, pan_r;
+    float delay_send, reverb_send;
+} acid_voice_bus_t;
+
+// Голос (до 1b-1 назывался слотом): тип синтеза, ручки по типам, стек нот, движок и шина.
+typedef struct {
+    int idx;           // родительский синт 0 или 1: тональность, каналы
     int type;          // звучащий тип
     int sel_type;      // выбранный тип (звучит после ухода текущего)
     int next_type;     // куда переходим после ухода звука
@@ -80,9 +92,11 @@ typedef struct {
 
     acid_osc_t osc;
     acid_ladder_t flt;
-    acid_drive_t drv;  // перегруз слота: энкодеры 14-16 у 303 и Plaits
+    acid_drive_t drv;  // перегруз голоса: энкодеры 14-16 у 303 и Plaits
     acid_decay_t fenv;
     acid_amp_t amp;
+    float tail_gain;   // усиление хвоста фильтра после остановки движка
+    acid_voice_bus_t bus; // шина голоса: громкость, панорама, посылы
     float pitch_log2;  // текущая высота, log2(Гц)
     float target_log2;
     float glide_coef;
@@ -130,14 +144,15 @@ typedef struct {
     int accented;      // текущая нота с акцентом
     float p_accent;    // насколько обычная нота тише акцентной, 0..0.75
     int idle;          // блоков тишины подряд: молчащий Plaits не считаем
-    // Чашка Петри: голоса у синтов (у слоёв NULL - слой не бывает PETRI).
+    // Чашка Петри: указатель на свой слот пула (NULL - голос не PETRI).
     acid_petri_t *pet;
     float pet_env;                  // глубина огибающей фильтра 0..1 (до 6 октав)
     float pet_cut_oct;              // log2 среза: считается при смене ручки, не в рендере
     float pet_mod[ACID_PETRI_MODS]; // модуляции звучащей таблицы, сглаженные
-} acid_slot_t;
+} acid_voice_t;
 
-#define ACID_SLOTS 2
+// Историческое имя типа: оставлено для совместимости сигнатур.
+typedef acid_voice_t acid_slot_t;
 
 // Источники с ручкой панорамы. Бочка всегда в центре.
 enum { ACID_PAN_SYNTH1, ACID_PAN_SYNTH2, ACID_PAN_HAT, ACID_PAN_CLAP, ACID_PAN_SNARE, ACID_PANS };
@@ -145,12 +160,9 @@ enum { ACID_PAN_SYNTH1, ACID_PAN_SYNTH2, ACID_PAN_HAT, ACID_PAN_CLAP, ACID_PAN_S
 // Два синта и ударка, играют от MIDI (BSP или демо-трек). Поля публичные ради тестов, снаружи не трогать.
 typedef struct acid_synth {
     float sr;
-    acid_slot_t slot[ACID_SLOTS];
-    // Слои: второй голос каждого синта на его нотах, в его шине (панорама, посыл, громкость MIX - общие).
-    // Оба слоя считаются на ядре 0 с синтом 2 (там запас): слой 1 - в его буфере, слой 0 - своим буфером,
-    // сводится в шину синта 1. Тип ACID_LAYER_OFF не считается.
-    acid_slot_t layer[ACID_SLOTS];
-    acid_petri_t petri[ACID_SLOTS]; // голоса чашки Петри синтов 1 и 2
+    acid_voice_t voice[ACID_VOICES]; // 0-1 - V1/V2 (бывшие slot), 2-3 - V3/V4 (бывшие layer)
+    // Пул голосов чашки Петри: статический, без malloc; назначен не более чем двум активным PETRI-голосам.
+    acid_petri_t petri_pool[ACID_PETRI_ACTIVE];
     float petri_depth[3];           // маршруты: пожиратели -> срез, мутаген -> резонанс, вихрь и прыжок -> огибающая
     float layer_gain[ACID_SLOTS]; // FX энкодеры 13-14
     float layer_gain_s[ACID_SLOTS];
@@ -219,9 +231,9 @@ typedef struct acid_synth {
     acid_seq_t *seq;     // встроенный секвенсер (живёт вне синта), NULL - нет (демо, дрон)
     acid_dseq_t *dseq;   // 8-дорожечный секвенсер ударки (живёт вне синта), NULL - нет
     uint32_t bsp_held[ACID_SEQ_SYNTHS][4]; // ноты, зажатые BSP на синтах 0..3 (бит ноты): общую ноту отпускает последний
-    uint8_t layer_route[ACID_SLOTS];      // режим маршрутизации голосов layer[0] и layer[1]
+    uint8_t layer_route[ACID_SLOTS];      // режим маршрутизации голосов voice[2] и voice[3]
     uint8_t duo_rr[ACID_SLOTS];           // счётчик round-robin для DUO S1 / S2
-    int8_t duo_last_voice[ACID_SLOTS];    // последний сработавший голос (0=slot, 1=layer0, 2=layer1)
+    int8_t duo_last_voice[ACID_SLOTS];    // последний сработавший голос (0=voice[idx], 1=voice[2], 2=voice[3])
     int page; // 0 микс, 1 ударка, 2 ударка 2, 3 томы, 4 рим, 5 ковбелл, 6 синт 1, 7 синт 2, 8 эффекты, 9 тональность
     int drone; // режим дрона: оба синта непрерывно тянут ноту, её высоту ведёт страница 9 TONAL
     uint8_t mod_base[ACID_PAGES][ACID_KNOBS]; // 0xFF - ручка не под модуляцией; иначе её база
@@ -283,7 +295,7 @@ void acid_synth_render(acid_synth_t *s, float *out, size_t n);
 void acid_synth_flush_switches(acid_synth_t *s);
 // Рендер по частям (слот 1 на другом ядре): сырой выход слота k (сейчас только k = 1),
 // затем всё остальное с готовым слотом 1 из буфера. Вместе звучат как acid_synth_render.
-void acid_synth_render_slot(acid_synth_t *s, int k, float *out, size_t n);
+void acid_synth_render_slot(acid_synth_t *s, int k, float *out, size_t n); // k 0..3 - voice[k]
 void acid_synth_render_with(acid_synth_t *s, float *out, size_t n, const float *slot1);
 // Стерео: два плоских буфера. Моно-версии выше - среднее каналов.
 void acid_synth_render_lr(acid_synth_t *s, float *l, float *r, size_t n);
@@ -312,7 +324,7 @@ void acid_synth_render_layer(acid_synth_t *s, int k, float *out, size_t n);
 
 #include "acid_sched.h"
 float acid_synth_pitch_hz(const acid_synth_t *s);
-float acid_slot_pitch(const acid_slot_t *v); // звучащая высота голоса, log2 Гц (со ступенями слайда) // высота слота 0
+float acid_slot_pitch(const acid_voice_t *v); // звучащая высота голоса, log2 Гц (со ступенями слайда)
 void acid_synth_set_route(acid_synth_t *s, int layer_idx, int route);
 int acid_synth_route(const acid_synth_t *s, int layer_idx);
 
@@ -338,8 +350,8 @@ void acid_synth_dseq_run(acid_synth_t *s, int on);
 void acid_synth_midi(acid_synth_t *s, const acid_midi_event_t *ev);
 // Ручка любой страницы как CC энкодера на ней, страницу BSP не меняет. enc с 0 (0 - энкодер 1, страница; игнор).
 void acid_synth_set_knob(acid_synth_t *s, int page, int enc, int v);
-// Таблица чашки Петри (с панели) обоим синтам: в фазе событий, как MIDI. Синт типа PETRI возьмёт её после
-// текущего кроссфейда.
+// Таблица чашки Петри (с панели) всем активным голосам: в фазе событий, как MIDI. Синт типа PETRI возьмёт
+// её после текущего кроссфейда.
 void acid_synth_petri(acid_synth_t *s, const acid_petri_frame_t *f);
 // Действующее значение ручки 0..127 (как на экране BSP); нетронутая - умолчание. Вне диапазона - 0.
 int acid_synth_knob(const acid_synth_t *s, int page, int enc);

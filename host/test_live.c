@@ -91,17 +91,17 @@ TEST(test_live_overlap_slides)
     live();
     on(BASS, 45, 100);
     rms(4800);
-    float f1 = s.slot[0].fenv.value;
+    float f1 = s.voice[0].fenv.value;
     CHECK(f1 < 0.9f);
     on(BASS, 57, 100);
     rms(1);
-    CHECK(s.slot[0].fenv.value <= f1); // огибающая не перезапущена
+    CHECK(s.voice[0].fenv.value <= f1); // огибающая не перезапущена
     rms(480);
     float hz = acid_synth_pitch_hz(&s);
     CHECK(hz > 111.0f && hz < 218.0f); // ещё ползёт
     rms(24000); // глайд с постоянной 60 мс: за 0.5 с доходит
     CHECK_NEAR(acid_synth_pitch_hz(&s), 220.0f, 1.0f);
-    CHECK(s.slot[0].amp.gate == 1);
+    CHECK(s.voice[0].amp.gate == 1);
 }
 
 TEST(test_live_release_returns_to_held)
@@ -113,7 +113,7 @@ TEST(test_live_release_returns_to_held)
     off(BASS, 57);
     rms(24000);
     CHECK_NEAR(acid_synth_pitch_hz(&s), 110.0f, 0.5f);
-    CHECK(s.slot[0].amp.gate == 1);
+    CHECK(s.voice[0].amp.gate == 1);
     CHECK(rms(480) > 0.005f);
 }
 
@@ -124,7 +124,7 @@ TEST(test_live_note_off_closes_gate)
     rms(2400);
     off(BASS, 45);
     rms(4800);
-    CHECK(s.slot[0].amp.gate == 0);
+    CHECK(s.voice[0].amp.gate == 0);
     CHECK(rms(480) < 1e-3f);
 }
 
@@ -191,7 +191,7 @@ TEST(test_live_page_select)
 // Снимок того, что не должна трогать пустая ручка: синты, микс, ударка, тарелки, тональность.
 static void check_untouched(const acid_synth_t *before)
 {
-    CHECK(memcmp(&before->slot, &s.slot, sizeof s.slot) == 0);
+    CHECK(memcmp(&before->voice[0], &s.voice[0], 2 * sizeof s.voice[0]) == 0);
     CHECK(before->master == s.master && before->drive == s.drive && before->kick_tune == s.kick_tune);
     CHECK(before->hat_tone == s.hat_tone && before->send_drums == s.send_drums && before->djf.knob == s.djf.knob);
     CHECK(memcmp(&before->tonal, &s.tonal, sizeof s.tonal) == 0);
@@ -485,21 +485,21 @@ TEST(test_live_bass_page)
     live();
     page(6);
     cc(ENC[3], 0);
-    CHECK_NEAR(s.slot[0].cut_base, 60.0f, 0.1f);
+    CHECK_NEAR(s.voice[0].cut_base, 60.0f, 0.1f);
     cc(ENC[3], 127);
-    CHECK_NEAR(s.slot[0].cut_base, 3000.0f, 1.0f);
+    CHECK_NEAR(s.voice[0].cut_base, 3000.0f, 1.0f);
     cc(ENC[4], 0);
-    CHECK_NEAR(s.slot[0].res, 0.0f, 1e-6f);
+    CHECK_NEAR(s.voice[0].res, 0.0f, 1e-6f);
     cc(ENC[4], 127);
-    CHECK_NEAR(s.slot[0].res, ACID_LADDER_RES_MAX, 1e-4f); // верх ручки - свист, шкала в test_slot_drive
+    CHECK_NEAR(s.voice[0].res, ACID_LADDER_RES_MAX, 1e-4f); // верх ручки - свист, шкала в test_slot_drive
     cc(ENC[8], 0);
-    CHECK(s.slot[0].wave == 0);
+    CHECK(s.voice[0].wave == 0);
     cc(ENC[8], 1);
-    CHECK(s.slot[0].wave == 1);
+    CHECK(s.voice[0].wave == 1);
     cc(ENC[8], 2); // вне списка: игнор
-    CHECK(s.slot[0].wave == 1);
+    CHECK(s.voice[0].wave == 1);
     cc(ENC[8], 0);
-    CHECK(s.slot[0].wave == 0);
+    CHECK(s.voice[0].wave == 0);
 }
 
 TEST(test_live_transpose)
@@ -507,9 +507,9 @@ TEST(test_live_transpose)
     live();
     page(6);
     cc(ENC[10], 65); // 64 - без транспозиции, 65 - +1
-    CHECK(s.slot[0].transpose == 1);
+    CHECK(s.voice[0].transpose == 1);
     cc(ENC[10], 51); // вне -12..+12: игнор
-    CHECK(s.slot[0].transpose == 1);
+    CHECK(s.voice[0].transpose == 1);
     cc(ENC[10], 76); // +12
     on(BASS, 45, 100);
     rms(480);
@@ -537,21 +537,21 @@ TEST(test_live_glide_knob)
 TEST(test_live_mix_page)
 {
     live();
-    CHECK_NEAR(s.slot[0].gain, 0.9f, 1e-6f); // синты на 10% тише прежнего (просьба пользователя)
-    CHECK_NEAR(s.slot[1].gain, 0.9f, 1e-6f);
+    CHECK_NEAR(s.voice[0].gain, 0.9f, 1e-6f); // синты на 10% тише прежнего (просьба пользователя)
+    CHECK_NEAR(s.voice[1].gain, 0.9f, 1e-6f);
     page(0);
-    float cut = s.slot[0].cut_base;
+    float cut = s.voice[0].cut_base;
     cc(ENC[2], 0); // мастер в ноль
-    CHECK_NEAR(s.slot[0].cut_base, cut, 1e-6f); // ручка страницы микса не трогает бас
+    CHECK_NEAR(s.voice[0].cut_base, cut, 1e-6f); // ручка страницы микса не трогает бас
     on(BASS, 45, 127);
     on(DRUMS, 36, 127);
     CHECK(rms(2400) < 1e-6f);
     cc(ENC[3], 127);
     CHECK_NEAR(s.drive, 3.0f, 1e-3f);
     cc(ENC[4], 0);
-    CHECK_NEAR(s.slot[0].gain, 0.0f, 1e-6f);
+    CHECK_NEAR(s.voice[0].gain, 0.0f, 1e-6f);
     cc(ENC[5], 127);
-    CHECK_NEAR(s.slot[1].gain, 1.35f, 1e-6f);
+    CHECK_NEAR(s.voice[1].gain, 1.35f, 1e-6f);
     cc(ENC[9], 0);
     CHECK_NEAR(s.snare_gain, 0.0f, 1e-6f);
 }
@@ -628,8 +628,8 @@ TEST(test_live_accent_on_slid_note)
     rms(2400);
     on(BASS, 57, 120);
     rms(100);
-    CHECK(s.slot[0].gliding);
-    CHECK(s.slot[0].accent_gain > 1.0f);
+    CHECK(s.voice[0].gliding);
+    CHECK(s.voice[0].accent_gain > 1.0f);
 }
 
 TEST(test_live_slid_note_without_accent_drops_accent)
@@ -639,8 +639,8 @@ TEST(test_live_slid_note_without_accent_drops_accent)
     rms(2400);
     on(BASS, 57, 90);
     rms(100);
-    CHECK(s.slot[0].gliding);
-    CHECK_NEAR(s.slot[0].accent_gain, 1.0f, 1e-6);
+    CHECK(s.voice[0].gliding);
+    CHECK_NEAR(s.voice[0].accent_gain, 1.0f, 1e-6);
 }
 
 TEST(test_live_midi_without_set_live)
@@ -651,12 +651,12 @@ TEST(test_live_midi_without_set_live)
     on(BASS, 69, 100);
     rms(2400);
     CHECK_NEAR(acid_synth_pitch_hz(&s), 440.0, 4.4);
-    CHECK(s.slot[0].nheld == 1);
+    CHECK(s.voice[0].nheld == 1);
 }
 
 static float slot_hz(int k)
 {
-    return exp2f(s.slot[k].pitch_log2);
+    return exp2f(s.voice[k].pitch_log2);
 }
 
 TEST(test_live_seq2_plays_slot1)
@@ -665,15 +665,15 @@ TEST(test_live_seq2_plays_slot1)
     on(SEQ2, 45, 100);
     CHECK(rms(2400) > 0.01f);
     CHECK_NEAR(slot_hz(1), 110.0f, 0.5f);
-    CHECK(s.slot[0].amp.gate == 0);
+    CHECK(s.voice[0].amp.gate == 0);
     on(BASS, 57, 100);
     rms(480);
     CHECK_NEAR(slot_hz(0), 220.0f, 0.5f); // свой стек: не слайд из ноты синта 2
     CHECK_NEAR(slot_hz(1), 110.0f, 0.5f);
     off(SEQ2, 45);
     rms(4800);
-    CHECK(s.slot[1].amp.gate == 0);
-    CHECK(s.slot[0].amp.gate == 1);
+    CHECK(s.voice[1].amp.gate == 0);
+    CHECK(s.voice[0].amp.gate == 1);
 }
 
 TEST(test_live_slot_knobs_independent)
@@ -683,12 +683,12 @@ TEST(test_live_slot_knobs_independent)
     cc(ENC[2], 0); // синт 2 тоже 303 (по умолчанию он FM)
     rms(960);
     cc(ENC[3], 0);
-    CHECK_NEAR(s.slot[1].cut_base, 60.0f, 0.1f);
-    CHECK(s.slot[0].cut_base > 400.0f);
+    CHECK_NEAR(s.voice[1].cut_base, 60.0f, 0.1f);
+    CHECK(s.voice[0].cut_base > 400.0f);
     page(6);
     cc(ENC[3], 127);
-    CHECK_NEAR(s.slot[0].cut_base, 3000.0f, 1.0f);
-    CHECK_NEAR(s.slot[1].cut_base, 60.0f, 0.1f);
+    CHECK_NEAR(s.voice[0].cut_base, 3000.0f, 1.0f);
+    CHECK_NEAR(s.voice[1].cut_base, 60.0f, 0.1f);
 }
 
 TEST(test_live_stop_silences_both)
@@ -698,9 +698,9 @@ TEST(test_live_stop_silences_both)
     on(SEQ2, 50, 100);
     rms(2400);
     send(ACID_MIDI_STOP, 0, 0, 0);
-    CHECK(s.slot[0].nheld == 0 && s.slot[1].nheld == 0);
+    CHECK(s.voice[0].nheld == 0 && s.voice[1].nheld == 0);
     rms(48000); // хвост Plaits (синт 2 по умолчанию FM) доигрывает сам
-    CHECK(s.slot[0].amp.gate == 0);
+    CHECK(s.voice[0].amp.gate == 0);
     CHECK(rms(480) < 1e-3f);
 }
 
@@ -756,16 +756,16 @@ TEST(test_live_bass_bounce_merged)
     int gate_dropped = 0;
     for (int i = 0; i < 1440; i++) {
         rms(1);
-        gate_dropped |= s.slot[0].amp.gate == 0;
+        gate_dropped |= s.voice[0].amp.gate == 0;
     }
-    float f = s.slot[0].fenv.value;
+    float f = s.voice[0].fenv.value;
     on(BASS, 45, 5);
     rms(1);
     CHECK(!gate_dropped);
-    CHECK(s.slot[0].fenv.value <= f); // огибающая не перезапущена: одна нота, а не две
+    CHECK(s.voice[0].fenv.value <= f); // огибающая не перезапущена: одна нота, а не две
     off(BASS, 45);
     rms(9600);
-    CHECK(s.slot[0].amp.gate == 0);
+    CHECK(s.voice[0].amp.gate == 0);
 }
 
 TEST(test_live_short_note_still_ends)
@@ -775,7 +775,7 @@ TEST(test_live_short_note_still_ends)
     rms(480);
     off(BASS, 45);
     rms(4800);
-    CHECK(s.slot[0].amp.gate == 0);
+    CHECK(s.voice[0].amp.gate == 0);
 }
 
 TEST(test_live_fast_repeat_retriggers)
@@ -788,7 +788,7 @@ TEST(test_live_fast_repeat_retriggers)
     rms(2880);
     on(BASS, 45, 100);
     rms(1);
-    CHECK(s.slot[0].fenv.value > 0.99f);
+    CHECK(s.voice[0].fenv.value > 0.99f);
 }
 
 TEST(test_live_short_note_then_other_note_retriggers)
@@ -801,7 +801,7 @@ TEST(test_live_short_note_then_other_note_retriggers)
     rms(480);
     on(BASS, 50, 100);
     rms(1);
-    CHECK(s.slot[0].fenv.value > 0.99f);
+    CHECK(s.voice[0].fenv.value > 0.99f);
     CHECK_NEAR(acid_synth_pitch_hz(&s), acid_midi_to_hz(50), 0.5f);
 }
 
@@ -1044,7 +1044,7 @@ static void start(void)
 
 static float hz(int k)
 {
-    return exp2f(s.slot[k].pitch_log2);
+    return exp2f(s.voice[k].pitch_log2);
 }
 
 static float note_hz(int n)
@@ -1102,8 +1102,8 @@ TEST(test_live_tonal_held_modes)
         if (mode == 0) {
             CHECK_NEAR(hz(0), 110.0f, 0.5f);
         } else if (mode == 1) {
-            CHECK(s.slot[0].gliding);
-            CHECK_NEAR(exp2f(s.slot[0].target_log2), note_hz(50), 0.5f);
+            CHECK(s.voice[0].gliding);
+            CHECK_NEAR(exp2f(s.voice[0].target_log2), note_hz(50), 0.5f);
             CHECK(hz(0) < note_hz(50) - 0.5f); // ещё едет
         } else {
             CHECK_NEAR(hz(0), note_hz(50), 0.5f);
@@ -1124,8 +1124,10 @@ TEST(test_live_tonal_moves_petri_chord)
         clk(95);
         clk(1); // граница, аккорд держится
         int shift = mode == 0 ? 0 : 5;
-        for (int k = 0; k < ACID_PETRI_VOICES; k++) {
-            const acid_petri_voice_t *v = &s.petri[0].v[k];
+        acid_petri_t *p = s.voice[0].pet;
+        CHECK(p != NULL);
+        for (int k = 0; p && k < ACID_PETRI_VOICES; k++) {
+            const acid_petri_voice_t *v = &p->v[k];
             if (v->gate) {
                 CHECK_NEAR(v->hz, note_hz(v->note + shift), 0.5f);
             }
@@ -1151,7 +1153,7 @@ TEST(test_live_tonal_release_no_stuck)
     clk(96);
     off(BASS, 45);
     rms(4800);
-    CHECK(s.slot[0].nheld == 0);
+    CHECK(s.voice[0].nheld == 0);
     on(BASS, 40, 100);
     on(BASS, 47, 100);
     clk(96); // шаг 3 = 0
@@ -1160,10 +1162,10 @@ TEST(test_live_tonal_release_no_stuck)
     clk(96); // шаг 2 = +5
     off(BASS, 47);
     rms(4800);
-    CHECK_NEAR(exp2f(s.slot[0].target_log2), note_hz(45), 0.5f);
+    CHECK_NEAR(exp2f(s.voice[0].target_log2), note_hz(45), 0.5f);
     off(BASS, 40);
     rms(4800);
-    CHECK(s.slot[0].nheld == 0);
+    CHECK(s.voice[0].nheld == 0);
 }
 
 TEST(test_live_tonal_target)
@@ -1379,9 +1381,9 @@ TEST(test_live_drone_mode)
 
     acid_synth_set_drone(&s, 1);
     CHECK(s.drone == 1);
-    CHECK(s.slot[0].nheld == 1 && s.slot[0].held[0] == ACID_DRONE_NOTE);
-    CHECK(s.slot[1].nheld == 1 && s.slot[1].held[0] == ACID_DRONE_NOTE);
-    CHECK(s.layer[0].nheld == 1 && s.layer[0].held[0] == ACID_DRONE_NOTE);
+    CHECK(s.voice[0].nheld == 1 && s.voice[0].held[0] == ACID_DRONE_NOTE);
+    CHECK(s.voice[1].nheld == 1 && s.voice[1].held[0] == ACID_DRONE_NOTE);
+    CHECK(s.voice[2].nheld == 1 && s.voice[2].held[0] == ACID_DRONE_NOTE);
     CHECK_NEAR(hz(0), note_hz(ACID_DRONE_NOTE), 0.5f);
     CHECK_NEAR(hz(1), note_hz(ACID_DRONE_NOTE), 0.5f);
 
@@ -1389,7 +1391,7 @@ TEST(test_live_drone_mode)
     off(BASS, ACID_DRONE_NOTE);
     off(SEQ2, ACID_DRONE_NOTE);
     send(ACID_MIDI_STOP, 0, 0, 0);
-    CHECK(s.slot[0].nheld == 1 && s.slot[1].nheld == 1);
+    CHECK(s.voice[0].nheld == 1 && s.voice[1].nheld == 1);
 
     // За 2 секунды ударная модель Plaits MODAL в режиме дрона не затухает.
     acid_synth_set_knob(&s, 0, 3, 0); // глушим синт 1, слушаем только синт 2 (MODAL)
@@ -1405,7 +1407,7 @@ TEST(test_live_drone_mode)
     acid_synth_set_knob(&s, 9, 7, 7);  // ROOT = G (+7)
     CHECK_NEAR(hz(0), note_hz(43), 0.5f);
     CHECK_NEAR(hz(1), note_hz(43), 0.5f);
-    CHECK_NEAR(exp2f(s.layer[0].pitch_log2), note_hz(43), 0.5f);
+    CHECK_NEAR(exp2f(s.voice[2].pitch_log2), note_hz(43), 0.5f);
 
     acid_synth_set_knob(&s, 9, 6, 2);  // SCALE = MINOR
     acid_synth_set_knob(&s, 9, 8, 66); // STEP 1 = +2 ступени в соль миноре -> Bb2 (46)
@@ -1422,8 +1424,8 @@ TEST(test_live_drone_mode)
     // В режиме SLIDE кручение шага запускает плавный глайд.
     acid_synth_set_knob(&s, 9, 5, 1);  // HELD = SLIDE
     acid_synth_set_knob(&s, 9, 8, 64); // STEP 1 = 0 -> G2 (43)
-    CHECK(s.slot[0].gliding && s.slot[1].gliding);
-    CHECK_NEAR(exp2f(s.slot[0].target_log2), note_hz(43), 0.5f);
+    CHECK(s.voice[0].gliding && s.voice[1].gliding);
+    CHECK_NEAR(exp2f(s.voice[0].target_log2), note_hz(43), 0.5f);
     rms(24000);
     CHECK_NEAR(hz(0), note_hz(43), 0.5f);
 
@@ -1432,18 +1434,18 @@ TEST(test_live_drone_mode)
     acid_synth_set_knob(&s, 9, 9, 67); // STEP 2 = +3 ступени в соль миноре -> C3 (48)
     start();
     clk(97);
-    CHECK_NEAR(exp2f(s.slot[0].target_log2), note_hz(48), 0.5f);
+    CHECK_NEAR(exp2f(s.voice[0].target_log2), note_hz(48), 0.5f);
     rms(24000);
 
     // Входящий Note On меняет базовую ноту со слайдом без перезапуска огибающей фильтра.
-    float f0 = s.slot[0].fenv.value;
+    float f0 = s.voice[0].fenv.value;
     CHECK(f0 < 0.2f);
     on(BASS, 48, 100);
     rms(1);
-    CHECK(s.slot[0].nheld == 1 && s.slot[0].held[0] == 48);
-    CHECK(s.slot[0].gliding);
-    CHECK(s.slot[0].fenv.value <= f0);
-    CHECK_NEAR(exp2f(s.slot[0].target_log2), note_hz(60), 0.5f);
+    CHECK(s.voice[0].nheld == 1 && s.voice[0].held[0] == 48);
+    CHECK(s.voice[0].gliding);
+    CHECK(s.voice[0].fenv.value <= f0);
+    CHECK_NEAR(exp2f(s.voice[0].target_log2), note_hz(60), 0.5f);
 
     // У PETRI смена базовой ноты переносит звучащий голос без рождения второго.
     acid_synth_set_knob(&s, 6, 1, ACID_TYPE_PETRI);
@@ -1451,18 +1453,20 @@ TEST(test_live_drone_mode)
     on(BASS, 36, 100);
     int gated = 0, pet_note = -1;
     float pet_hz = 0.0f;
-    for (int k = 0; k < ACID_PETRI_VOICES; k++) {
-        if (s.petri[0].v[k].gate) {
+    acid_petri_t *pp = s.voice[0].pet;
+    CHECK(pp != NULL);
+    for (int k = 0; pp && k < ACID_PETRI_VOICES; k++) {
+        if (pp->v[k].gate) {
             gated++;
-            pet_note = s.petri[0].v[k].note;
-            pet_hz = s.petri[0].v[k].hz;
+            pet_note = pp->v[k].note;
+            pet_hz = pp->v[k].hz;
         }
     }
     CHECK(gated == 1 && pet_note == 36);
     CHECK_NEAR(pet_hz, note_hz(48), 0.5f);
 
     acid_synth_set_drone(&s, 0);
-    CHECK(s.drone == 0 && s.slot[0].nheld == 0 && s.slot[1].nheld == 0);
+    CHECK(s.drone == 0 && s.voice[0].nheld == 0 && s.voice[1].nheld == 0);
 }
 
 int main(void)

@@ -213,6 +213,21 @@ static inline void acid_vfilt_run(acid_vfilt_t *vf, float *buf, int n)
     }
 }
 
+// Затих ли ladder ниже порога (энергия < eps^2). Разобрать состояние голоса раз на кусок.
+static inline float acid_vfilt_ladder_energy(const acid_ladder_t *f)
+{
+    float e = 0.0f;
+    for (int i = 0; i < 4; i++) {
+        e += f->s[i] * f->s[i];
+    }
+    return e;
+}
+
+static inline int acid_vfilt_ladder_quiet(const acid_ladder_t *f, float eps)
+{
+    return acid_vfilt_ladder_energy(f) < eps * eps;
+}
+
 // Энергия состояния фильтра и огибающей для сна голоса: звать раз на кусок, не на сэмпл.
 static inline float acid_vfilt_state_energy(const acid_vfilt_t *vf)
 {

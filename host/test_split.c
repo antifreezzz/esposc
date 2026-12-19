@@ -168,8 +168,8 @@ static int noise_split_same(int chunks)
     float la[CH], ra[CH], lb[CH], rb[CH];
     noise_init(&a);
     noise_init(&b);
-    CHECK(a.slot[0].type == 18 && a.slot[1].type == 23 && a.layer[0].type == 24);
-    CHECK(a.slot[0].fade == 0 && a.slot[1].fade == 0 && a.layer[0].fade == 0);
+    CHECK(a.voice[0].type == 18 && a.voice[1].type == 23 && a.voice[2].type == 24);
+    CHECK(a.voice[0].fade == 0 && a.voice[1].fade == 0 && a.voice[2].fade == 0);
     int same = 1;
     double energy = 0.0;
     for (int k = 0; k < chunks; k++) {
@@ -225,10 +225,10 @@ static int switch_chunk_same(float *la, float *ra, float *lb, float *rb)
     acid_synth_render_reverb(&b, b.rv_prev, wl, wr, CH);
     acid_synth_render_mix_lr(&b, lb, rb, CH, s1, ly0, ly1, &src, &side, b.rv_prev, wl, wr);
     int same = memcmp(la, lb, CH * sizeof(float)) == 0 && memcmp(ra, rb, CH * sizeof(float)) == 0;
-    same &= a.slot[1].type == b.slot[1].type && a.slot[1].switch_pending == b.slot[1].switch_pending;
-    same &= a.slot[1].fade == b.slot[1].fade;
+    same &= a.voice[1].type == b.voice[1].type && a.voice[1].switch_pending == b.voice[1].switch_pending;
+    same &= a.voice[1].fade == b.voice[1].fade;
     same &= a.auto_half[0] == b.auto_half[0] && a.auto_half[1] == b.auto_half[1];
-    same &= a.layer[0].type == b.layer[0].type && a.layer[1].type == b.layer[1].type;
+    same &= a.voice[2].type == b.voice[2].type && a.voice[3].type == b.voice[3].type;
     return same;
 }
 
@@ -264,9 +264,9 @@ TEST(test_split_type_switch_layer_active)
     }
     CHECK(same);
     CHECK(energy > 0.001);
-    CHECK(a.layer[0].type == 21 && a.layer[1].type == 21);
-    CHECK(a.layer[0].nheld > 0 && a.layer[1].nheld > 0);
-    CHECK(a.slot[1].type == 11 && a.slot[1].switch_pending == 0);
+    CHECK(a.voice[2].type == 21 && a.voice[3].type == 21);
+    CHECK(a.voice[2].nheld > 0 && a.voice[3].nheld > 0);
+    CHECK(a.voice[1].type == 11 && a.voice[1].switch_pending == 0);
     CHECK(a.auto_half[0] == 0 && a.auto_half[1] == 0);
 
     // Модель 22 с перегрузом 127: сумма цен голосов ядра 0 переходит порог Auto-Eco.
@@ -288,8 +288,8 @@ TEST(test_split_type_switch_layer_active)
     }
     CHECK(same);
     CHECK(energy > 0.001);
-    CHECK(a.slot[1].type == 22 && b.slot[1].type == 22);
-    CHECK(a.layer[0].type == 21 && a.layer[0].nheld > 0 && a.layer[0].half == 1);
+    CHECK(a.voice[1].type == 22 && b.voice[1].type == 22);
+    CHECK(a.voice[2].type == 21 && a.voice[2].nheld > 0 && a.voice[2].half == 1);
     CHECK(a.auto_half[0] == 1 && a.auto_half[1] == 0);
 }
 
@@ -343,7 +343,7 @@ TEST(test_split_choose)
 // Цена слота планировщика: таблица моделей, 303/PETRI/DRAW и надбавка за активный перегруз.
 TEST(test_sched_slot_cost)
 {
-    acid_slot_t v;
+    acid_voice_t v;
     memset(&v, 0, sizeof v);
     memset(v.knob, KNOB_NONE, sizeof v.knob);
     CHECK(ACID_CORE0_ECO_US == 1650);
@@ -389,7 +389,7 @@ TEST(test_sched_slot_cost)
     CHECK(acid_sched_slot_cost_us(&v) == 0);
 }
 
-static void sched_slot_set(acid_slot_t *v, int type, int drive)
+static void sched_slot_set(acid_voice_t *v, int type, int drive)
 {
     memset(v, 0, sizeof *v);
     memset(v->knob, KNOB_NONE, sizeof v->knob);
@@ -405,41 +405,41 @@ TEST(test_sched_auto_eco)
     const int MODAL = 21; // модель 20, 537 мкс
 
     // 180 + 732 + 732 = 1644 <= 1650: оба слоя остаются на 48 кГц.
-    sched_slot_set(&s.slot[1], ACID_TYPE_DRAW, 0);
-    sched_slot_set(&s.layer[0], MODAL, 1);
-    sched_slot_set(&s.layer[1], MODAL, 1);
+    sched_slot_set(&s.voice[1], ACID_TYPE_DRAW, 0);
+    sched_slot_set(&s.voice[2], MODAL, 1);
+    sched_slot_set(&s.voice[3], MODAL, 1);
     s.layer_route[0] = ACID_ROUTE_LAYER_S1;
     s.layer_route[1] = ACID_ROUTE_LAYER_S2;
     acid_sched_auto_eco(&s);
     CHECK(s.auto_half[0] == 0 && s.auto_half[1] == 0);
 
     // 350 + 732 + 732 = 1814 > 1650: младший слой (V4) уходит первым, после деления цены сумма ниже порога.
-    sched_slot_set(&s.slot[1], ACID_TYPE_PETRI, 0);
+    sched_slot_set(&s.voice[1], ACID_TYPE_PETRI, 0);
     acid_sched_auto_eco(&s);
     CHECK(s.auto_half[0] == 0 && s.auto_half[1] == 1);
 
     // V3 в LAYER, V4 в OWN TRACK: V3 уступает раньше, хотя он дороже.
-    sched_slot_set(&s.slot[1], MODAL, 1); // 732
-    sched_slot_set(&s.layer[0], MODAL, 1); // 732
-    sched_slot_set(&s.layer[1], MODAL, 0); // 537
+    sched_slot_set(&s.voice[1], MODAL, 1); // 732
+    sched_slot_set(&s.voice[2], MODAL, 1); // 732
+    sched_slot_set(&s.voice[3], MODAL, 0); // 537
     s.layer_route[0] = ACID_ROUTE_LAYER_S1;
     s.layer_route[1] = ACID_ROUTE_OWN_TRACK;
     acid_sched_auto_eco(&s);
     CHECK(s.auto_half[0] == 1 && s.auto_half[1] == 0);
 
     // Обратный порядок ролей: V3 в OWN TRACK, V4 в LAYER - уступает V4.
-    sched_slot_set(&s.slot[1], MODAL, 0); // 537
-    sched_slot_set(&s.layer[0], MODAL, 1); // 732
-    sched_slot_set(&s.layer[1], MODAL, 0); // 537
+    sched_slot_set(&s.voice[1], MODAL, 0); // 537
+    sched_slot_set(&s.voice[2], MODAL, 1); // 732
+    sched_slot_set(&s.voice[3], MODAL, 0); // 537
     s.layer_route[0] = ACID_ROUTE_OWN_TRACK;
     s.layer_route[1] = ACID_ROUTE_LAYER_S1;
     acid_sched_auto_eco(&s);
     CHECK(s.auto_half[0] == 0 && s.auto_half[1] == 1);
 
     // Экстремальная нагрузка: 732 + 732 + 732 = 2196, после половины младшего 1830 > 1650 - оба слоя.
-    sched_slot_set(&s.slot[1], MODAL, 1);
-    sched_slot_set(&s.layer[0], MODAL, 1);
-    sched_slot_set(&s.layer[1], MODAL, 1);
+    sched_slot_set(&s.voice[1], MODAL, 1);
+    sched_slot_set(&s.voice[2], MODAL, 1);
+    sched_slot_set(&s.voice[3], MODAL, 1);
     acid_sched_auto_eco(&s);
     CHECK(s.auto_half[0] == 1 && s.auto_half[1] == 1);
 }

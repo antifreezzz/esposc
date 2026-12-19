@@ -112,7 +112,7 @@ TEST(test_half_303_same_pitch_and_envelope)
     render(yf, yh, N / 2);
     note(0, 45);
     render(yf + N / 2, yh + N / 2, N / 2);
-    CHECK(h.layer[0].half && !f.layer[0].half);
+    CHECK(h.voice[2].half && !f.voice[2].half);
     int cf = crossings(yf + 2400, 9600), ch = crossings(yh + 2400, 9600);
     CHECK(abs(cf - ch) <= cf / 50 + 2);
     for (int w = 0; w + WIN <= N; w += WIN) {
@@ -132,9 +132,9 @@ TEST(test_half_303_glide)
     render(yf, yh, 4800);
     note(1, 57); // легато - скольжение
     render(yf, yh, 1200);
-    float pf = f.layer[0].pitch_log2, ph = h.layer[0].pitch_log2;
+    float pf = f.voice[2].pitch_log2, ph = h.voice[2].pitch_log2;
     CHECK(fabsf(pf - ph) < 0.02f);
-    CHECK(fabsf(pf - f.layer[0].target_log2) > 0.02f); // ещё едем, сравнение не вырожденное
+    CHECK(fabsf(pf - f.voice[2].target_log2) > 0.02f); // ещё едем, сравнение не вырожденное
 }
 
 // Plaits: нота +12 на половинной частоте - основной тон на месте, а не на октаву выше.
@@ -157,12 +157,12 @@ TEST(test_half_type_switch_same_time)
     acid_synth_set_knob(&f, ACID_PAGE_LAYER1, 1, 7);
     acid_synth_set_knob(&h, ACID_PAGE_LAYER1, 1, 7);
     int nf = 0, nh = 0;
-    while (f.layer[0].type != 7 && nf < 4800) {
+    while (f.voice[2].type != 7 && nf < 4800) {
         render(yf, yh, 1);
         nf++;
-        nh += h.layer[0].type != 7;
+        nh += h.voice[2].type != 7;
     }
-    CHECK(f.layer[0].type == 7 && h.layer[0].type == 7);
+    CHECK(f.voice[2].type == 7 && h.voice[2].type == 7);
     CHECK(abs(nf - nh) <= 2);
 }
 
@@ -219,7 +219,7 @@ TEST(test_auto_eco_priority)
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1 + 1, 1, 0);
     acid_synth_render_layer(&s, 0, tmp, 64);
     acid_synth_render_layer(&s, 1, tmp, 64);
-    CHECK(!s.auto_half[0] && !s.auto_half[1] && !s.layer[0].half && !s.layer[1].half);
+    CHECK(!s.auto_half[0] && !s.auto_half[1] && !s.voice[2].half && !s.voice[3].half);
 
     acid_synth_set_knob(&s, 7, 1, 21); // MODAL
     acid_synth_set_knob(&s, 7, 13, 100);
@@ -231,7 +231,7 @@ TEST(test_auto_eco_priority)
     CHECK(s.auto_half[1] == 1 && s.auto_half[0] == 0);
     acid_synth_render_layer(&s, 0, tmp, 64);
     acid_synth_render_layer(&s, 1, tmp, 64);
-    CHECK(!s.layer[0].half && s.layer[1].half);
+    CHECK(!s.voice[2].half && s.voice[3].half);
 
     // Обратный порядок ролей: V3 в LAYER должен уступать раньше, чем V4 в OWN_TRACK.
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1, 1, 21);

@@ -39,7 +39,8 @@ typedef struct {
     float m, mt, mc;         // фриз: доля, цель, коэффициент 30 мс
     acid_petri_voice_t v[ACID_PETRI_VOICES];
     uint32_t age, rnd;
-    float ea, er; // коэффициенты атаки и релиза
+    float ea, er;               // коэффициенты атаки и релиза
+    float attack_s, release_s;  // времена атаки и релиза, сек: пересчёт при смене частоты
     int ctrl;     // сэмплов до пересчёта усилений
     int8_t mods[ACID_PETRI_MODS];
     uint8_t jumps, jumps_seen;
@@ -53,6 +54,9 @@ extern const acid_petri_frame_t acid_petri_baked[];
 extern const int acid_petri_nbaked;
 
 void acid_petri_init(acid_petri_t *p, float sr);
+// Смена частоты слота (половинная частота): коэффициенты и шаги фаз голосов заново,
+// без сброса фаз, таблиц и огибающих.
+void acid_petri_set_rate(acid_petri_t *p, float sr);
 // Набор зашитых таблиц: звучит сразу и после 0.5 с без таблиц снаружи. NULL - без набора (молчит до таблицы).
 void acid_petri_use_baked(acid_petri_t *p, const acid_petri_frame_t *f, int n);
 // Копии 2/4/8 средним по кругу.

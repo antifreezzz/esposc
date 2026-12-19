@@ -36,13 +36,13 @@ TEST(test_stress_worst_case)
             continue;
         }
         chunks++;
-        int ok = s.slot[0].type == MODAL && s.slot[1].type == MODAL;
+        int ok = s.voice[0].type == MODAL && s.voice[1].type == MODAL;
         ok &= acid_crush_active(&s.crush) && acid_delay_active(&s.delay) && acid_pump_active(&s.pump);
         ok &= s.stutter.knob > 0 && s.djf.mode != 0 && s.drive > 2.9f;
         ok &= s.send1 > 0.0f && s.send2 > 0.0f && s.send_drums > 0.0f;
         ok &= s.cym_tune[0] == 76 && s.cym_tune[1] == 76;
         for (int j = 0; j < 2; j++) { // перегруз синтов на максимуме с воем
-            ok &= s.slot[j].drv.drive == 127 && s.slot[j].drv.howl > 0;
+            ok &= s.voice[j].drv.drive == 127 && s.voice[j].drv.howl > 0;
         }
         held += ok;
         int np = 0;
@@ -93,9 +93,10 @@ TEST(test_stress_layers_song)
             continue;
         }
         chunks++;
-        int ok = s.slot[0].type == MODAL && s.slot[1].type == MODAL;
+        int ok = s.voice[0].type == MODAL && s.voice[1].type == MODAL;
         for (int j = 0; j < 2; j++) {
-            ok &= s.layer[j].type == MODAL && s.layer[j].drv.drive == 127 && s.layer_gain[j] > 0.7f;
+            ok &= s.voice[ACID_SLOTS + j].type == MODAL && s.voice[ACID_SLOTS + j].drv.drive == 127 &&
+                  s.layer_gain[j] > 0.7f;
         }
         held += ok;
     }
@@ -127,11 +128,12 @@ TEST(test_stress_petri_song)
         int ok = acid_crush_active(&s.crush) && acid_delay_active(&s.delay);
         for (int j = 0; j < 2; j++) {
             int on = 0;
-            for (int v = 0; v < ACID_PETRI_VOICES; v++) {
-                on += s.petri[j].v[v].on;
+            acid_petri_t *p = s.voice[j].pet;
+            for (int v = 0; p && v < ACID_PETRI_VOICES; v++) {
+                on += p->v[v].on;
             }
-            ok &= s.slot[j].type == ACID_TYPE_PETRI && on == ACID_PETRI_VOICES && s.petri[j].m > 0.99f;
-            ok &= s.slot[j].drv.drive == 127;
+            ok &= s.voice[j].type == ACID_TYPE_PETRI && on == ACID_PETRI_VOICES && p && p->m > 0.99f;
+            ok &= s.voice[j].drv.drive == 127;
         }
         held += ok;
     }

@@ -82,7 +82,7 @@ TEST(test_drive_plaits)
 {
     play(SEQ2, 7, NULL, a);
     play(SEQ2, 7, drive_off, b);
-    CHECK(!acid_drive_on(&s.slot[1].drv));
+    CHECK(!acid_drive_on(&s.voice[1].drv));
     play(SEQ2, 7, drive_max, b);
     CHECK(finite_all(b));
     CHECK(diff() > 1.0);
@@ -97,10 +97,10 @@ TEST(test_drive_gets_pitch)
         drive_max();
         on(k ? SEQ2 : BASS, 45);
         acid_synth_render(&s, a, N);
-        float g1 = s.slot[k].drv.bp.g;
+        float g1 = s.voice[k].drv.bp.g;
         on(k ? SEQ2 : BASS, 57);
         acid_synth_render(&s, a, N);
-        CHECK(s.slot[k].drv.bp.g > 1.5f * g1);
+        CHECK(s.voice[k].drv.bp.g > 1.5f * g1);
     }
 }
 
@@ -112,18 +112,18 @@ TEST(test_drive_off_plaits)
     page(6);
     cc(2, 1); // тип 1: модель Plaits VA
     acid_synth_render(&s, a, 960);
-    CHECK(s.slot[0].type == 1);
+    CHECK(s.voice[0].type == 1);
     cc(14, 100);
     on(BASS, 45);
     acid_synth_render(&s, a, 2400);
-    CHECK(acid_drive_on(&s.slot[0].drv));
-    int shift = (5 - (s.slot[0].ppos % ACID_PLAITS_BLOCK) + ACID_PLAITS_BLOCK) % ACID_PLAITS_BLOCK;
+    CHECK(acid_drive_on(&s.voice[0].drv));
+    int shift = (5 - (s.voice[0].ppos % ACID_PLAITS_BLOCK) + ACID_PLAITS_BLOCK) % ACID_PLAITS_BLOCK;
     acid_synth_render(&s, a, shift); // затухание внутри блока Plaits, не на его границе
     cc(14, 0);
     acid_synth_render(&s, b, N);
-    CHECK(!acid_drive_on(&s.slot[0].drv));
-    CHECK(s.slot[0].drv.wet == 0.0f);
-    CHECK(s.slot[0].drv.quiet == ACID_DRIVE_SLEEP);
+    CHECK(!acid_drive_on(&s.voice[0].drv));
+    CHECK(s.voice[0].drv.wet == 0.0f);
+    CHECK(s.voice[0].drv.quiet == ACID_DRIVE_SLEEP);
     CHECK(finite_all(b));
     int run = 0, max_run = 0, nonzero = 0;
     for (int i = 0; i < N; i++) {
@@ -147,14 +147,14 @@ TEST(test_drive_per_type)
     live();
     page(6);
     cc(14, 100);
-    CHECK(s.slot[0].drv.drive == 100);
+    CHECK(s.voice[0].drv.drive == 100);
     cc(2, 21);
     acid_synth_render(&s, a, 960);
-    CHECK(s.slot[0].drv.drive == 0);
+    CHECK(s.voice[0].drv.drive == 0);
     cc(14, 30);
     cc(2, 0);
     acid_synth_render(&s, a, 960);
-    CHECK(s.slot[0].drv.drive == 100);
+    CHECK(s.voice[0].drv.drive == 100);
 }
 
 // Резонанс 303: до 112 как раньше (0.97 на 127 старой шкалы), выше - в самовозбуждение до максимума фильтра.
@@ -163,11 +163,11 @@ TEST(test_res_top_is_whistle)
     live();
     page(6);
     cc(4, 112);
-    CHECK(s.slot[0].res == 0.97f * 112.0f / 127.0f);
+    CHECK(s.voice[0].res == 0.97f * 112.0f / 127.0f);
     cc(4, 127);
-    CHECK_NEAR(s.slot[0].res, ACID_LADDER_RES_MAX, 1e-6);
+    CHECK_NEAR(s.voice[0].res, ACID_LADDER_RES_MAX, 1e-6);
     cc(4, 120);
-    CHECK(s.slot[0].res > 1.0f && s.slot[0].res < ACID_LADDER_RES_MAX);
+    CHECK(s.voice[0].res > 1.0f && s.voice[0].res < ACID_LADDER_RES_MAX);
 }
 
 int main(void)

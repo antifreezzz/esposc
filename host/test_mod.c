@@ -391,27 +391,27 @@ TEST(test_synth_overlay_and_blob)
     acid_synth_take_save(&syn);
     static uint8_t blob0[ACID_SYNTH_BLOB], blob1[ACID_SYNTH_BLOB];
     CHECK(acid_synth_export(&syn, blob0, sizeof blob0) == ACID_SYNTH_BLOB);
-    float cut0 = syn.slot[0].cut_base;
+    float cut0 = syn.voice[0].cut_base;
 
     // Нетронутая ручка синта (6, 2 = 69), тронутая (6, 3 = 90) и ручка микса (0, 1 = 127).
     CHECK(acid_synth_mod_apply(&syn, 6, 2, 115) == 1);
     CHECK(acid_synth_mod_apply(&syn, 6, 2, 115) == 0); // то же значение повторно не пересчитывает
     CHECK(acid_synth_mod_apply(&syn, 6, 3, 30) == 1);
     CHECK(acid_synth_mod_apply(&syn, 0, 1, 50) == 1);
-    CHECK(syn.slot[0].cut_base > cut0 * 2.0f && syn.master < 0.5f);
+    CHECK(syn.voice[0].cut_base > cut0 * 2.0f && syn.master < 0.5f);
     CHECK(acid_synth_knob(&syn, 6, 2) == 69 && acid_synth_knob(&syn, 6, 3) == 90 && acid_synth_knob(&syn, 0, 1) == 127);
     CHECK(!acid_synth_take_save(&syn));
     CHECK(acid_synth_export(&syn, blob1, sizeof blob1) == ACID_SYNTH_BLOB);
     CHECK(memcmp(blob0, blob1, ACID_SYNTH_BLOB) == 0);
 
     // Правка базы под модуляцией: меняет базу и ставит флаг записи, звук обновит следующий шаг модулятора.
-    float mod_cut = syn.slot[0].cut_base;
+    float mod_cut = syn.voice[0].cut_base;
     acid_synth_set_knob(&syn, 6, 2, 80);
     CHECK(acid_synth_knob(&syn, 6, 2) == 80 && acid_synth_take_save(&syn));
-    CHECK(syn.slot[0].cut_base == mod_cut);
+    CHECK(syn.voice[0].cut_base == mod_cut);
 
     acid_synth_mod_release(&syn, 6, 2);
-    CHECK(acid_synth_knob(&syn, 6, 2) == 80 && syn.slot[0].cut_base != mod_cut && syn.slot[0].cut_base != cut0);
+    CHECK(acid_synth_knob(&syn, 6, 2) == 80 && syn.voice[0].cut_base != mod_cut && syn.voice[0].cut_base != cut0);
     CHECK(!acid_synth_take_save(&syn));
 
     acid_synth_mod_clear(&syn);

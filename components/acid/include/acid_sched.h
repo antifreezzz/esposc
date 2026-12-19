@@ -29,8 +29,8 @@ acid_split_t acid_split_choose(const acid_split_cost_t *c);
 #define DRAW_COST_US 180       // DRAW за блок 96 сэмплов
 extern const uint16_t PLAITS_COST_US[24];
 
-// Табличная цена слота по выбранному типу и активному перегрузу (0 - выключен/вне диапазона).
-int acid_sched_slot_cost_us(const acid_slot_t *v);
+// Табличная цена голоса по выбранному типу и активному перегрузу (0 - выключен/вне диапазона).
+int acid_sched_slot_cost_us(const acid_voice_t *v);
 
 // Приоритет слоёв V3/V4: своя дорожка > DUO > слой, при равной роли V3 выше V4.
 int acid_sched_layer_prio(const acid_synth_t *s, int k);

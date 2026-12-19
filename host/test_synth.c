@@ -198,7 +198,7 @@ TEST(test_knob_curves)
         acid_synth_set_knob(&s, 0, 2, v); // MIX: перегруз 0.3..3
         CHECK(fabsf(s.drive / (0.3f * exp2f((float)v / 127.0f * log2f(3.0f / 0.3f))) - 1.0f) < 2e-4f);
         acid_synth_set_knob(&s, 6, 2, v); // синт 1, 303: срез 60..3000 Гц
-        CHECK(fabsf(s.slot[0].cut_base / (60.0f * exp2f((float)v / 127.0f * log2f(3000.0f / 60.0f))) - 1.0f) <
+        CHECK(fabsf(s.voice[0].cut_base / (60.0f * exp2f((float)v / 127.0f * log2f(3000.0f / 60.0f))) - 1.0f) <
               2e-4f);
     }
     // bip: отклонение тембра Plaits, -1..+1 вниз и вверх от 64.

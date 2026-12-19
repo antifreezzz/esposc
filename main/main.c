@@ -104,9 +104,8 @@ static void wt_apply_mask(uint16_t mask)
         }
     }
     acid_plaits_set_draw_data(s_wt_osc);
-    for (int k = 0; k < ACID_SLOTS; k++) {
-        acid_plaits_reload_user_data(s_synth.slot[k].plaits);
-        acid_plaits_reload_user_data(s_synth.layer[k].plaits);
+    for (int k = 0; k < ACID_VOICES; k++) {
+        acid_plaits_reload_user_data(s_synth.voice[k].plaits);
     }
 }
 
@@ -856,9 +855,10 @@ static void stress_seq(void)
     acid_midi_event_t clock = {.type = ACID_MIDI_CLOCK};
     acid_synth_midi(&s_synth, &clock);
     ESP_LOGI(TAG, "OWN JOIN %s: run=%d%d%d%d held V3=%d V4=%d",
-             seq_run_mask(&s_seq) == 15 && s_synth.layer[0].nheld && s_synth.layer[1].nheld ? "PASS" : "FAIL",
+             seq_run_mask(&s_seq) == 15 && s_synth.voice[ACID_SLOTS].nheld &&
+                     s_synth.voice[ACID_SLOTS + 1].nheld ? "PASS" : "FAIL",
              s_seq.t[0].run, s_seq.t[1].run, s_seq.t[2].run, s_seq.t[3].run,
-             s_synth.layer[0].nheld, s_synth.layer[1].nheld);
+             s_synth.voice[ACID_SLOTS].nheld, s_synth.voice[ACID_SLOTS + 1].nheld);
     acid_synth_midi(&s_synth, &start);
     panel_uart_snapshot_due();
     ESP_LOGW(TAG, "SEQ BENCH: 4 voices type %d, 256 steps x2, 200 BPM, 4 locks/step (including 255), 4 MOD, Grids x2; no NVS writes", ESPOSC_SEQ_BENCH_TYPE);

@@ -181,7 +181,7 @@ TEST(test_type_first)
     set(7, 1, 11);
     acid_scene_recall(&sc, 0, 0);
     run_to_end();
-    CHECK(s.slot[1].sel_type == 21);
+    CHECK(s.voice[1].sel_type == 21);
     CHECK(knob(7, 3) == 99);
 }
 
@@ -380,12 +380,12 @@ TEST(test_scene_layer_type_jumps)
             midi(ACID_MIDI_CLOCK);
         }
         step();
-        int t = s.layer[0].sel_type;
+        int t = s.voice[2].sel_type;
         mid |= t != ACID_LAYER_OFF && t != 21;
     }
     run_to_end();
     CHECK(!mid);
-    CHECK(s.layer[0].sel_type == 21);
+    CHECK(s.voice[2].sel_type == 21);
     CHECK(knob(ACID_PAGE_LAYER1, 3) == 99);
 }
 

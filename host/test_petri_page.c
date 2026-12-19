@@ -54,9 +54,9 @@ TEST(petri_freeze_knob)
 {
     acid_synth_init(&s, SR);
     acid_synth_set_knob(&s, ACID_PAGE_PETRI, 14, 100);
-    CHECK(s.petri[0].mt == 1.0f && s.petri[1].mt == 1.0f);
+    CHECK(s.petri_pool[0].mt == 1.0f && s.petri_pool[1].mt == 1.0f);
     acid_synth_set_knob(&s, ACID_PAGE_PETRI, 14, 10);
-    CHECK(s.petri[0].mt == 0.0f);
+    CHECK(s.petri_pool[0].mt == 0.0f);
 }
 
 TEST(bsp_cc_reaches_petri_page)
@@ -113,11 +113,13 @@ TEST(short_chord_releases_all)
     }
     acid_synth_render(&s, buf, 4800);
     int gates = 0;
-    for (int k = 0; k < ACID_PETRI_VOICES; k++) {
-        gates += s.petri[0].v[k].gate;
+    acid_petri_t *p = s.voice[0].pet;
+    CHECK(p != NULL);
+    for (int k = 0; p && k < ACID_PETRI_VOICES; k++) {
+        gates += p->v[k].gate;
     }
     CHECK(gates == 0);
-    CHECK(s.slot[0].nheld == 0);
+    CHECK(s.voice[0].nheld == 0);
 }
 
 TEST(model_takes_snapshot2)

@@ -6,7 +6,7 @@
 // дребезг пэдов BSP, дрон и перестройка по тональности. Только фаза событий: без локов, аллокаций и логов.
 
 // Новая нота голоса: со слайдом только глайд, без него перезапуск огибающих.
-void acid_router_voice_note(acid_synth_t *s, acid_slot_t *v, int note, int accent, int slide);
+void acid_router_voice_note(acid_synth_t *s, acid_voice_t *v, int note, int accent, int slide);
 
 // Нота синта/дорожки (0..3): слот и слои с учетом layer_route.
 void acid_router_note(acid_synth_t *s, int synth, int on, int note, int vel);
@@ -22,7 +22,7 @@ void acid_router_midi_off(acid_synth_t *s, int synth, int note);
 int acid_router_bsp_held(const acid_synth_t *s, int synth, int note);
 
 // Синхронизация стека нот слоя с синтом при включении слоя.
-void acid_router_layer_sync(acid_slot_t *lv, const acid_slot_t *v);
+void acid_router_layer_sync(acid_voice_t *lv, const acid_voice_t *v);
 
 // Смена маршрута слоя: сбрасывает залипшие ноты слоя и подключает свою дорожку секвенсера.
 void acid_router_set_route(acid_synth_t *s, int layer_idx, int route);

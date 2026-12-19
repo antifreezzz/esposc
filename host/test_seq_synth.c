@@ -48,12 +48,12 @@ TEST(test_seq_plays_note)
     acid_synth_seq_run(&s, 0, 1);
     CHECK(q.t[0].run == 1);
     ticks(1); // общий такт идёт: ждём его шага 0 - это первый тик после Start
-    CHECK(s.slot[0].nheld == 1 && s.slot[0].held[0] == 36);
-    CHECK(s.layer[0].nheld == 1);
+    CHECK(s.voice[0].nheld == 1 && s.voice[0].held[0] == 36);
+    CHECK(s.voice[2].nheld == 1);
     ticks(3);
-    CHECK(s.slot[0].nheld == 1); // гейт - тик 5 из 6
+    CHECK(s.voice[0].nheld == 1); // гейт - тик 5 из 6
     ticks(2);
-    CHECK(s.slot[0].nheld == 0);
+    CHECK(s.voice[0].nheld == 0);
 }
 
 TEST(test_no_seq_no_notes)
@@ -62,7 +62,7 @@ TEST(test_no_seq_no_notes)
     q.t[0].run = 1;
     ev(ACID_MIDI_START, 0, 0, 0);
     ticks(96);
-    CHECK(s.slot[0].nheld == 0);
+    CHECK(s.voice[0].nheld == 0);
     CHECK(q.t[0].sounding == -1);
 }
 
@@ -78,7 +78,7 @@ TEST(test_bsp_other_note_keeps_seq)
     render(TICK_SAMPLES * 2);
     ev(ACID_MIDI_NOTE_OFF, 4, 50, 0);
     render(TICK_SAMPLES * 4);
-    CHECK(s.slot[0].nheld == 1 && s.slot[0].held[0] == 36);
+    CHECK(s.voice[0].nheld == 1 && s.voice[0].held[0] == 36);
 }
 
 TEST(test_stop_then_panel_play)
@@ -90,10 +90,10 @@ TEST(test_stop_then_panel_play)
     ticks(1);
     ev(ACID_MIDI_STOP, 0, 0, 0);
     CHECK(q.t[0].run == 0);
-    CHECK(s.slot[0].nheld == 0);
+    CHECK(s.voice[0].nheld == 0);
     acid_synth_seq_run(&s, 0, 1); // общий такт стоит: играем сразу
     ticks(1);
-    CHECK(s.slot[0].nheld == 1);
+    CHECK(s.voice[0].nheld == 1);
 }
 
 TEST(test_panel_stop_releases)
@@ -106,7 +106,7 @@ TEST(test_panel_stop_releases)
     render(TICK_SAMPLES * 2);
     acid_synth_seq_run(&s, 0, 0);
     render(TICK_SAMPLES * 4);
-    CHECK(s.slot[0].nheld == 0);
+    CHECK(s.voice[0].nheld == 0);
 }
 
 TEST(test_start_rewinds)
@@ -127,10 +127,10 @@ TEST(test_same_note_seq_gate_keeps_bsp)
     ev(ACID_MIDI_START, 0, 0, 0);
     acid_synth_seq_run(&s, 0, 1);
     ticks(6); // секвенсер сыграл C2 и отпустил на гейте
-    CHECK(s.slot[0].nheld == 1 && s.slot[0].held[0] == 36);
+    CHECK(s.voice[0].nheld == 1 && s.voice[0].held[0] == 36);
     ev(ACID_MIDI_NOTE_OFF, 4, 36, 0);
     render(TICK_SAMPLES * 4);
-    CHECK(s.slot[0].nheld == 0);
+    CHECK(s.voice[0].nheld == 0);
 }
 
 TEST(test_same_note_bsp_release_keeps_seq)
@@ -145,7 +145,7 @@ TEST(test_same_note_bsp_release_keeps_seq)
     render(TICK_SAMPLES * 2);
     ev(ACID_MIDI_NOTE_OFF, 4, 36, 0);
     render(TICK_SAMPLES * 4);
-    CHECK(s.slot[0].nheld == 1 && s.slot[0].held[0] == 36);
+    CHECK(s.voice[0].nheld == 1 && s.voice[0].held[0] == 36);
 }
 
 // Ретриггер x3: удары по тику (21 мс при 120 BPM) короче окна дребезга пэдов, но секвенсер не пэд -
@@ -162,8 +162,8 @@ TEST(test_retrig_not_debounced)
         s.trig = 0;
         ticks(1);
         hits += (s.trig & ACID_TRIG_NOTE1) != 0;
-        CHECK(s.slot[0].nheld == (t % 2 == 0));
-        CHECK(s.layer[0].nheld == (t % 2 == 0));
+        CHECK(s.voice[0].nheld == (t % 2 == 0));
+        CHECK(s.voice[2].nheld == (t % 2 == 0));
     }
     CHECK(hits == 3);
 }
@@ -182,17 +182,17 @@ TEST(test_retrig_gate)
     int open = 0;
     for (int i = 0; i < TICK_SAMPLES; i++) {
         acid_synth_render(&s, buf, 1);
-        open += s.slot[0].amp.gate;
+        open += s.voice[0].amp.gate;
     }
     CHECK(open > 650 && open < 850); // закрылся раньше первого тика клока
-    CHECK(s.slot[0].amp.gate == 0);
+    CHECK(s.voice[0].amp.gate == 0);
     // Доезжаем до шага 1 (обычный шаг): гейт открыт весь тик.
     ticks(5);
     ev(ACID_MIDI_CLOCK, 0, 0, 0);
     int open_norm = 0;
     for (int i = 0; i < TICK_SAMPLES; i++) {
         acid_synth_render(&s, buf, 1);
-        open_norm += s.slot[0].amp.gate;
+        open_norm += s.voice[0].amp.gate;
     }
     CHECK(open_norm == TICK_SAMPLES);
 }
@@ -206,15 +206,15 @@ TEST(test_slide_step_to_step)
     ev(ACID_MIDI_START, 0, 0, 0);
     acid_synth_seq_run(&s, 0, 1);
     ev(ACID_MIDI_CLOCK, 0, 0, 0); // шаг 0, тик 0
-    float p0 = s.slot[0].pitch_log2;
+    float p0 = s.voice[0].pitch_log2;
     render(TICK_SAMPLES);
     // Середина пути (14 тиков = 15000 сэмплов = 2.5 шага): высота уже едет, середина октавы.
     ticks(14);
-    float p_mid = s.slot[0].pitch_log2;
+    float p_mid = s.voice[0].pitch_log2;
     CHECK(fabsf(p_mid - (p0 + 0.5f)) < 0.05f);
     // Доезжаем до конца 5-го шага (ещё 15 тиков = 30000 сэмплов): высота дошла до C3.
     ticks(15);
-    float p_end = s.slot[0].pitch_log2;
+    float p_end = s.voice[0].pitch_log2;
     CHECK(fabsf(p_end - (p0 + 1.0f)) < 0.001f);
 }
 
@@ -228,10 +228,10 @@ TEST(test_slide_ticks_speed)
     ev(ACID_MIDI_START, 0, 0, 0);
     acid_synth_seq_run(&s, 0, 1);
     ev(ACID_MIDI_CLOCK, 0, 0, 0);
-    float p0 = s.slot[0].pitch_log2;
+    float p0 = s.voice[0].pitch_log2;
     render(TICK_SAMPLES);
     ticks(2);
-    float p_end = s.slot[0].pitch_log2;
+    float p_end = s.voice[0].pitch_log2;
     CHECK(fabsf(p_end - (p0 + 1.0f)) < 0.001f);
 
     acid_seq_rewind(&q);
@@ -256,12 +256,12 @@ TEST(test_seq_param_locks)
     ev(ACID_MIDI_START, 0, 0, 0);
     acid_synth_seq_run(&s, 0, 1);
     ticks(1);
-    float cut_locked = s.slot[0].cut_base;
+    float cut_locked = s.voice[0].cut_base;
     CHECK(cut_locked > 500.0f);
     CHECK(s.save == 0);
 
     ticks(6);
-    float cut_base = s.slot[0].cut_base;
+    float cut_base = s.voice[0].cut_base;
     CHECK(cut_base < cut_locked);
 
     ev(ACID_MIDI_STOP, 0, 0, 0);
@@ -290,8 +290,8 @@ TEST(test_duo_seq_slide_keeps_held_pitch)
     // Удерживаем ноту C2 (36) через BSP (канал 4 = синт 1) на слоте 0
     ev(ACID_MIDI_NOTE_ON, 4, 36, 100);
     render(TICK_SAMPLES);
-    CHECK(s.slot[0].nheld == 1 && s.slot[0].held[0] == 36);
-    float held_pitch = s.slot[0].pitch_log2;
+    CHECK(s.voice[0].nheld == 1 && s.voice[0].held[0] == 36);
+    float held_pitch = s.voice[0].pitch_log2;
 
     // Секвенсер синта 1:
     // шаг 0: D2 со SLIDE к шагу 5 (шаги 1..4 пустые, on == 1 + slide)
@@ -305,18 +305,18 @@ TEST(test_duo_seq_slide_keeps_held_pitch)
     ev(ACID_MIDI_CLOCK, 0, 0, 0); // шаг 0, тик 0: on == 1 + slide
 
     // Нота ушла во второй голос Duo (layer[0]), slot[0] остаётся на C2 и не скользит
-    CHECK(s.slot[0].nheld == 1 && s.layer[0].nheld == 1);
+    CHECK(s.voice[0].nheld == 1 && s.voice[2].nheld == 1);
     CHECK(s.duo_last_voice[0] == 1);
-    CHECK(s.layer[0].gliding == 1);
-    CHECK(s.slot[0].gliding == 0);
-    CHECK(fabsf(s.slot[0].pitch_log2 - held_pitch) < 1e-5f);
+    CHECK(s.voice[2].gliding == 1);
+    CHECK(s.voice[0].gliding == 0);
+    CHECK(fabsf(s.voice[0].pitch_log2 - held_pitch) < 1e-5f);
 
     // Середина пути слайда: целевой голос скользит, удерживаемый держит высоту
     render(TICK_SAMPLES);
     ticks(14);
-    CHECK(s.layer[0].gliding == 1);
-    CHECK(s.slot[0].gliding == 0);
-    CHECK(fabsf(s.slot[0].pitch_log2 - held_pitch) < 1e-5f);
+    CHECK(s.voice[2].gliding == 1);
+    CHECK(s.voice[0].gliding == 0);
+    CHECK(fabsf(s.voice[0].pitch_log2 - held_pitch) < 1e-5f);
 
     ev(ACID_MIDI_STOP, 0, 0, 0);
     ev(ACID_MIDI_NOTE_OFF, 4, 36, 0);
@@ -331,8 +331,8 @@ TEST(test_duo_seq_slide_on2_keeps_held_pitch)
     // Удерживаем ноту C2 (36) через BSP на слоте 0
     ev(ACID_MIDI_NOTE_ON, 4, 36, 100);
     render(TICK_SAMPLES);
-    CHECK(s.slot[0].nheld == 1 && s.slot[0].held[0] == 36);
-    float held_pitch = s.slot[0].pitch_log2;
+    CHECK(s.voice[0].nheld == 1 && s.voice[0].held[0] == 36);
+    float held_pitch = s.voice[0].pitch_log2;
 
     // Секвенсер синта 1:
     // шаг 0: D2 со SLIDE к шагу 1 (та же нота D2)
@@ -348,14 +348,14 @@ TEST(test_duo_seq_slide_on2_keeps_held_pitch)
     ticks(7); // шаг 0 (6 тиков) и шаг 1, тик 0 (on == 2)
 
     CHECK(s.duo_last_voice[0] == 1);
-    CHECK(s.layer[0].gliding == 1);
-    CHECK(s.slot[0].gliding == 0);
-    CHECK(fabsf(s.slot[0].pitch_log2 - held_pitch) < 1e-5f);
+    CHECK(s.voice[2].gliding == 1);
+    CHECK(s.voice[0].gliding == 0);
+    CHECK(fabsf(s.voice[0].pitch_log2 - held_pitch) < 1e-5f);
 
     ticks(10); // едем в слайде
-    CHECK(s.layer[0].gliding == 1);
-    CHECK(s.slot[0].gliding == 0);
-    CHECK(fabsf(s.slot[0].pitch_log2 - held_pitch) < 1e-5f);
+    CHECK(s.voice[2].gliding == 1);
+    CHECK(s.voice[0].gliding == 0);
+    CHECK(fabsf(s.voice[0].pitch_log2 - held_pitch) < 1e-5f);
 
     ev(ACID_MIDI_STOP, 0, 0, 0);
     ev(ACID_MIDI_NOTE_OFF, 4, 36, 0);
@@ -393,8 +393,8 @@ TEST(test_own_route_joins_running_transport)
         CHECK(q.t[k + 2].run == 1);
     }
     ticks(89); // следующий общий такт, первый тик собственных дорожек
-    CHECK(s.layer[0].nheld == 1);
-    CHECK(s.layer[1].nheld == 1);
+    CHECK(s.voice[2].nheld == 1);
+    CHECK(s.voice[3].nheld == 1);
     int step = q.t[2].step, tick = q.t[2].tick;
     acid_synth_set_route(&s, 0, ACID_ROUTE_OWN_TRACK);
     CHECK(q.t[2].step == step && q.t[2].tick == tick);
@@ -424,7 +424,7 @@ TEST(test_use_seq_clears_stale_sounding_and_locks)
     render(TICK_SAMPLES * 2);
     ev(ACID_MIDI_NOTE_OFF, 4, 36, 0);
     render(TICK_SAMPLES * 4);
-    CHECK(s.slot[0].nheld == 0);
+    CHECK(s.voice[0].nheld == 0);
 
     // Отключение секвенсера должно снимать активные локи и отпускать звучащую ноту секвенсера.
     setup();
@@ -436,7 +436,7 @@ TEST(test_use_seq_clears_stale_sounding_and_locks)
     acid_synth_seq_run(&s, 0, 1);
     ticks(1);
     acid_synth_use_seq(&s, NULL);
-    CHECK(s.lock_mask[0] == 0 && acid_synth_knob(&s, 6, 2) == 40 && q.t[0].sounding == -1 && s.slot[0].nheld == 0);
+    CHECK(s.lock_mask[0] == 0 && acid_synth_knob(&s, 6, 2) == 40 && q.t[0].sounding == -1 && s.voice[0].nheld == 0);
 }
 
 TEST(test_user_knob_reads_lock_base)

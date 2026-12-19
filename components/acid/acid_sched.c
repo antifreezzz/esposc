@@ -4,7 +4,7 @@
 const uint16_t PLAITS_COST_US[24] = {334, 245, 326, 316, 319, 392, 292, 149, 178, 179, 214, 266,
                                      314, 311, 297, 111, 239, 174, 325, 344, 537, 213, 211, 132};
 
-int acid_sched_slot_cost_us(const acid_slot_t *v)
+int acid_sched_slot_cost_us(const acid_voice_t *v)
 {
     int t = v->sel_type;
     if (t < 0 || t >= ACID_TYPES) {
@@ -26,8 +26,8 @@ int acid_sched_layer_prio(const acid_synth_t *s, int k)
 
 void acid_sched_auto_eco(acid_synth_t *s)
 {
-    int c2 = acid_sched_slot_cost_us(&s->slot[1]);
-    int c[ACID_SLOTS] = {acid_sched_slot_cost_us(&s->layer[0]), acid_sched_slot_cost_us(&s->layer[1])};
+    int c2 = acid_sched_slot_cost_us(&s->voice[1]);
+    int c[ACID_SLOTS] = {acid_sched_slot_cost_us(&s->voice[ACID_SLOTS]), acid_sched_slot_cost_us(&s->voice[ACID_SLOTS + 1])};
     int lo = acid_sched_layer_prio(s, 0) <= acid_sched_layer_prio(s, 1) ? 0 : 1, hi = 1 - lo;
     uint8_t h[ACID_SLOTS] = {0, 0};
     int sum = c2 + c[0] + c[1];

@@ -61,8 +61,8 @@ TEST(test_layer_plays_parent_notes)
     render2();
     render2();
     CHECK(max_diff() > 0.05f); // слой слышен
-    CHECK(fabsf(exp2f(b.layer[0].pitch_log2) - 220.0f) < 0.5f); // на октаву выше синта
-    CHECK(fabsf(exp2f(b.slot[0].pitch_log2) - 110.0f) < 0.5f);
+    CHECK(fabsf(exp2f(b.voice[2].pitch_log2) - 220.0f) < 0.5f); // на октаву выше синта
+    CHECK(fabsf(exp2f(b.voice[0].pitch_log2) - 110.0f) < 0.5f);
     both_note(4, 0, 45);
     for (int k = 0; k < 3; k++) {
         render2();
@@ -150,8 +150,8 @@ TEST(test_layer_follows_tonal)
     acid_synth_set_knob(&b, 9, 8, 67); // шаг 1: +3
     acid_midi_event_t e = {ACID_MIDI_NOTE_ON, 4, 45, 90};
     acid_synth_midi(&b, &e);
-    CHECK(b.layer[0].target_log2 == b.slot[0].target_log2);
-    CHECK(fabsf(b.slot[0].target_log2 - log2f(acid_midi_to_hz(48))) < 1e-5f);
+    CHECK(b.voice[2].target_log2 == b.voice[0].target_log2);
+    CHECK(fabsf(b.voice[0].target_log2 - log2f(acid_midi_to_hz(48))) < 1e-5f);
 }
 
 TEST(test_layer_knob_page_readback)
@@ -177,8 +177,8 @@ TEST(test_blob_v2_imported)
     memcpy(p, "AS5\x02", 4);
     p += 4;
     for (int k = 0; k < ACID_SLOTS; k++) {
-        *p++ = (uint8_t)a.slot[k].sel_type;
-        memcpy(p, a.slot[k].knob, 25 * ACID_KNOBS);
+        *p++ = (uint8_t)a.voice[k].sel_type;
+        memcpy(p, a.voice[k].knob, 25 * ACID_KNOBS);
         p += 25 * ACID_KNOBS;
     }
     memcpy(p, a.tonal.knob, ACID_TONAL_KNOBS);
@@ -214,9 +214,9 @@ TEST(test_guard_steps)
     CHECK(b.tight == 1); // сначала перкуссия и тарелки
     load_n(&b, 1.0f, ACID_LOAD_STEP);
     CHECK(b.tight == 2); // не помогло - слои на половинной частоте
-    CHECK(b.layer[0].half == 0); // слой переходит на своём сэмпле
+    CHECK(b.voice[2].half == 0); // слой переходит на своём сэмпле
     acid_synth_render_layer(&b, 0, la, 1);
-    CHECK(b.layer[0].half == 1);
+    CHECK(b.voice[2].half == 1);
     load_n(&b, 1.0f, ACID_LOAD_STEP);
     CHECK(b.tight == 3); // и это не помогло - слои молчат
     load_n(&b, 0.5f, ACID_LOAD_CALM + 10);
@@ -224,7 +224,7 @@ TEST(test_guard_steps)
     load_n(&b, 0.5f, ACID_LOAD_CALM + 10);
     CHECK(b.tight == 1);
     acid_synth_render_layer(&b, 0, la, 1);
-    CHECK(b.layer[0].half == 0);
+    CHECK(b.voice[2].half == 0);
     load_n(&b, 0.5f, ACID_LOAD_CALM);
     CHECK(b.tight == 0);
 }
@@ -348,13 +348,13 @@ TEST(test_layer_on_mid_note)
     acid_synth_set_knob(&b, ACID_PAGE_LAYER1, 1, 0);
     acid_synth_render_lr(&a, la, ra, 100); // отпускание сразу после включения слоя: время слоя - как у синта
     acid_synth_render_lr(&b, lb, rb, 100);
-    CHECK(b.layer[0].nheld == 1 && b.layer[0].held[0] == 45);
+    CHECK(b.voice[2].nheld == 1 && b.voice[2].held[0] == 45);
     both_note(4, 0, 45);
-    CHECK(b.layer[0].nheld == b.slot[0].nheld && b.layer[0].pend_note == b.slot[0].pend_note); // сразу, без дребезга
+    CHECK(b.voice[2].nheld == b.voice[0].nheld && b.voice[2].pend_note == b.voice[0].pend_note); // сразу, без дребезга
     for (int k = 0; k < 3; k++) {
         render2();
     }
-    CHECK(b.layer[0].nheld == 0);
+    CHECK(b.voice[2].nheld == 0);
     CHECK(max_diff() < 1e-3f);
 }
 
@@ -381,7 +381,7 @@ TEST(test_route_own_track)
     acid_synth_set_knob(&b, ACID_PAGE_LAYER1, 1, 0);
     acid_midi_event_t e = {ACID_MIDI_NOTE_ON, 6, 60, 90};
     acid_synth_midi(&b, &e);
-    CHECK(b.layer[0].nheld == 1 && b.slot[0].nheld == 0);
+    CHECK(b.voice[2].nheld == 1 && b.voice[0].nheld == 0);
     acid_midi_event_t off = {ACID_MIDI_NOTE_OFF, 6, 60, 0};
     acid_synth_midi(&b, &off);
 }
@@ -395,20 +395,20 @@ TEST(test_own_track_enable_preserves_held)
     // Нота на слоте 0 (канал 4)
     acid_midi_event_t e1 = {ACID_MIDI_NOTE_ON, 4, 45, 90};
     acid_synth_midi(&b, &e1);
-    CHECK(b.slot[0].nheld == 1 && b.slot[0].held[0] == 45);
+    CHECK(b.voice[0].nheld == 1 && b.voice[0].held[0] == 45);
 
     // Нота на слое 0 через его собственный трек (канал 6)
     acid_midi_event_t e2 = {ACID_MIDI_NOTE_ON, 6, 60, 90};
     acid_synth_midi(&b, &e2);
-    CHECK(b.layer[0].nheld == 1 && b.layer[0].held[0] == 60);
+    CHECK(b.voice[2].nheld == 1 && b.voice[2].held[0] == 60);
 
     // Слой пока выключен (ACID_LAYER_OFF)
-    CHECK(b.layer[0].type == ACID_LAYER_OFF);
+    CHECK(b.voice[2].type == ACID_LAYER_OFF);
 
     // Включаем слой 0: не должен перезаписывать свои ноты нотами слота 0
     acid_synth_set_knob(&b, ACID_PAGE_LAYER1, 1, 0);
-    CHECK(b.layer[0].nheld == 1 && b.layer[0].held[0] == 60);
-    CHECK(b.slot[0].nheld == 1 && b.slot[0].held[0] == 45);
+    CHECK(b.voice[2].nheld == 1 && b.voice[2].held[0] == 60);
+    CHECK(b.voice[0].nheld == 1 && b.voice[0].held[0] == 45);
 }
 
 TEST(test_route_duo)
@@ -420,7 +420,7 @@ TEST(test_route_duo)
     acid_synth_midi(&b, &e1);
     acid_midi_event_t e2 = {ACID_MIDI_NOTE_ON, 4, 48, 90};
     acid_synth_midi(&b, &e2);
-    CHECK(b.slot[0].nheld == 1 && b.layer[0].nheld == 1);
+    CHECK(b.voice[0].nheld == 1 && b.voice[2].nheld == 1);
 }
 
 // Роутер: своя дорожка слоя и собственный канал синта не пересекаются, bsp_held ведётся по нотам.
@@ -430,21 +430,21 @@ TEST(test_router_own_dispatch)
     acid_synth_set_route(&b, 0, ACID_ROUTE_OWN_TRACK);
     acid_synth_set_knob(&b, ACID_PAGE_LAYER1, 1, 0); // слой 1 включён: время слоя идёт в рендере
     acid_router_midi_on(&b, 2, 60, 90);
-    CHECK(b.layer[0].nheld == 1 && b.layer[0].held[0] == 60);
-    CHECK(b.slot[0].nheld == 0 && b.layer[1].nheld == 0);
+    CHECK(b.voice[2].nheld == 1 && b.voice[2].held[0] == 60);
+    CHECK(b.voice[0].nheld == 0 && b.voice[3].nheld == 0);
     CHECK(acid_router_bsp_held(&b, 2, 60) == 1);
     acid_synth_render_lr(&b, lb, rb, N);
     acid_router_midi_off(&b, 2, 60);
-    CHECK(b.layer[0].nheld == 0 && b.layer[0].pend_note == -1);
+    CHECK(b.voice[2].nheld == 0 && b.voice[2].pend_note == -1);
     CHECK(acid_router_bsp_held(&b, 2, 60) == 0);
 
     acid_router_midi_on(&b, 0, 45, 90);
-    CHECK(b.slot[0].nheld == 1 && b.slot[0].held[0] == 45);
-    CHECK(b.layer[0].nheld == 0); // своя дорожка слоя не дублирует ноту синта
+    CHECK(b.voice[0].nheld == 1 && b.voice[0].held[0] == 45);
+    CHECK(b.voice[2].nheld == 0); // своя дорожка слоя не дублирует ноту синта
     CHECK(acid_router_bsp_held(&b, 0, 45) == 1);
     acid_synth_render_lr(&b, lb, rb, N);
     acid_router_midi_off(&b, 0, 45);
-    CHECK(b.slot[0].nheld == 0 && acid_router_bsp_held(&b, 0, 45) == 0);
+    CHECK(b.voice[0].nheld == 0 && acid_router_bsp_held(&b, 0, 45) == 0);
 }
 
 // Роутер: LAYER ведёт на указанный синт-цель, а не на свой индекс слоя.
@@ -456,17 +456,17 @@ TEST(test_router_layer_target_dispatch)
     acid_synth_set_knob(&b, ACID_PAGE_LAYER1, 1, 0);
     acid_synth_set_knob(&b, ACID_PAGE_LAYER1 + 1, 1, 0);
     acid_router_midi_on(&b, 0, 48, 90);
-    CHECK(b.slot[0].nheld == 1 && b.slot[1].nheld == 0);
-    CHECK(b.layer[0].nheld == 0 && b.layer[1].nheld == 1);
+    CHECK(b.voice[0].nheld == 1 && b.voice[1].nheld == 0);
+    CHECK(b.voice[2].nheld == 0 && b.voice[3].nheld == 1);
     acid_router_midi_on(&b, 1, 55, 90);
-    CHECK(b.slot[1].nheld == 1 && b.slot[0].nheld == 1);
-    CHECK(b.layer[0].nheld == 1 && b.layer[1].nheld == 1);
+    CHECK(b.voice[1].nheld == 1 && b.voice[0].nheld == 1);
+    CHECK(b.voice[2].nheld == 1 && b.voice[3].nheld == 1);
     acid_synth_render_lr(&b, lb, rb, N);
     acid_router_midi_off(&b, 0, 48);
-    CHECK(b.slot[0].nheld == 0 && b.slot[1].nheld == 1);
-    CHECK(b.layer[0].nheld == 1 && b.layer[1].nheld == 0);
+    CHECK(b.voice[0].nheld == 0 && b.voice[1].nheld == 1);
+    CHECK(b.voice[2].nheld == 1 && b.voice[3].nheld == 0);
     acid_router_midi_off(&b, 1, 55);
-    CHECK(b.slot[1].nheld == 0 && b.layer[0].nheld == 0 && b.layer[1].nheld == 0);
+    CHECK(b.voice[1].nheld == 0 && b.voice[2].nheld == 0 && b.voice[3].nheld == 0);
 }
 
 // Роутер: DUO чередует голоса по кругу (slot, layer0, layer1), занятые пропускает.
@@ -480,23 +480,23 @@ TEST(test_router_duo_alternation)
     CHECK(b.duo_rr[0] == 0 && b.duo_last_voice[0] == -1);
 
     acid_router_midi_on(&b, 0, 36, 90);
-    CHECK(b.slot[0].nheld == 1 && b.layer[0].nheld == 0 && b.layer[1].nheld == 0);
+    CHECK(b.voice[0].nheld == 1 && b.voice[2].nheld == 0 && b.voice[3].nheld == 0);
     CHECK(b.duo_rr[0] == 1 && b.duo_last_voice[0] == 0);
     acid_router_midi_on(&b, 0, 48, 90);
-    CHECK(b.slot[0].nheld == 1 && b.layer[0].nheld == 1 && b.layer[1].nheld == 0);
+    CHECK(b.voice[0].nheld == 1 && b.voice[2].nheld == 1 && b.voice[3].nheld == 0);
     CHECK(b.duo_rr[0] == 2 && b.duo_last_voice[0] == 1);
     acid_router_midi_on(&b, 0, 55, 90);
-    CHECK(b.slot[0].nheld == 1 && b.layer[0].nheld == 1 && b.layer[1].nheld == 1);
+    CHECK(b.voice[0].nheld == 1 && b.voice[2].nheld == 1 && b.voice[3].nheld == 1);
     CHECK(b.duo_rr[0] == 0 && b.duo_last_voice[0] == 2);
     acid_router_midi_on(&b, 0, 60, 90); // все заняты: берём голос по кругу
-    CHECK(b.slot[0].nheld == 2 && b.duo_last_voice[0] == 0 && b.duo_rr[0] == 1);
+    CHECK(b.voice[0].nheld == 2 && b.duo_last_voice[0] == 0 && b.duo_rr[0] == 1);
 
     acid_synth_render_lr(&b, lb, rb, N);
     acid_router_midi_off(&b, 0, 36);
     acid_router_midi_off(&b, 0, 48);
     acid_router_midi_off(&b, 0, 55);
     acid_router_midi_off(&b, 0, 60);
-    CHECK(b.slot[0].nheld == 0 && b.layer[0].nheld == 0 && b.layer[1].nheld == 0);
+    CHECK(b.voice[0].nheld == 0 && b.voice[2].nheld == 0 && b.voice[3].nheld == 0);
     for (int i = 0; i < 4; i++) {
         CHECK(b.bsp_held[0][i] == 0);
     }
@@ -513,17 +513,17 @@ TEST(test_router_bsp_held_release_semantics)
     acid_router_midi_on(&b, 0, 45, 90);
     acid_router_midi_on(&b, 3, 50, 90);
     CHECK(acid_router_bsp_held(&b, 0, 45) == 1 && acid_router_bsp_held(&b, 3, 50) == 1);
-    CHECK(b.slot[0].nheld == 1 && b.layer[0].nheld == 1 && b.layer[1].nheld == 1);
+    CHECK(b.voice[0].nheld == 1 && b.voice[2].nheld == 1 && b.voice[3].nheld == 1);
     acid_synth_render_lr(&b, lb, rb, N);
     acid_router_midi_off(&b, 0, 45);
     acid_router_midi_off(&b, 3, 50);
     CHECK(acid_router_bsp_held(&b, 0, 45) == 0 && acid_router_bsp_held(&b, 3, 50) == 0);
-    CHECK(b.slot[0].nheld == 0 && b.layer[0].nheld == 0 && b.layer[1].nheld == 0);
-    CHECK(b.slot[0].pend_note == -1 && b.layer[0].pend_note == -1 && b.layer[1].pend_note == -1);
+    CHECK(b.voice[0].nheld == 0 && b.voice[2].nheld == 0 && b.voice[3].nheld == 0);
+    CHECK(b.voice[0].pend_note == -1 && b.voice[2].pend_note == -1 && b.voice[3].pend_note == -1);
 
     acid_router_midi_on(&b, 1, 52, 90);
     acid_router_notes_off(&b);
-    CHECK(b.slot[1].nheld == 0 && b.layer[1].nheld == 0 && acid_router_bsp_held(&b, 1, 52) == 0);
+    CHECK(b.voice[1].nheld == 0 && b.voice[3].nheld == 0 && acid_router_bsp_held(&b, 1, 52) == 0);
     for (int synth = 0; synth < ACID_SEQ_SYNTHS; synth++) {
         for (int i = 0; i < 4; i++) {
             CHECK(b.bsp_held[synth][i] == 0);
@@ -537,13 +537,13 @@ TEST(test_router_drone_dispatch)
     init2();
     acid_router_set_drone(&b, 1);
     CHECK(b.drone == 1);
-    CHECK(b.slot[0].nheld == 1 && b.slot[0].held[0] == ACID_DRONE_NOTE);
-    CHECK(b.slot[1].nheld == 1 && b.slot[1].held[0] == ACID_DRONE_NOTE);
-    CHECK(b.layer[0].nheld == 1 && b.layer[0].held[0] == ACID_DRONE_NOTE);
-    CHECK(b.layer[1].nheld == 1 && b.layer[1].held[0] == ACID_DRONE_NOTE);
+    CHECK(b.voice[0].nheld == 1 && b.voice[0].held[0] == ACID_DRONE_NOTE);
+    CHECK(b.voice[1].nheld == 1 && b.voice[1].held[0] == ACID_DRONE_NOTE);
+    CHECK(b.voice[2].nheld == 1 && b.voice[2].held[0] == ACID_DRONE_NOTE);
+    CHECK(b.voice[3].nheld == 1 && b.voice[3].held[0] == ACID_DRONE_NOTE);
     acid_router_set_drone(&b, 0);
     CHECK(b.drone == 0);
-    CHECK(b.slot[0].nheld == 0 && b.slot[1].nheld == 0 && b.layer[0].nheld == 0 && b.layer[1].nheld == 0);
+    CHECK(b.voice[0].nheld == 0 && b.voice[1].nheld == 0 && b.voice[2].nheld == 0 && b.voice[3].nheld == 0);
 }
 
 int main(void)
