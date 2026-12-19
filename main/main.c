@@ -419,9 +419,9 @@ static void seq_frames(void)
         case PL_SEQ_DUP: acid_seq_dup_pat(&s_seq, p[0], p[1]); break;
         case PL_SEQ_LOCK: acid_seq_set_lock(&s_seq, p[0], p[1], p[2], p[3], p[4]); break;
         case PL_SEQ_HOLD: acid_link_seq_hold(&s_link, p[0], p[1], p[2]); continue;
-        case PL_LAYER_ROUTE:
-            if (p[0] < 2 && p[1] < ACID_ROUTES) {
-                acid_synth_set_route(&s_synth, p[0], p[1]);
+        case PL_VOICE_ROUTE:
+            if (p[0] < ACID_VOICES && p[1] < ACID_ROUTES && p[2] < ACID_VOICES) {
+                acid_synth_set_route(&s_synth, p[0], p[1], p[2]);
             }
             continue;
         default: break;
@@ -819,8 +819,8 @@ static void stress_seq(void)
     s_seq_mode = 1;
     acid_synth_set_drone(&s_synth, 0);
     acid_synth_use_seq(&s_synth, &s_seq);
-    acid_synth_set_route(&s_synth, 0, ACID_ROUTE_LAYER_S1);
-    acid_synth_set_route(&s_synth, 1, ACID_ROUTE_LAYER_S2);
+    acid_synth_set_route(&s_synth, 2, ACID_ROUTE_LAYER, 0);
+    acid_synth_set_route(&s_synth, 3, ACID_ROUTE_LAYER, 1);
     for (int k = 0; k < 4; k++) {
         int page = k < 2 ? 6 + k : 10 + k - 2;
         acid_synth_set_knob(&s_synth, page, 1, ESPOSC_SEQ_BENCH_TYPE);
@@ -839,10 +839,10 @@ static void stress_seq(void)
         if (k < 2) acid_synth_seq_run(&s_synth, k, 1);
     }
     // Как в старом проекте: запущены только S1/S2, затем выбираем ALL OWN.
-    acid_synth_set_route(&s_synth, 0, ACID_ROUTE_OWN_TRACK);
-    acid_synth_set_route(&s_synth, 1, ACID_ROUTE_OWN_TRACK);
-    acid_synth_set_knob(&s_synth, 8, 12, 100);
-    acid_synth_set_knob(&s_synth, 8, 13, 100);
+    acid_synth_set_route(&s_synth, 2, ACID_ROUTE_OWN, 2);
+    acid_synth_set_route(&s_synth, 3, ACID_ROUTE_OWN, 3);
+    acid_synth_set_knob(&s_synth, ACID_PAGE_BUS, 7, 100);
+    acid_synth_set_knob(&s_synth, ACID_PAGE_BUS, 10, 100);
     acid_synth_set_knob(&s_synth, 8, 15, 80);
     acid_synth_set_knob(&s_synth, ACID_PAGE_GRIDS, DRM_ON, 1);
     acid_synth_set_knob(&s_synth, ACID_PAGE_GRIDS, DRM_KICK, 110);

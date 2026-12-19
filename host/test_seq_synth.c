@@ -284,7 +284,7 @@ TEST(test_seq_param_locks_with_mod)
 TEST(test_duo_seq_slide_keeps_held_pitch)
 {
     setup();
-    acid_synth_set_route(&s, 0, ACID_ROUTE_DUO_S1);
+    acid_synth_set_route(&s, 2, ACID_ROUTE_DUO, 0);
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1, 1, 0); // включаем слой 1 (тип 0)
 
     // Удерживаем ноту C2 (36) через BSP (канал 4 = синт 1) на слоте 0
@@ -306,7 +306,7 @@ TEST(test_duo_seq_slide_keeps_held_pitch)
 
     // Нота ушла во второй голос Duo (layer[0]), slot[0] остаётся на C2 и не скользит
     CHECK(s.voice[0].nheld == 1 && s.voice[2].nheld == 1);
-    CHECK(s.duo_last_voice[0] == 1);
+    CHECK(s.duo_last_voice[0] == 2);
     CHECK(s.voice[2].gliding == 1);
     CHECK(s.voice[0].gliding == 0);
     CHECK(fabsf(s.voice[0].pitch_log2 - held_pitch) < 1e-5f);
@@ -325,7 +325,7 @@ TEST(test_duo_seq_slide_keeps_held_pitch)
 TEST(test_duo_seq_slide_on2_keeps_held_pitch)
 {
     setup();
-    acid_synth_set_route(&s, 0, ACID_ROUTE_DUO_S1);
+    acid_synth_set_route(&s, 2, ACID_ROUTE_DUO, 0);
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1, 1, 0);
 
     // Удерживаем ноту C2 (36) через BSP на слоте 0
@@ -347,7 +347,7 @@ TEST(test_duo_seq_slide_on2_keeps_held_pitch)
     acid_synth_seq_run(&s, 0, 1);
     ticks(7); // шаг 0 (6 тиков) и шаг 1, тик 0 (on == 2)
 
-    CHECK(s.duo_last_voice[0] == 1);
+    CHECK(s.duo_last_voice[0] == 2);
     CHECK(s.voice[2].gliding == 1);
     CHECK(s.voice[0].gliding == 0);
     CHECK(fabsf(s.voice[0].pitch_log2 - held_pitch) < 1e-5f);
@@ -389,18 +389,18 @@ TEST(test_own_route_joins_running_transport)
     acid_synth_seq_run(&s, 1, 1);
     ticks(8);
     for (int k = 0; k < 2; k++) {
-        acid_synth_set_route(&s, k, ACID_ROUTE_OWN_TRACK);
+        acid_synth_set_route(&s, 2 + k, ACID_ROUTE_OWN, 2 + k);
         CHECK(q.t[k + 2].run == 1);
     }
     ticks(89); // следующий общий такт, первый тик собственных дорожек
     CHECK(s.voice[2].nheld == 1);
     CHECK(s.voice[3].nheld == 1);
     int step = q.t[2].step, tick = q.t[2].tick;
-    acid_synth_set_route(&s, 0, ACID_ROUTE_OWN_TRACK);
+    acid_synth_set_route(&s, 2, ACID_ROUTE_OWN, 2);
     CHECK(q.t[2].step == step && q.t[2].tick == tick);
     ev(ACID_MIDI_STOP, 0, 0, 0);
-    acid_synth_set_route(&s, 0, ACID_ROUTE_LAYER_S1);
-    acid_synth_set_route(&s, 0, ACID_ROUTE_OWN_TRACK);
+    acid_synth_set_route(&s, 2, ACID_ROUTE_LAYER, 0);
+    acid_synth_set_route(&s, 2, ACID_ROUTE_OWN, 2);
     CHECK(q.t[2].run == 0 && q.t[3].run == 0);
 }
 

@@ -9,33 +9,34 @@
 // Длина у каждого типа своя: заголовок с чужой длиной - не кадр, отбрасывается сразу.
 
 #define PL_SYNC 0xA5
-#define PL_PAGES 14 // 0-9 штатные, 10-11 слои синтов, 12 Grids, 13 чашка Петри
+#define PL_PAGES 15 // 0-9 штатные, 10-11 слои (V3/V4), 12 Grids, 13 чашка Петри, 14 шины голосов BUS
 #define PL_PAGE_SYNTH1 6 // синт 2 - следом
 #define PL_PAGE_LAYER1 10
 #define PL_PAGE_GRIDS 12
 #define PL_PAGE_PETRI 13 // на BSP 18
-#define PL_PAGE_REVERB 27 // подэкран FX, на BSP номера нет
-#define PL_PAGE_PITCH 28  // подэкран GLIDE синтов: шаг слайда S1/S2, строй, GATE S1/S2, номера BSP нет
-#define PL_REVERB_KNOBS 6
+#define PL_PAGE_BUS 14 // шины V1..V4 (gain, pan, delay), CHORD и резерв; номера BSP нет
+#define PL_PAGE_REVERB 28 // подэкран FX, на BSP номера нет
+#define PL_PAGE_PITCH 29  // подэкран GLIDE синтов: шаг слайда S1/S2, строй, GATE S1/S2, номера BSP нет
+#define PL_REVERB_KNOBS 8
 #define PL_PITCH_KNOBS 5
 #define PL_KNOBS 16
 #define PL_PAYLOAD_MAX 255
 #define PL_FRAME_MAX (PL_PAYLOAD_MAX + 4)
-#define PL_USER_PAGES 6 // свои страницы 14..19 (на BSP 10..15)
-#define PL_USER_FIRST 14
+#define PL_USER_PAGES 6 // свои страницы 15..20 (на BSP 10..15)
+#define PL_USER_FIRST 15
 // Встроенные страницы псевдонимов (вкладки MIX инструментов): следом за своими, номера BSP нет.
 #define PL_MIX_PAGES 3
-#define PL_PAGE_MIX_DRUMS (PL_USER_FIRST + PL_USER_PAGES) // 20
-#define PL_PAGE_MIX_V1 (PL_PAGE_MIX_DRUMS + 1)            // 21
-#define PL_PAGE_MIX_V2 (PL_PAGE_MIX_V1 + 1)               // 22
+#define PL_PAGE_MIX_DRUMS (PL_USER_FIRST + PL_USER_PAGES) // 21
+#define PL_PAGE_MIX_V1 (PL_PAGE_MIX_DRUMS + 1)            // 22
+#define PL_PAGE_MIX_V2 (PL_PAGE_MIX_V1 + 1)               // 23
 #define PL_PAGE_MIX_SYN1 PL_PAGE_MIX_V1
-// Модуляторы: страницы 23..26 внутри, на BSP 19..22.
+// Модуляторы: страницы 24..27 внутри, на BSP 19..22.
 #define PL_MOD_PAGES 4
-#define PL_PAGE_MOD1 (PL_PAGE_MIX_DRUMS + PL_MIX_PAGES) // 23
-// Вкладки MIX для V3 и V4: за подэкраном PITCH (28), номера BSP нет.
-#define PL_PAGE_MIX_V3 (PL_PAGE_PITCH + 1)                // 29
-#define PL_PAGE_MIX_V4 (PL_PAGE_MIX_V3 + 1)               // 30
-#define PL_VIEW_PAGES (PL_PAGE_MIX_V4 + 1)                // 31
+#define PL_PAGE_MOD1 (PL_PAGE_MIX_DRUMS + PL_MIX_PAGES) // 24
+// Вкладки MIX для V3 и V4: за подэкранами REVERB/PITCH, номера BSP нет.
+#define PL_PAGE_MIX_V3 (PL_PAGE_PITCH + 1)                // 30
+#define PL_PAGE_MIX_V4 (PL_PAGE_MIX_V3 + 1)               // 31
+#define PL_VIEW_PAGES (PL_PAGE_MIX_V4 + 1)                // 32
 #define PL_BSP_MOD_FIRST 19
 #define PL_MOD_TARGETS 4
 // Кадр PL_MOD_POS: выходы модуляторов и следом место каждого в периоде - у LFO фаза 0..255, у огибающей
@@ -45,9 +46,12 @@
 #define PL_MOD_SHAPE_DRAW 8
 #define PL_TARGETS 4
 #define PL_NONE 0xFF
-#define PL_TYPE_PETRI 25 // тип синта (энкодер 2 страниц 6-7): чашка Петри, у слоя не бывает
-#define PL_TYPE_DRAW 26  // тип синта: свой 2D-вейвтейбл 4x4 (осциллятор DRAW), у слоя бывает
-#define PL_LAYER_OFF 27  // тип слоя «выкл»
+#define PL_TYPE_PETRI 25   // чашка Петри (на любом голосе)
+#define PL_TYPE_DRAW 26    // свой 2D-вейвтейбл 4x4 (осциллятор DRAW)
+#define PL_TYPE_POLY_VA 27 // полифонический VA (заглушка до 4b)
+#define PL_TYPE_POLY_EP 28 // полифонический EP (заглушка до 4c)
+#define PL_TYPE_OFF 29     // тип «выкл», доступен на всех V1..V4
+#define PL_TYPES 30        // типов 0..29
 
 enum {
     PL_SNAPSHOT = 1, // синт -> панель: всё состояние
@@ -85,7 +89,7 @@ enum {
     PL_SEQ_DIV = 33,    // 3 байта: synth (0..1), pat (0..7), div (0..PL_SEQ_DIVS-1)
     PL_SEQ_PAT_CHUNK = 34, // синт <-> панель: кусок шагов takta (pl_seq_chunk_t)
     PL_SEQ_DUP = 35,    // панель -> синт: удвоение такта {synth, pat}
-    PL_LAYER_ROUTE = 36, // 2 байта: layer_idx (0..1), route (0..PL_ROUTES-1)
+    PL_VOICE_ROUTE = 36, // 3 байта: voice (0..3), mode (0..PL_ROUTES-1), target (0..3)
     PL_SEQ_LOCK = 37,    // 5 байт: synth, pat, step, enc, val (val == 0xFF - удалить лок)
     PL_SEQ_COPY = 39, // synth, pat, source page, destination page
     PL_SEQ_HOLD = 38,    // 3 байта: synth, pat, step (panel -> synth, synth == 0xFF - отпустить)
@@ -167,7 +171,12 @@ typedef struct {
 #define PL_SCENES 8
 enum { PL_PROJ_INIT = 0, PL_PROJ_BEGIN = 1, PL_PROJ_END = 2 };
 
-#define PL_ROUTES 5
+// Маршруты нот: совпадают с ACID_ROUTE_* синта.
+enum { PL_ROUTE_OWN = 0, PL_ROUTE_LAYER, PL_ROUTE_DUO, PL_ROUTE_POLY, PL_ROUTES };
+#define PL_VOICES 4
+typedef struct {
+    uint8_t mode, target; // mode PL_ROUTE_*, target голос 0..3
+} pl_voice_route_t;
 
 
 // Свой рисунок Grids в кадре: слот U1..U4 и рисунок (сетка и 96 уровней).
@@ -290,7 +299,8 @@ typedef struct {
     int8_t mods[6];
     uint8_t jumps, flags;
 } pl_petri_rx_t;
-// Синт с типом PETRI по сырым значениям: 0 или 1 (оба - синт 1), -1 - ни один.
+// Голос с типом PETRI по сырым значениям: 0..3 (первый по порядку V1..V4), -1 - ни один.
+// Чашка одна на синт: таблица идёт всем активным PETRI-голосам.
 int pl_petri_synth(const uint8_t raw[PL_PAGES][PL_KNOBS]);
 // Нагрузки 4 кадров (типы PL_PETRI_0 + k) и их длины.
 void pl_petri_split(const int16_t tab[PL_PETRI_POINTS], const int8_t mods[6], uint8_t jumps, uint8_t seq,
@@ -312,12 +322,12 @@ typedef struct {
     uint8_t demo; // песня демо PL_DEMO_*
 } pl_snapshot_t;
 
-// Вторая часть снимка: с 14-й страницей весь снимок не влезает в 255 байт кадра.
+// Вторая часть снимка: с 15-й страницей весь снимок не влезает в 255 байт кадра.
 typedef struct {
     uint8_t bsp_pos[PL_KNOBS];                // 0xFF - энкодер не крутили
     uint8_t held[(PL_PAGES * PL_KNOBS) / 8]; // бит page * 16 + enc: ручка ждёт подхвата BSP
-    uint8_t reverb[PL_REVERB_KNOBS];         // посылы S1, S2, ударки, DECAY, DAMP, WIDTH
-    uint8_t pitch[PL_PITCH_KNOBS];           // шаг слайда S1, S2, строй
+    uint8_t reverb[PL_REVERB_KNOBS];         // посылы V1..V4, ударки, DECAY, DAMP, WIDTH
+    uint8_t pitch[PL_PITCH_KNOBS];           // шаг слайда S1, S2, строй, GATE S1, S2
 } pl_snapshot2_t;
 
 typedef struct {
@@ -371,19 +381,19 @@ typedef struct {
 typedef struct {
     uint8_t idx;                          // слот сцены 0..PL_SCENES-1
     uint8_t used;                         // 1 - занята, 0 - пуста
-    uint8_t knob[PL_PAGES][PL_KNOBS - 1]; // страницы 0..13, энкодеры 1..15 (0xFF - UNSET)
+    uint8_t knob[PL_PAGES][PL_KNOBS - 1]; // страницы 0..14, энкодеры 1..15 (0xFF - UNSET)
     uint8_t user0[PL_KNOBS - 1];          // USER 1 (MACRO), энкодеры 1..15
 } pl_scene_data_t;
 
 // Кадр в out (не меньше 4 + len), возвращает его длину; len больше PL_PAYLOAD_MAX - 0.
-// Номер страницы, как на экране BSP: свои 10-15, слои 16-17, чашка 18, у Grids нет (-1); номера страниц в кадрах -
-// внутренние.
+// Номер страницы, как на экране BSP: свои 10-15, слои 16-17, чашка 18, у Grids и BUS нет (-1); номера страниц в
+// кадрах - внутренние.
 int pl_page_bsp(int page);
 
 int pl_pack_seq_len(uint8_t *out, int synth, int pat, int len);
 int pl_pack_seq_div(uint8_t *out, int synth, int pat, int div);
 int pl_pack_seq_dup(uint8_t *out, int synth, int pat);
-int pl_pack_layer_route(uint8_t *out, int layer_idx, int route);
+int pl_pack_voice_route(uint8_t *out, int voice, int mode, int target);
 int pl_pack_seq_lock(uint8_t *out, int synth, int pat, int step, int enc, int val);
 int pl_pack_seq_hold(uint8_t *out, int synth, int pat, int step);
 

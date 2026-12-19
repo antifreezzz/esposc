@@ -67,7 +67,7 @@ static struct {
     int tab[PL_GROUPS];     // последняя открытая вкладка каждой группы
     int user;               // макро-страница на панели всегда 0 (MACRO)
     int mod;                // активный модулятор 0..3 во вкладке FX -> MOD
-    int route_idx;          // для OVL_ROUTE: 0 (V3) или 1 (V4)
+    int route_idx;          // для OVL_ROUTE: голос 0..3 (V1..V4)
     int qm_vp, qm_venc;     // ручка экрана, из которой открыт OVL_QMOD
     int qm_tp, qm_te;       // модулируемая цель (tpage, tenc) для OVL_QMOD
     int qm_mod;             // выбранный модулятор 0..3 в OVL_QMOD
@@ -319,8 +319,8 @@ static int tab_actions(const pl_model_t *m, const char *acts[3], int on[3])
         return 2;
     }
     int n = 0;
-    if ((u.group == PL_GRP_V3 || u.group == PL_GRP_V4) &&
-        (t->kind == PL_TAB_SEQ || t->page == PL_PAGE_MIX_V3 || t->page == PL_PAGE_MIX_V4)) {
+    if (u.group >= PL_GRP_V1 && u.group <= PL_GRP_V4 && !u.dish && !u.draw_view &&
+        (t->kind == PL_TAB_SEQ || t->kind == PL_TAB_PAGE)) {
         acts[n] = "ROUTE", on[n] = 0;
         n++;
     } else if (u.dish || u.draw_view) {
@@ -376,6 +376,37 @@ static void draw_pill(lv_layer_t *layer, const lv_area_t *a, const char *text, i
     lv_draw_label(layer, &l, &ta);
 }
 
+// Короткая метка маршрута голоса для шапки и списков.
+static void route_tag(int mode, int target, char buf[12])
+{
+    static const char *const NAME[PL_ROUTES] = {"LYR", "LYR", "DUO", "POLY"};
+    if (mode <= PL_ROUTE_OWN || mode >= PL_ROUTES) {
+        snprintf(buf, 12, "OWN");
+    } else {
+        snprintf(buf, 12, "%s V%d", NAME[mode], target + 1);
+    }
+}
+
+// Варианты OVL_ROUTE для голоса voice: OWN и LAYER/DUO/POLY на каждый голос в OWN (кроме себя).
+typedef struct {
+    uint8_t mode, target;
+} route_opt_t;
+
+static int route_options(const pl_model_t *m, int voice, route_opt_t out[1 + 3 * PL_VOICES])
+{
+    int n = 0;
+    out[n++] = (route_opt_t){PL_ROUTE_OWN, (uint8_t)voice};
+    for (int t = 0; t < PL_VOICES; t++) {
+        if (t == voice || m->route[t].mode != PL_ROUTE_OWN) {
+            continue;
+        }
+        out[n++] = (route_opt_t){PL_ROUTE_LAYER, (uint8_t)t};
+        out[n++] = (route_opt_t){PL_ROUTE_DUO, (uint8_t)t};
+        out[n++] = (route_opt_t){PL_ROUTE_POLY, (uint8_t)t};
+    }
+    return n;
+}
+
 // Заголовок и сводка в основной шапке: имя группы и что внутри (тип синта, маршрут, модель ударки, дилэй, макро, мод).
 static void main_title(const pl_model_t *m, const char **title, char sub[24])
 {
@@ -388,14 +419,17 @@ static void main_title(const pl_model_t *m, const char **title, char sub[24])
         if (m && m->have) {
             char tmp[24]; // сводка пишет в свой буфер: источник и приёмник snprintf не пересекаются
             pl_page_summary(sp, m->raw[sp], tmp);
-            if (v >= 2) {
-                static const char *const RTAG[PL_ROUTES] = {"LYR V1", "LYR V2", "DUO V1", "DUO V2", "OWN"};
-                int r = m->layer_route[v - 2] % PL_ROUTES;
-                if (m->raw[sp][1] == PL_LAYER_OFF) {
-                    snprintf(sub, 24, "OFF - %s", RTAG[r]);
+            int mode = m->route[v].mode;
+            if (mode != PL_ROUTE_OWN) {
+                char rtag[12];
+                route_tag(mode, m->route[v].target, rtag);
+                if (m->raw[sp][1] == PL_TYPE_OFF) {
+                    snprintf(sub, 24, "OFF - %s", rtag);
                 } else {
-                    snprintf(sub, 24, "%.11s - %s", tmp, RTAG[r]);
+                    snprintf(sub, 24, "%.11s - %.7s", tmp, rtag);
                 }
+            } else if (m->raw[sp][1] == PL_TYPE_OFF) {
+                snprintf(sub, 24, "OFF");
             } else {
                 snprintf(sub, 24, "%s", tmp);
             }
@@ -451,8 +485,8 @@ static void overlay_title(const pl_model_t *m, char nav[40], uint32_t *nc, const
         snprintf(nav, 40, "MODULATOR");
         *nc = C_MOD;
     } else if (u.overlay == OVL_ROUTE) {
-        snprintf(nav, 40, u.route_idx == 0 ? "V3 ROUTE" : "V4 ROUTE");
-        *nc = pl_page_color(PL_PAGE_LAYER1 + u.route_idx);
+        snprintf(nav, 40, "V%d ROUTE", (u.route_idx & 3) + 1);
+        *nc = group_color(PL_GRP_V1 + (u.route_idx & 3));
     } else if (u.overlay == OVL_QMOD && m) {
         pl_cell_t c;
         pl_view_cell(m, u.qm_tp, u.qm_te, &c);
@@ -1068,27 +1102,38 @@ static void pick_draw(lv_event_t *e)
     }
 
     if (u.overlay == OVL_ROUTE) {
-        static const char *const RNAME[PL_ROUTES] = {"LAYER V1", "LAYER V2", "DUO V1", "DUO V2", "OWN TRACK"};
-        static const char *const RDESC[PL_ROUTES] = {"FOLLOWS V1 NOTES", "FOLLOWS V2 NOTES", "ALTERNATES WITH V1",
-                                                     "ALTERNATES WITH V2", "INDEPENDENT SEQ"};
-        uint32_t rc = pl_page_color(PL_PAGE_LAYER1 + u.route_idx);
-        int cur = pick_m->layer_route[u.route_idx];
-        for (int r = 0; r < PL_ROUTES; r++) {
-            int x, y, w, h, on = r == cur;
-            pl_pick_rect(PL_ROUTES, r, &x, &y, &w, &h);
+        route_opt_t opt[1 + 3 * PL_VOICES];
+        int n = route_options(pick_m, u.route_idx, opt);
+        uint32_t rc = group_color(PL_GRP_V1 + (u.route_idx & 3));
+        int cur_mode = pick_m->route[u.route_idx].mode, cur_target = pick_m->route[u.route_idx].target;
+        for (int r = 0; r < n; r++) {
+            int x, y, w, h;
+            pl_pick_rect(n, r, &x, &y, &w, &h);
+            int on = opt[r].mode == cur_mode && (cur_mode == PL_ROUTE_OWN || opt[r].target == cur_target);
             lv_area_t a = {x, y, x + w - 1, y + h - 1};
             lv_draw_fill(layer, &f, &a);
             b.width = on ? 2 : 1;
             b.color = lv_color_hex(on ? rc : C_TILE_BRD);
             lv_draw_border(layer, &b, &a);
+            char name[16], desc[24];
+            if (opt[r].mode == PL_ROUTE_OWN) {
+                snprintf(name, sizeof name, "OWN TRACK");
+                snprintf(desc, sizeof desc, "INDEPENDENT SEQ");
+            } else {
+                static const char *const MN[PL_ROUTES] = {"", "LAYER", "DUO", "POLY"};
+                static const char *const MD[PL_ROUTES] = {"", "FOLLOWS V%d NOTES", "ALTERNATES WITH V%d",
+                                                          "POLY GROUP WITH V%d"};
+                snprintf(name, sizeof name, "%s V%d", MN[opt[r].mode], opt[r].target + 1);
+                snprintf(desc, sizeof desc, MD[opt[r].mode], opt[r].target + 1);
+            }
             l.font = &bc_22;
             l.color = lv_color_hex(on ? rc : C_TEXT);
-            l.text = RNAME[r];
+            l.text = name;
             lv_area_t ta = {a.x1 + 2, a.y1 + h / 2 - 22, a.x2 - 2, a.y2};
             lv_draw_label(layer, &l, &ta);
             l.font = &bc_15;
             l.color = lv_color_hex(C_DIM);
-            l.text = RDESC[r];
+            l.text = desc;
             lv_area_t sa = {a.x1 + 2, a.y1 + h / 2 + 8, a.x2 - 2, a.y2};
             lv_draw_label(layer, &l, &sa);
         }
@@ -1290,7 +1335,7 @@ static void pick_draw(lv_event_t *e)
         for (int i = 0; i < PL_PATCH_SLOTS; i++) {
             int x, y, w, h, used = pstore_patch_used(i);
             int ptype = used ? pstore_patch_type(i) : 0;
-            int compat = used && !(u.patch_voice >= 2 && ptype == PL_TYPE_PETRI);
+            int compat = used;
             pl_pick_rect(PL_PATCH_SLOTS, i, &x, &y, &w, &h);
             lv_area_t a = {x, y, x + w - 1, y + h - 1};
             lv_draw_fill(layer, &f, &a);
@@ -2739,9 +2784,12 @@ static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap
             u.overlay = OVL_NONE;
         }
     } else if (u.overlay == OVL_ROUTE) {
-        int r = pl_pick_at(PL_ROUTES, x0, y0);
-        if (r >= 0 && r == pl_pick_at(PL_ROUTES, x1, y1) && pl_model_layer_route(m, u.route_idx, r) >= 0) {
-            link_layer_route(u.route_idx, r);
+        route_opt_t opt[1 + 3 * PL_VOICES];
+        int n = route_options(m, u.route_idx, opt);
+        int r = pl_pick_at(n, x0, y0);
+        if (r >= 0 && r == pl_pick_at(n, x1, y1) &&
+            pl_model_voice_route(m, u.route_idx, opt[r].mode, opt[r].target)) {
+            link_voice_route(u.route_idx, opt[r].mode, opt[r].target);
         }
         u.overlay = OVL_NONE;
     } else if (u.overlay == OVL_MODE) {
@@ -2893,7 +2941,7 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
                         select_tab(m, PL_GRP_FX, u.tab[PL_GRP_FX], ms, 0);
                     } else if (!strcmp(acts[a], "ROUTE")) {
                         release_all(m);
-                        u.route_idx = u.group - PL_GRP_V3;
+                        u.route_idx = u.group - PL_GRP_V1;
                         u.overlay = OVL_ROUTE;
                     } else if (!strcmp(acts[a], "PATCH")) {
                         release_all(m);
@@ -3082,7 +3130,7 @@ static int pick_state_key(const pl_model_t *m)
         return k;
     }
     if (u.overlay == OVL_ROUTE) {
-        return 0x600000 | (u.route_idx << 4) | m->layer_route[u.route_idx];
+        return 0x600000 | (u.route_idx << 8) | (m->route[u.route_idx].mode << 4) | m->route[u.route_idx].target;
     }
     if (u.overlay == OVL_QMOD) {
         int k = u.qm_mod;

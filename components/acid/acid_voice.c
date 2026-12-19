@@ -537,10 +537,16 @@ static float slot_next(acid_synth_t *s, acid_voice_t *v, int gate)
     if (v->switch_pending) {
         return 0.0f; // ждём смены типа в фазе событий: старый движок не считаем
     }
-    float y = v->type == 0                 ? voice_next(s, v, gate)
-              : v->type == ACID_LAYER_OFF  ? 0.0f
-              : v->type == ACID_TYPE_PETRI ? (v->pet ? petri_next(s, v) : 0.0f)
-                                           : plaits_next(v, gate);
+    float y;
+    if (v->type == 0) {
+        y = voice_next(s, v, gate);
+    } else if (v->type == ACID_TYPE_OFF || v->type == ACID_TYPE_POLY_VA || v->type == ACID_TYPE_POLY_EP) {
+        y = 0.0f; // OFF и заглушки POLY VA/EP молчат до реализации
+    } else if (v->type == ACID_TYPE_PETRI) {
+        y = v->pet ? petri_next(s, v) : 0.0f;
+    } else {
+        y = plaits_next(v, gate);
+    }
     if (v->fade != 0) {
         y *= fade_step(v);
     }
@@ -717,7 +723,8 @@ static void slot_run(acid_synth_t *s, acid_voice_t *v, float *out, int n)
         v->now += (uint32_t)m;
         if (v->type == 0) {
             voice_run(s, v, gate, out, m);
-        } else if (v->type == ACID_LAYER_OFF || (v->type == ACID_TYPE_PETRI && !v->pet)) {
+        } else if (v->type == ACID_TYPE_OFF || v->type == ACID_TYPE_POLY_VA || v->type == ACID_TYPE_POLY_EP ||
+                   (v->type == ACID_TYPE_PETRI && !v->pet)) {
             memset(out, 0, (size_t)m * sizeof *out);
         } else if (v->type == ACID_TYPE_PETRI) {
             petri_run(s, v, out, m);
@@ -777,7 +784,7 @@ static inline float layer_add(acid_synth_t *s, int k, float y)
     } else if (*d < 1.0f) {
         *d = *d < 1.0f - ACID_DUCK_UP ? *d + ACID_DUCK_UP : 1.0f;
     }
-    int half = s->layer_half || s->auto_half[k] || s->tight >= 2; // ручкой, Auto-Eco или защитой
+    int half = s->auto_half[k] || s->tight >= 2; // Auto-Eco или защита
     if (half != lv->half) {
         layer_rate(s, lv, half);
     }
@@ -793,12 +800,7 @@ static inline float layer_add(acid_synth_t *s, int k, float y)
     } else {
         out = lv->hlast;
     }
-    float lg = s->layer_gain_s[k];
-    if (lg != s->layer_gain[k]) {
-        lg = smooth_step(lg, s->layer_gain[k], s->mix_coef);
-        s->layer_gain_s[k] = lg;
-    }
-    return y + lg * *d * out;
+    return y + *d * out; // громкость, панорама и посылы шины - в acid_synth_render_mix_lr
 }
 
 // Слой синта k поверх out: полная и половинная частота (при обычных условиях) считаются кусками.
@@ -811,38 +813,36 @@ static void layer_mix(acid_synth_t *s, int k, float *out, size_t n)
         if (!acid_voice_layer_on(lv)) {
             return;
         }
-        int half = s->layer_half || s->auto_half[k] || s->tight >= 2;
+        int half = s->auto_half[k] || s->tight >= 2;
         int ducked = s->tight >= 4 || (s->tight == 3 && k == duck_first_idx(s));
-        int lg_ok = (s->layer_gain_s[k] == s->layer_gain[k]);
         if (half && lv->half && !ducked && s->layer_duck[k] == 1.0f && lv->fade == 0 && lv->pend_note < 0 &&
-            lv->hph == 0 && lg_ok && (n - i) >= 2) {
+            lv->hph == 0 && (n - i) >= 2) {
             size_t pairs = (n - i) / 2;
             if (pairs > MIX_CHUNK) {
                 pairs = MIX_CHUNK;
             }
             slot_run(s, lv, tmp, (int)pairs);
             lv->now += (uint32_t)pairs; // slot_run прибавил pairs, а выходных сэмплов 2 * pairs
-            float prev = lv->hlast, g = s->layer_gain[k] * s->layer_duck[k];
+            float prev = lv->hlast;
             for (size_t j = 0; j < pairs; j++) {
                 float cur = tmp[j];
-                out[i + 2 * j] += g * 0.5f * (prev + cur);
-                out[i + 2 * j + 1] += g * cur;
+                out[i + 2 * j] += 0.5f * (prev + cur);
+                out[i + 2 * j + 1] += cur;
                 prev = cur;
             }
             lv->hlast = prev;
             i += 2 * pairs;
             continue;
         }
-        if (half || lv->half || ducked || s->layer_duck[k] != 1.0f || lv->fade != 0 || !lg_ok) {
+        if (half || lv->half || ducked || s->layer_duck[k] != 1.0f || lv->fade != 0) {
             out[i] = layer_add(s, k, out[i]);
             i++;
             continue;
         }
         size_t m = n - i < MIX_CHUNK ? n - i : MIX_CHUNK;
         slot_run(s, lv, tmp, (int)m);
-        float g = s->layer_gain[k] * s->layer_duck[k];
         for (size_t j = 0; j < m; j++) {
-            out[i + j] = out[i + j] + g * tmp[j];
+            out[i + j] = out[i + j] + tmp[j];
         }
         lv->hlast = tmp[m - 1];
         i += m;

@@ -151,7 +151,7 @@ TEST(test_morph_linear)
     tick(95); // до оборота такта
     CHECK(knob(0, 1) == 0);
     tick(1 + 48);
-    CHECK_NEAR(knob(0, 1), 48, 2);
+    CHECK(knob(0, 1) >= 43 && knob(0, 1) <= 50); // обход сканирует 50 позиций за тик
     tick(60);
     CHECK(knob(0, 1) == 96);
     CHECK(sc.state == 0);
@@ -291,29 +291,32 @@ TEST(test_recall_holds_user_slots)
     CHECK(l.held[10][4] == 0); // пустой слот не держим
 }
 
-// Blob сцен до этапа 14: 10 штатных страниц, метка версии 1.
-TEST(test_scene_import_old_blob)
+// Старые blob сцен отвергаются чисто: версии 1..5 и чужие размеры.
+TEST(test_scene_old_blobs_rejected)
 {
     static uint8_t old[4 + 1 + 8 * 10 * 16 + 8 * 6 * 16];
+    static uint8_t blob[ACID_SCENE_BLOB];
     memset(old, 0, sizeof old);
+    reset();
+    set(6, 2, 77);
+    acid_scene_store(&sc, 0, &s, &c);
+    CHECK(acid_scene_export(&sc, blob, sizeof blob) == ACID_SCENE_BLOB);
+    CHECK(memcmp(blob, "SCN\x06", 4) == 0);
     memcpy(old, "SCN\x01", 4);
     old[4] = 1;
-    uint8_t *kb = old + 5, *user = old + 5 + 8 * 10 * 16;
-    reset();
-    for (int p = 0; p < 10; p++) {
-        for (int e = 1; e < 16; e++) {
-            kb[p * 16 + e] = (uint8_t)acid_synth_knob(&s, p, e);
-        }
+    acid_scene_t d;
+    acid_scene_init(&d);
+    CHECK(acid_scene_import(&d, old, sizeof old) == 0);
+    for (int ver = 1; ver <= 5; ver++) {
+        blob[3] = (uint8_t)ver;
+        CHECK(acid_scene_import(&d, blob, sizeof blob) == 0);
     }
-    kb[6 * 16 + 2] = 77;   // сцена 0: синт 1, энкодер 3
-    user[0 * 16 + 1] = 40;   // USER 1, энкодер 2
-    CHECK(acid_scene_import(&sc, old, sizeof old) == 1);
-    CHECK(sc.used == 1);
-    CHECK(sc.knob[0][ACID_PAGE_LAYER1][2] == 0xFF); // слоёв в старой сцене нет: не трогать
-    CHECK(acid_scene_recall(&sc, 0, 0) == 1);
-    run_to_end();
-    CHECK(knob(6, 2) == 77);
-    CHECK(c.val[0][1] == 40);
+    blob[3] = 6;
+    CHECK(acid_scene_import(&d, blob, sizeof blob) == 1);
+    CHECK(d.knob[0][6][2] == 77);
+    CHECK(acid_scene_import(&d, blob, sizeof blob - 1) == 0);
+    blob[3] = 0;
+    CHECK(acid_scene_import(&d, blob, sizeof blob) == 0);
 }
 
 TEST(test_scene_skips_grids_actions)
@@ -331,32 +334,17 @@ TEST(test_scene_skips_grids_actions)
     CHECK(sc.knob[0][ACID_PAGE_GRIDS][DRM_FILL_NOW] == 0xFF);
 }
 
-// Сцена до этапа Grids (12 страниц): страницы 0-11 как были, Grids не задан.
+// Сцена до этапа Grids (12 страниц): старая запись отвергается, текущая - нет.
 TEST(test_scene_v2_import)
 {
     static uint8_t old[4 + 1 + 8 * 12 * 16 + 8 * 6 * 16];
     memset(old, 0, sizeof old);
     memcpy(old, "SCN\x02", 4);
     old[4] = 1;
-    uint8_t *kb = old + 5, *user = old + 5 + 8 * 12 * 16;
     reset();
-    for (int p = 0; p < 12; p++) {
-        for (int e = 1; e < 16; e++) {
-            kb[p * 16 + e] = (uint8_t)acid_synth_knob(&s, p, e);
-        }
-    }
-    kb[ACID_PAGE_LAYER1 * 16 + 3] = 55; // слой синта 1 в старой сцене есть
-    kb[6 * 16 + 2] = 77;
-    user[0 * 16 + 1] = 40;
-    CHECK(acid_scene_import(&sc, old, sizeof old) == 1);
-    CHECK(sc.knob[0][ACID_PAGE_GRIDS][DRM_X] == 0xFF);
-    set(ACID_PAGE_GRIDS, DRM_X, 33);
-    CHECK(acid_scene_recall(&sc, 0, 0) == 1);
-    run_to_end();
-    CHECK(knob(6, 2) == 77);
-    CHECK(sc.knob[0][ACID_PAGE_LAYER1][3] == 55);
-    CHECK(c.val[0][1] == 40);
-    CHECK(knob(ACID_PAGE_GRIDS, DRM_X) == 33);
+    acid_scene_t d;
+    acid_scene_init(&d);
+    CHECK(acid_scene_import(&d, old, sizeof old) == 0);
 }
 
 TEST(test_custom_targets_grids)
@@ -372,7 +360,7 @@ TEST(test_scene_layer_type_jumps)
     set(ACID_PAGE_LAYER1, 3, 99);
     acid_scene_store(&sc, 0, &s, &c);
     set(ACID_PAGE_LAYER1, 3, 5);
-    set(ACID_PAGE_LAYER1, 1, ACID_LAYER_OFF);
+    set(ACID_PAGE_LAYER1, 1, ACID_TYPE_OFF);
     acid_scene_recall(&sc, 0, 4);
     int mid = 0; // переход по тактам: тип прыгает, а не перебирает модели по пути
     for (int i = 0; i < 4 * ACID_SCENE_BAR * 4; i++) {
@@ -381,7 +369,7 @@ TEST(test_scene_layer_type_jumps)
         }
         step();
         int t = s.voice[2].sel_type;
-        mid |= t != ACID_LAYER_OFF && t != 21;
+        mid |= t != ACID_TYPE_OFF && t != 21;
     }
     run_to_end();
     CHECK(!mid);
@@ -408,7 +396,7 @@ int main(void)
 {
     RUN(test_scene_grids_pattern);
     RUN(test_scene_layer_type_jumps);
-    RUN(test_scene_import_old_blob);
+    RUN(test_scene_old_blobs_rejected);
     RUN(test_scene_skips_grids_actions);
     RUN(test_scene_v2_import);
     RUN(test_custom_targets_grids);

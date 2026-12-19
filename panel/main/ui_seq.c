@@ -59,6 +59,62 @@ static uint32_t synth_color(void)
     return g.synth < 2 ? pl_page_color(PL_PAGE_SYNTH1 + g.synth) : pl_page_color(PL_PAGE_LAYER1 + (g.synth - 2));
 }
 
+static void route_tag(int mode, int target, char buf[12])
+{
+    static const char *const NAME[PL_ROUTES] = {"", "LYR", "DUO", "POLY"};
+    if (mode <= PL_ROUTE_OWN || mode >= PL_ROUTES) {
+        snprintf(buf, 12, "OWN");
+    } else {
+        snprintf(buf, 12, "%s V%d", NAME[mode], target + 1);
+    }
+}
+
+typedef struct {
+    uint8_t mode, target;
+} route_opt_t;
+
+// Варианты маршрута голоса: OWN и LAYER/DUO/POLY на каждый голос в OWN (кроме себя).
+static int route_options(const pl_model_t *m, int voice, route_opt_t out[1 + 3 * PL_VOICES])
+{
+    int n = 0;
+    out[n++] = (route_opt_t){PL_ROUTE_OWN, (uint8_t)voice};
+    for (int t = 0; t < PL_VOICES; t++) {
+        if (!m || t == voice || m->route[t].mode != PL_ROUTE_OWN) {
+            continue;
+        }
+        out[n++] = (route_opt_t){PL_ROUTE_LAYER, (uint8_t)t};
+        out[n++] = (route_opt_t){PL_ROUTE_DUO, (uint8_t)t};
+        out[n++] = (route_opt_t){PL_ROUTE_POLY, (uint8_t)t};
+    }
+    return n;
+}
+
+static const struct {
+    uint8_t mode3, target3, mode4, target4;
+} PRESETS[4] = {
+    {PL_ROUTE_LAYER, 0, PL_ROUTE_LAYER, 1},
+    {PL_ROUTE_LAYER, 0, PL_ROUTE_OWN, 3},
+    {PL_ROUTE_LAYER, 0, PL_ROUTE_LAYER, 0},
+    {PL_ROUTE_OWN, 2, PL_ROUTE_OWN, 3},
+};
+
+static int route_preset_of(const pl_model_t *m)
+{
+    if (!m) {
+        return -1;
+    }
+    for (int i = 0; i < 4; i++) {
+        int ok3 = m->route[2].mode == PRESETS[i].mode3 &&
+                  (PRESETS[i].mode3 == PL_ROUTE_OWN || m->route[2].target == PRESETS[i].target3);
+        int ok4 = m->route[3].mode == PRESETS[i].mode4 &&
+                  (PRESETS[i].mode4 == PL_ROUTE_OWN || m->route[3].target == PRESETS[i].target4);
+        if (ok3 && ok4) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 
 static int shown_bpm(const pl_model_t *m)
 {
@@ -124,7 +180,8 @@ static void tool_draw(lv_event_t *e)
     uint32_t sc = synth_color();
     static const char *const SYNTH_NAMES[] = {"V1", "V2", "V3", "V4"};
     rect_area(PL_ST_SYNTH, 0, 0, &a);
-    snprintf(buf, sizeof buf, "%s%s", SYNTH_NAMES[g.synth % PL_SEQ_SYNTHS], g.synth >= 2 && m && m->layer_route[g.synth - 2] != 4 ? "*" : "");
+    snprintf(buf, sizeof buf, "%s%s", SYNTH_NAMES[g.synth % PL_SEQ_SYNTHS],
+             m && m->route[g.synth % PL_SEQ_SYNTHS].mode != PL_ROUTE_OWN ? "*" : "");
     button(layer, &a, buf, 1, sc);
     rect_area(PL_ST_VIEW, 0, 0, &a);
     button(layer, &a, g.view == PL_SEQ_PATTERN ? "PATTERN" : "SONG", 0, 0);
@@ -162,11 +219,29 @@ static void tool_draw(lv_event_t *e)
 static int tool_key(const pl_model_t *m)
 {
     const pl_seq_dump_t *d = seq(m);
-    int k = g.synth | g.view << 2 | (m ? m->layer_route[0] : 0) << 3 | (m ? m->layer_route[1] : 0) << 6 | g.brush << 9 | g.bpm_drag << 12 | (d ? 1 : 0) << 13 | g.page << 15 | g.follow << 19;
-    if (d) {
-        k ^= d->edit ^ (d->oct[d->edit] << 4) ^ (d->scale[d->edit] << 8) ^ (d->len[d->edit] << 12) ^ (d->div[d->edit] << 16) ^ (shown_bpm(m) << 20);
+    uint32_t h = 2166136261u;
+#define MIX(v) (h = (h ^ (uint32_t)(v)) * 16777619u)
+    MIX(g.synth);
+    MIX(g.view);
+    MIX(g.brush);
+    MIX(g.bpm_drag);
+    MIX(g.page);
+    MIX(g.follow);
+    MIX(d ? 1 : 0);
+    for (int q = 0; q < PL_VOICES; q++) {
+        MIX(m ? m->route[q].mode : 0);
+        MIX(m ? m->route[q].target : 0);
     }
-    return k;
+    if (d) {
+        MIX(d->edit);
+        MIX(d->oct[d->edit]);
+        MIX(d->scale[d->edit]);
+        MIX(d->len[d->edit]);
+        MIX(d->div[d->edit]);
+        MIX(shown_bpm(m));
+    }
+#undef MIX
+    return (int)h;
 }
 
 
@@ -301,6 +376,10 @@ static void song_draw(lv_event_t *e)
 
 static int pick_n(void)
 {
+    if (g.picking == PICK_ROUTE1 || g.picking == PICK_ROUTE2) {
+        route_opt_t opt[1 + 3 * PL_VOICES];
+        return route_options(g.m, g.picking == PICK_ROUTE1 ? 2 : 3, opt);
+    }
     return g.picking == PICK_CELL ? CELL_CHOICES
            : g.picking == PICK_SCALE ? PL_SEQ_SCALES
            : g.picking == PICK_COPY ? 16
@@ -309,7 +388,6 @@ static int pick_n(void)
            : g.picking == PICK_SETTINGS ? 9
            : g.picking == PICK_BRUSH ? PL_SEQ_BRUSHES
            : g.picking == PICK_VOICES ? 7
-           : (g.picking == PICK_ROUTE1 || g.picking == PICK_ROUTE2) ? PL_ROUTES
            : g.picking == PICK_LEN ? LEN_CHOICES_N + 3
            : g.picking == PICK_DIV ? PL_SEQ_DIVS
            : REP_CHOICES;
@@ -337,9 +415,18 @@ static void pick_draw(lv_event_t *e)
     } else if (g.picking == PICK_DIV) {
         cur = d->div[d->edit];
     } else if (g.picking == PICK_VOICES) {
-        cur = pl_seq_voice_preset(g.m->layer_route[0], g.m->layer_route[1]);
+        cur = route_preset_of(g.m);
     } else if (g.picking == PICK_ROUTE1 || g.picking == PICK_ROUTE2) {
-        cur = g.m->layer_route[g.picking == PICK_ROUTE1 ? 0 : 1];
+        int voice = g.picking == PICK_ROUTE1 ? 2 : 3;
+        route_opt_t opt[1 + 3 * PL_VOICES];
+        int no = route_options(g.m, voice, opt);
+        for (int i = 0; i < no; i++) {
+            int on = opt[i].mode == g.m->route[voice].mode &&
+                     (opt[i].mode == PL_ROUTE_OWN || opt[i].target == g.m->route[voice].target);
+            if (on) {
+                cur = i;
+            }
+        }
     } else if (g.picking == PICK_REP) {
         cur = d->rep[g.pick_row] - 1;
     }
@@ -349,7 +436,7 @@ static void pick_draw(lv_event_t *e)
         title.font = &bc_17;
         title.align = LV_TEXT_ALIGN_CENTER;
         title.color = lv_color_hex(C_TEXT);
-        title.text = "GLOBAL VOICES - S1 + S2 + V3 + V4";
+        title.text = "GLOBAL VOICES - V1..V4";
         lv_area_t a = {6, 52, 473, 76};
         lv_draw_label(layer, &title, &a);
     }
@@ -389,16 +476,29 @@ static void pick_draw(lv_event_t *e)
         } else if (g.picking == PICK_VOICES) {
             static const char *const names[] = {"2+2", "2+1+1", "3+1", "1+1+1+1", "V3 ROUTE", "V4 ROUTE", "DONE"};
             if (s == 4 || s == 5) {
-                static const char *const route[] = {"V1", "V2", "DUO1", "DUO2", "OWN"};
-                snprintf(buf, sizeof buf, "V%d: %s\n%s", s - 1, route[g.m->layer_route[s - 4] % PL_ROUTES], g.m->raw[PL_PAGE_LAYER1 + s - 4][1] == PL_LAYER_OFF ? "TYPE OFF" : "TYPE ON");
+                char tag[12];
+                int voice = s - 2; // V3 = 2, V4 = 3
+                route_tag(g.m->route[voice].mode, g.m->route[voice].target, tag);
+                snprintf(buf, sizeof buf, "V%d: %s\n%s", s - 1, tag,
+                         g.m->raw[PL_PAGE_LAYER1 + s - 4][1] == PL_TYPE_OFF ? "TYPE OFF" : "TYPE ON");
             } else {
-                static const char *const mapping[] = {"V3>S1 V4>S2", "V3>S1 V4 OWN", "V3+V4>S1", "ALL OWN"};
+                static const char *const mapping[] = {"V3>V1 V4>V2", "V3>V1 V4 OWN", "V3+V4>V1", "ALL OWN"};
                 if (s < 4) snprintf(buf, sizeof buf, "%s\n%s", names[s], mapping[s]);
                 else snprintf(buf, sizeof buf, "%s", names[s]);
             }
         } else if (g.picking == PICK_ROUTE1 || g.picking == PICK_ROUTE2) {
-            static const char *const names[] = {"LAYER S1", "LAYER S2", "DUO S1", "DUO S2", "OWN TRACK"};
-            snprintf(buf, sizeof buf, "%s", names[s]);
+            int voice = g.picking == PICK_ROUTE1 ? 2 : 3;
+            route_opt_t opt[1 + 3 * PL_VOICES];
+            int no = route_options(g.m, voice, opt);
+            if (s < no) {
+                if (opt[s].mode == PL_ROUTE_OWN) snprintf(buf, sizeof buf, "OWN TRACK");
+                else {
+                    static const char *const MN[PL_ROUTES] = {"", "LAYER", "DUO", "POLY"};
+                    snprintf(buf, sizeof buf, "%s V%d", MN[opt[s].mode], opt[s].target + 1);
+                }
+            } else {
+                buf[0] = 0;
+            }
         } else if (g.picking == PICK_DIV) {
             snprintf(buf, sizeof buf, "%s", DIV[s]);
         } else {
@@ -637,18 +737,35 @@ static void pick_input(pl_model_t *m, int x0, int y0)
         g.brush = s;
     } else if (s >= 0 && g.picking == PICK_VOICES) {
         if (s < 4) {
-            for (int k = 0; k < 2; k++) {
-                int route = pl_seq_voice_route(s, k);
-                pl_model_layer_route(m, k, route); link_layer_route(k, route);
+            int old_mode[PL_VOICES], old_target[PL_VOICES];
+            for (int k = 0; k < PL_VOICES; k++) {
+                old_mode[k] = m->route[k].mode;
+                old_target[k] = m->route[k].target;
+            }
+            // Сначала все в OWN, затем пресет для V3/V4: цели LAYER/DUO всегда в OWN.
+            for (int k = 0; k < PL_VOICES; k++) {
+                pl_model_voice_route(m, k, PL_ROUTE_OWN, k);
+            }
+            pl_model_voice_route(m, 2, PRESETS[s].mode3, PRESETS[s].target3);
+            pl_model_voice_route(m, 3, PRESETS[s].mode4, PRESETS[s].target4);
+            for (int k = 0; k < PL_VOICES; k++) {
+                if (m->route[k].mode != old_mode[k] || m->route[k].target != old_target[k]) {
+                    link_voice_route(k, m->route[k].mode, m->route[k].target);
+                }
             }
             g.drawn_pick = -1;
             return;
         }
         else if (s == 4 || s == 5) { g.picking = s == 4 ? PICK_ROUTE1 : PICK_ROUTE2; return; }
     } else if (s >= 0 && (g.picking == PICK_ROUTE1 || g.picking == PICK_ROUTE2)) {
-        int k = g.picking == PICK_ROUTE1 ? 0 : 1;
-        pl_model_layer_route(m, k, s); link_layer_route(k, s);
-        g.picking = PICK_VOICES; return;
+        int voice = g.picking == PICK_ROUTE1 ? 2 : 3;
+        route_opt_t opt[1 + 3 * PL_VOICES];
+        int no = route_options(m, voice, opt);
+        if (s < no && pl_model_voice_route(m, voice, opt[s].mode, opt[s].target)) {
+            link_voice_route(voice, opt[s].mode, opt[s].target);
+        }
+        g.picking = PICK_VOICES;
+        return;
     } else if (s >= 0 && g.picking == PICK_SCALE) {
         if (pl_model_seq_scale(m, g.synth, d->edit, s)) {
             link_seq_scale(g.synth, d->edit, s);
@@ -727,10 +844,19 @@ void us_input(pl_model_t *m, int down, int x, int y, int x0, int y0, uint32_t ms
             g.synth = (g.synth + 1) % PL_SEQ_SYNTHS;
             g.drawn_tier_ok = g.drawn_song_ok = 0;
         } else if (g.id == PL_ST_ROUTE1 || g.id == PL_ST_ROUTE2) {
-            int k = g.id == PL_ST_ROUTE1 ? 0 : 1;
-            int r = (m->layer_route[k] + 1) % PL_ROUTES;
-            if (pl_model_layer_route(m, k, r) >= 0) {
-                link_layer_route(k, r);
+            int voice = g.id == PL_ST_ROUTE1 ? 2 : 3;
+            route_opt_t opt[1 + 3 * PL_VOICES];
+            int no = route_options(m, voice, opt), at = -1;
+            for (int i = 0; i < no; i++) {
+                int on = opt[i].mode == m->route[voice].mode &&
+                         (opt[i].mode == PL_ROUTE_OWN || opt[i].target == m->route[voice].target);
+                if (on) {
+                    at = i;
+                }
+            }
+            int next = (at + 1) % no;
+            if (pl_model_voice_route(m, voice, opt[next].mode, opt[next].target)) {
+                link_voice_route(voice, opt[next].mode, opt[next].target);
                 g.drawn_song_ok = 0;
             }
         } else if (!d) {

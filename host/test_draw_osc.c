@@ -238,34 +238,25 @@ TEST(test_draw_type_in_synth)
 
     acid_synth_set_knob(s, ACID_PAGE_LAYER1, 1, ACID_TYPE_DRAW);
     CHECK(acid_synth_knob(s, ACID_PAGE_LAYER1, 1) == ACID_TYPE_DRAW);
-    acid_synth_set_knob(s, ACID_PAGE_LAYER1, 1, ACID_LAYER_OFF);
-    CHECK(acid_synth_knob(s, ACID_PAGE_LAYER1, 1) == ACID_LAYER_OFF);
+    acid_synth_set_knob(s, ACID_PAGE_LAYER1, 1, ACID_TYPE_OFF);
+    CHECK(acid_synth_knob(s, ACID_PAGE_LAYER1, 1) == ACID_TYPE_OFF);
 
     acid_plaits_set_draw_data(NULL);
 }
 
-TEST(test_blob_v11_layer_off_becomes_off)
+TEST(test_blob_old_versions_rejected)
 {
-    static uint8_t blob[ACID_SYNTH_BLOB_V11];
-    memset(blob, 0, sizeof blob);
-    memcpy(blob, "AS5\x0B", 4);
-    uint8_t *b = blob + 4;
-    for (int k = 0; k < 2 * ACID_SLOTS; k++) {
-        *b++ = (uint8_t)(k == 0 ? 11 : k == 1 ? ACID_TYPE_PETRI : ACID_TYPES_V11);
-        b += ACID_TYPES_V11 * ACID_KNOBS;
-    }
-    b += ACID_TONAL_KNOBS + ACID_SAVED_PAGES * ACID_KNOBS + ACID_REVERB_KNOBS + ACID_PITCH_KNOBS;
-    *b++ = ACID_ROUTE_LAYER_S1;
-    *b++ = ACID_ROUTE_LAYER_S2;
-    CHECK((size_t)(b - blob) == ACID_SYNTH_BLOB_V11);
-
-    acid_synth_t *s = &s_;
+    static acid_synth_t *s = &s_;
     acid_synth_init(s, SR);
+    static uint8_t blob[ACID_SYNTH_BLOB];
+    CHECK(acid_synth_export(s, blob, sizeof blob) == ACID_SYNTH_BLOB);
+    CHECK(blob[3] == 13);
+    for (int ver = 1; ver <= 12; ver++) {
+        blob[3] = (uint8_t)ver;
+        CHECK(acid_synth_import(s, blob, sizeof blob) == 0); // прежние AS5 v1..v12 отвергаются
+    }
+    blob[3] = 13;
     CHECK(acid_synth_import(s, blob, sizeof blob) == 1);
-    CHECK(acid_synth_knob(s, SYN1, 1) == 11);
-    CHECK(acid_synth_knob(s, SYN1 + 1, 1) == ACID_TYPE_PETRI);
-    CHECK(acid_synth_knob(s, ACID_PAGE_LAYER1, 1) == ACID_LAYER_OFF);
-    CHECK(acid_synth_knob(s, ACID_PAGE_LAYER1 + 1, 1) == ACID_LAYER_OFF);
 }
 
 TEST(test_blob_roundtrip_keeps_draw)
@@ -540,7 +531,7 @@ int main(void)
     RUN(test_draw_osc_2d_morph_and_fold);
     RUN(test_draw_osc_engine_without_tables_still_plays);
     RUN(test_draw_type_in_synth);
-    RUN(test_blob_v11_layer_off_becomes_off);
+    RUN(test_blob_old_versions_rejected);
     RUN(test_blob_roundtrip_keeps_draw);
     RUN(test_draw_osc_morph_fold_pitch_no_click);
     RUN(test_draw_wt_edit_no_click);

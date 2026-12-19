@@ -29,8 +29,10 @@ void pl_model_init(pl_model_t *m)
     }
     memset(m->dseq.cell, PL_SEQ_EMPTY, sizeof m->dseq.cell);
     memset(m->dseq.rep, 1, sizeof m->dseq.rep);
-    m->layer_route[0] = 0;
-    m->layer_route[1] = 1;
+    m->route[0] = (pl_voice_route_t){PL_ROUTE_OWN, 0};
+    m->route[1] = (pl_voice_route_t){PL_ROUTE_OWN, 1};
+    m->route[2] = (pl_voice_route_t){PL_ROUTE_LAYER, 0};
+    m->route[3] = (pl_voice_route_t){PL_ROUTE_LAYER, 1};
     pl_wave_init(m->mod_draw); // до снимка - пресеты, настоящие формы придут с синта
     pl_wt_init(m->wt);         // до снимка - 4 угла SIN/TRI/SAW/SQR и билинейная сетка
 }
@@ -100,15 +102,14 @@ static int pos_enc(const pl_model_t *m, const pl_knob_t *k)
     if (k->src != SRC_BSP || !pl_mix_is(m->bsp_page)) {
         return k->enc;
     }
+    int voice = m->bsp_page == PL_PAGE_MIX_V1   ? 0
+                : m->bsp_page == PL_PAGE_MIX_V2 ? 1
+                : m->bsp_page == PL_PAGE_MIX_V3 ? 2
+                                                : 3;
+    int sp = voice < 2 ? PL_PAGE_SYNTH1 + voice : PL_PAGE_LAYER1 + voice - 2;
+    int type = m->raw[sp][1], route = m->route[voice].mode;
     for (int e = 1; e < PL_KNOBS; e++) {
-        int tp, te, type = 0, route = 0;
-        if (m->bsp_page == PL_PAGE_MIX_V1 || m->bsp_page == PL_PAGE_MIX_V2) {
-            type = m->raw[PL_PAGE_SYNTH1 + (m->bsp_page - PL_PAGE_MIX_V1)][1];
-        } else if (m->bsp_page == PL_PAGE_MIX_V3 || m->bsp_page == PL_PAGE_MIX_V4) {
-            int idx = m->bsp_page - PL_PAGE_MIX_V3;
-            type = m->raw[PL_PAGE_LAYER1 + idx][1];
-            route = m->layer_route[idx];
-        }
+        int tp, te;
         if (pl_mix_target_route(m->bsp_page, e, type, route, &tp, &te) && tp == k->page && te == k->enc) {
             return e;
         }
@@ -239,8 +240,9 @@ void pl_model_apply(pl_model_t *m, uint8_t type, const uint8_t *payload, size_t 
         memcpy(&m->load, payload, sizeof m->load);
         m->load_ms = ms;
         m->have_load = 1;
-    } else if (type == PL_LAYER_ROUTE && len == 2 && payload[0] < 2 && payload[1] < PL_ROUTES) {
-        m->layer_route[payload[0]] = payload[1];
+    } else if (type == PL_VOICE_ROUTE && len == 3 && payload[0] < PL_VOICES && payload[1] < PL_ROUTES &&
+               payload[2] < PL_VOICES) {
+        pl_model_voice_route(m, payload[0], payload[1], payload[2]);
     } else if (type == PL_GRIDS_STEP && len == 1) {
         m->grids_step = payload[0] < 32 ? payload[0] : -1;
     } else if (type == PL_GRIDS_PAT && len == sizeof(pl_grids_pat_frame_t)) {
@@ -592,13 +594,28 @@ int pl_model_grids_pat(pl_model_t *m, int slot, const pl_grids_pat_t *pat)
     return gpat_ok(m, slot) && pl_grids_user_set(m->gpat, slot, pat);
 }
 
-int pl_model_layer_route(pl_model_t *m, int layer_idx, int route)
+int pl_model_voice_route(pl_model_t *m, int voice, int mode, int target)
 {
-    if (layer_idx < 0 || layer_idx > 1 || route < 0 || route >= PL_ROUTES) {
-        return -1;
+    if (!m || voice < 0 || voice >= PL_VOICES || mode < 0 || mode >= PL_ROUTES || target < 0 || target >= PL_VOICES) {
+        return 0;
     }
-    m->layer_route[layer_idx] = (uint8_t)route;
-    return route;
+    if (mode == PL_ROUTE_OWN) {
+        target = voice;
+    } else if (target == voice || m->route[target].mode != PL_ROUTE_OWN) {
+        return 0; // цепочки и циклы запрещены: цель обязана быть в OWN
+    }
+    if (m->route[voice].mode == PL_ROUTE_OWN && mode != PL_ROUTE_OWN) {
+        // Уход из OWN: зависимые голоса теряют лидера и становятся OWN.
+        for (int k = 0; k < PL_VOICES; k++) {
+            if (k != voice && m->route[k].mode != PL_ROUTE_OWN && m->route[k].target == voice) {
+                m->route[k].mode = PL_ROUTE_OWN;
+                m->route[k].target = (uint8_t)k;
+            }
+        }
+    }
+    m->route[voice].mode = (uint8_t)mode;
+    m->route[voice].target = (uint8_t)target;
+    return 1;
 }
 
 int pl_model_wave_set(pl_model_t *m, int mod, const uint8_t pt[PL_WAVE_POINTS], int used)

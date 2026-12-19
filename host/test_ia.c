@@ -23,11 +23,12 @@ TEST(test_groups)
     CHECK(!strcmp(pl_ia_group_name(PL_GRP_V1), "V1") && !strcmp(pl_ia_group_name(PL_GRP_V2), "V2"));
     CHECK(!strcmp(pl_ia_group_name(PL_GRP_V3), "V3") && !strcmp(pl_ia_group_name(PL_GRP_V4), "V4"));
     CHECK(!strcmp(pl_ia_group_name(PL_GRP_FX), "FX"));
-    CHECK(pl_ia_tabs(PL_GRP_PERF) == 0 && pl_ia_tabs(PL_GRP_DRUMS) == 3 && pl_ia_tabs(PL_GRP_FX) == 5);
+    CHECK(pl_ia_tabs(PL_GRP_PERF) == 0 && pl_ia_tabs(PL_GRP_DRUMS) == 3 && pl_ia_tabs(PL_GRP_FX) == 6);
+    CHECK(tab_named(PL_GRP_FX, "BUS") >= 0);
     for (int v = 0; v < 4; v++) {
         CHECK(pl_ia_tabs(PL_GRP_V1 + v) == 3);
     }
-    CHECK(pl_ia_tab(PL_GRP_PERF, 0) == NULL && pl_ia_tab(PL_GRP_FX, 5) == NULL && pl_ia_tab(-1, 0) == NULL);
+    CHECK(pl_ia_tab(PL_GRP_PERF, 0) == NULL && pl_ia_tab(PL_GRP_FX, 6) == NULL && pl_ia_tab(-1, 0) == NULL);
     for (int g = 0; g < PL_GROUPS; g++) {
         CHECK(pl_ia_group_on(g));
     }
@@ -54,13 +55,13 @@ TEST(test_tab_pages)
     t = pl_ia_tab(PL_GRP_FX, tab_named(PL_GRP_FX, "MOD"));
     CHECK(t->kind == PL_TAB_MOD && t->page == PL_PAGE_MOD1);
     CHECK(PL_PAGE_MIX_DRUMS == PL_USER_FIRST + PL_USER_PAGES && PL_PAGE_MIX_V1 == PL_PAGE_MIX_DRUMS + 1);
-    CHECK(PL_PAGE_MIX_V3 == 29 && PL_PAGE_MIX_V4 == 30 && PL_VIEW_PAGES == 31);
+    CHECK(PL_PAGE_MIX_V3 == 30 && PL_PAGE_MIX_V4 == 31 && PL_VIEW_PAGES == 32 && PL_PAGE_BUS == 14);
 }
 
 // Модуляторы: вкладка MOD внутри FX, M1-M4 на страницы 23-26, на BSP 19-22.
 TEST(test_mod_tabs)
 {
-    CHECK(PL_PAGE_MOD1 == 23 && PL_BSP_MOD_FIRST == 19);
+    CHECK(PL_PAGE_MOD1 == 24 && PL_BSP_MOD_FIRST == 19);
     int mod_tab = tab_named(PL_GRP_FX, "MOD");
     CHECK(mod_tab >= 0);
     for (int k = 0; k < 4; k++) {
@@ -152,7 +153,7 @@ TEST(test_strips)
     for (int v = 0; v < 4; v++) {
         CHECK(pl_ia_tabs_width(PL_GRP_V1 + v) <= 256); // справа до 3 кнопок действия
     }
-    CHECK(pl_ia_tabs_width(PL_GRP_FX) <= 335); // справа XY и EDIT
+    CHECK(pl_ia_tabs_width(PL_GRP_FX) <= 360); // справа XY и EDIT
     for (int g = 0; g < PL_GROUPS; g++) {
         int x0, x1;
         pl_ia_dock_rect(g, &x0, &x1);

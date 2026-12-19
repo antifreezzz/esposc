@@ -6,8 +6,8 @@
 
 #define N(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
-static const char *const PAGE_NAME[14] = {"MIX",  "DRUMS", "CYMBALS", "TOMS", "RIM", "COWBELL", "V1",
-                                          "V2",   "FX",    "TONAL",   "V3",   "V4",  "GRIDS",   "PETRI"};
+static const char *const PAGE_NAME[15] = {"MIX",  "DRUMS", "CYMBALS", "TOMS", "RIM", "COWBELL", "V1",   "V2",
+                                          "FX",   "TONAL", "V3",      "V4",   "GRIDS", "PETRI", "BUS"};
 
 // По индексу энкодера с 0; NULL - пусто.
 static const char *const MIX[16] = {NULL, "MASTER", "DRIVE", "V1", "V2", "KICK", "HATS", "CLAP",
@@ -31,6 +31,11 @@ static const char *const PETRI_SYN[16] = {NULL,     "TYPE",     "CUTOFF", "RESO"
 // DRAW: HARMONICS - сгиб (wavefolder), TIMBRE - ось X (0..3), MORPH - ось Y (0..3); дальше как у Plaits.
 static const char *const DRAW_SYN[16] = {NULL,   "TYPE",  "FOLD",  "WAVE X", "WAVE Y", "DECAY",  "LPG",  "GLIDE",
                                          "TRANS", "X ENV", "Y ENV", "P ENV",  "ACCENT", "DRIVE", "TONE", "HOWL"};
+// POLY VA / POLY EP: 11 слотов движка E3..E13, E9 (индекс 8) - TRANS, E14..16 - DRIVE/TONE/HOWL.
+static const char *const POLY_VA_SYN[16] = {NULL,  "TYPE",  "WAVE",  "PW/DET", "CUTOFF", "RESO",  "F ENV", "F DEC",
+                                            "TRANS", "ATK",  "DEC",   "SUS",    "REL",    "DRIVE", "TONE",  "HOWL"};
+static const char *const POLY_EP_SYN[16] = {NULL,  "TYPE", "CHAR",  "TINE",    "BARK",   "BELL",  "DECAY", "REL",
+                                            "TRANS", "TREM R", "TREM D", "BRIGHT", "DETUNE", "DRIVE", "TONE", "HOWL"};
 static const char *const PETRI_PAGE[16] = {NULL,       "PRESET",   "F FINE",  "K FINE",  "STEPS",   "GRAZERS",
                                            "SEEDERS",  "MUTAGENS", "VORTICES", "APPETITE", "MUTATION", "GRZ>CUT",
                                            "MUT>RESO", "VRT>ENV",  "FREEZE",  "RESEED"};
@@ -39,9 +44,10 @@ static const char *const RESEED[2] = {"-", "RESEED"};
 static const char *const RELIEF[4] = {"HEIGHT", "EDGE", "FOLD", "VOID"};
 static const char *const ORBIT[5] = {"CIRCLE", "EIGHT", "LISS 3:2", "ROSE", "EPI"};
 static const char *const FX[16] = {NULL, "CRUSH BITS", "CRUSH RATE", "DLY V1", "DLY V2", "DLY DRUMS", "DLY TIME",
-                                   "DLY FB", "DLY TONE", "STUTTER", "MOTION", "WIDTH", "V3 VOL", "V4 VOL", NULL,
-                                   "REVERB"};
-static const char *const REVERB[16] = {NULL, "RVB V1", "RVB V2", "RVB DRUMS", "DECAY", "DAMP", "WIDTH"};
+                                   "DLY FB", "DLY TONE", "STUTTER", "MOTION", "WIDTH", NULL, NULL, NULL, "REVERB"};
+static const char *const REVERB[16] = {NULL, "RVB V1", "RVB V2", "RVB V3", "RVB V4", "RVB DRUMS", "DECAY", "DAMP", "WIDTH"};
+static const char *const BUS[16] = {NULL,     "V1 GAIN", "V1 PAN",  "V1 DLY",  "V2 GAIN", "V2 PAN",  "V2 DLY",
+                                    "V3 GAIN", "V3 PAN",  "V3 DLY",  "V4 GAIN", "V4 PAN",  "V4 DLY",  "CHORD", NULL, NULL};
 static const char *const PITCH[16] = {NULL, "V1/3 GLD", "V2/4 GLD", "TUNING", "V1/3 GAT", "V2/4 GAT"};
 static const char *const GLIDE_STEP[7] = {"SMOOTH", "SEMI", "QUARTER", "SEMI GL", "QRTR GL", "SEMI ART", "QRTR ART"};
 static const char *const TUNING[6] = {"EQUAL", "JUST", "PYTHAG", "MEANTONE", "RAST", "BAYATI"}; // как ACID_TUNING_*
@@ -56,12 +62,13 @@ static const char *const SWING[4] = {"50%", "58%", "67%", "75%"};
 static const char *const TONAL[16] = {NULL, "STEP LEN", "STEPS", "ORDER", "TARGET", "HELD", "SCALE", "ROOT",
                                       "STEP 1", "STEP 2", "STEP 3", "STEP 4", "STEP 5", "STEP 6", "STEP 7", "STEP 8"};
 
-// Типы синта: 0 - наш 303, 1..24 - модели Plaits по порядку движков, 25 - чашка Петри (не у слоя),
-// 26 - DRAW (свои формы), 27 - OFF (только у слоя).
-static const char *const TYPES[28] = {"303",      "VA VCF",   "PHASE DIST", "DX7 1",    "DX7 2",     "DX7 3",  "TERRAIN",
-                                      "STRINGS",  "CHIP",     "VA 2WAVE",   "WAVESHAPE", "FM 2OP",   "FORMANT", "ADDITIVE",
-                                      "WAVETABLE", "CHORDS",  "SPEECH",     "SWARM",    "NOISE",     "PARTICLE", "STRING",
-                                      "MODAL",    "BASS DRUM", "SNARE",     "HI-HAT",   "PETRI",     "DRAW",    "OFF"};
+// Типы синта: 0 - наш 303, 1..24 - модели Plaits по порядку движков, 25 - чашка Петри, 26 - DRAW,
+// 27 - POLY VA, 28 - POLY EP, 29 - OFF (на любом голосе V1..V4).
+static const char *const TYPES[30] = {"303",       "VA VCF",    "PHASE DIST", "DX7 1",   "DX7 2",     "DX7 3",  "TERRAIN",
+                                      "STRINGS",   "CHIP",      "VA 2WAVE",   "WAVESHAPE", "FM 2OP",  "FORMANT", "ADDITIVE",
+                                      "WAVETABLE", "CHORDS",    "SPEECH",     "SWARM",   "NOISE",     "PARTICLE", "STRING",
+                                      "MODAL",     "BASS DRUM", "SNARE",      "HI-HAT",  "PETRI",     "DRAW",    "POLY VA",
+                                      "POLY EP",   "OFF"};
 static const char *const PERC_MODEL[5] = {"ANALOG", "SQUARES", "FM", "MODAL", "NOISE"};
 static const char *const WAVE[2] = {"SAW", "SQR"};
 static const char *const DLY_TIME[5] = {"1/16", "1/8", "3/16", "1/4", "3/8"};
@@ -76,8 +83,8 @@ static const char *const MOD[16] = {NULL,     "SHAPE",   "RATE",    "SYNC",    "
                                     "AMOUNT", "DEPTH 1", "DEPTH 2", "DEPTH 3", "DEPTH 4", NULL,      NULL,     NULL};
 static const char *const MOD_SHAPE[9] = {"SIN", "TRI", "SAW", "RAMP", "SQR", "S&H", "DRIFT", "ENV", "DRAW"};
 static const char *const MOD_SYNC[9] = {"FREE", "1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BARS", "4 BARS", "8 BARS"};
-static const char *const MOD_TRIG[14] = {"FREE", "V1 NOTE", "V2 NOTE", "V1 ACC", "V2 ACC", "KICK", "SNARE",
-                                         "HAT",  "CLAP",    "PERC",    "BEAT",   "BAR",    "4 BARS", "STEP"};
+static const char *const MOD_TRIG[16] = {"FREE", "V1 NOTE", "V2 NOTE", "V3 NOTE", "V4 NOTE", "V1 ACC", "V2 ACC", "KICK",
+                                         "SNARE", "HAT",     "CLAP",    "PERC",    "BEAT",    "BAR",    "4 BARS", "STEP"};
 static const char *const MOD_NAME[PL_MOD_PAGES] = {"MOD 1", "MOD 2", "MOD 3", "MOD 4"};
 static const char *const OFF_ON[2] = {"OFF", "ON"};
 static const char *const HAT_MODE[3] = {"CLOSED", "OPEN", "MIX"};
@@ -109,24 +116,33 @@ const char *pl_page_name(int page)
 #define LAYER1 PL_PAGE_LAYER1
 #define PETRI PL_TYPE_PETRI
 #define DRAW PL_TYPE_DRAW
-#define LAYER_OFF PL_LAYER_OFF
+#define POLY_VA PL_TYPE_POLY_VA
+#define POLY_EP PL_TYPE_POLY_EP
+#define TYPE_OFF PL_TYPE_OFF
 #define GRIDS_PAGE PL_PAGE_GRIDS
 #define PETRI_PG PL_PAGE_PETRI
+#define BUS_PG PL_PAGE_BUS
 
 static int is_layer(int page)
 {
     return page == LAYER1 || page == LAYER1 + 1;
 }
 
-// Слой подписан как страница его синта; выключенный слой пуст, кроме TYPE.
+// Слой подписан как страница его синта.
 static int as_synth(int page)
 {
     return is_layer(page) ? page - LAYER1 + 6 : page;
 }
 
-static int layer_off(int page, const uint8_t *raw)
+static int is_synth_page(int page)
 {
-    return is_layer(page) && raw[1] == LAYER_OFF;
+    int p = as_synth(page);
+    return p == 6 || p == 7;
+}
+
+static int type_off(int page, const uint8_t *raw)
+{
+    return is_synth_page(page) && raw[1] == TYPE_OFF;
 }
 
 static int model(const uint8_t *raw, int n)
@@ -134,17 +150,23 @@ static int model(const uint8_t *raw, int n)
     return raw[1] < n ? raw[1] : 0;
 }
 
-// Вид синта по типу: 0 - 303, 1 - Plaits, 2 - DRAW, 3 - PETRI.
-enum { K303, KPLAITS, KDRAW, KPETRI };
+// Вид синта по типу: 0 - 303, 1 - Plaits, 2 - DRAW, 3 - PETRI, 4 - POLY VA, 5 - POLY EP, 6 - OFF.
+enum { K303, KPLAITS, KDRAW, KPETRI, KVA, KEP, KOFF };
 static int synth_kind(const uint8_t *raw)
 {
-    int t = model(raw, LAYER_OFF);
-    return t == 0 ? K303 : t == PETRI ? KPETRI : t == DRAW ? KDRAW : KPLAITS;
+    int t = raw[1] < PL_TYPES ? raw[1] : 0;
+    return t == 0       ? K303
+           : t == PETRI ? KPETRI
+           : t == DRAW  ? KDRAW
+           : t == POLY_VA ? KVA
+           : t == POLY_EP ? KEP
+           : t == TYPE_OFF ? KOFF
+                           : KPLAITS;
 }
 
 const char *pl_knob_label(int page, int enc, const uint8_t page_raw[16])
 {
-    if (enc < 1 || enc > 15 || (layer_off(page, page_raw) && enc > 1)) {
+    if (enc < 1 || enc > 15 || (type_off(page, page_raw) && enc > 1)) {
         return NULL;
     }
     if (is_mod_page(page)) {
@@ -163,7 +185,7 @@ const char *pl_knob_label(int page, int enc, const uint8_t page_raw[16])
         return page != 3 && enc >= 14 ? NULL : PERC[enc]; // интервал и ширина только у томов
     case 6:
     case 7: {
-        static const char *const *const BY_KIND[4] = {S303, PLAITS, DRAW_SYN, PETRI_SYN};
+        static const char *const *const BY_KIND[7] = {S303, PLAITS, DRAW_SYN, PETRI_SYN, POLY_VA_SYN, POLY_EP_SYN, S303};
         return BY_KIND[synth_kind(page_raw)][enc];
     }
     case 8: return FX[enc];
@@ -172,6 +194,7 @@ const char *pl_knob_label(int page, int enc, const uint8_t page_raw[16])
     case 9: return TONAL[enc];
     case GRIDS_PAGE: return GRIDS[enc];
     case PETRI_PG: return PETRI_PAGE[enc];
+    case BUS_PG: return BUS[enc];
     default: return NULL;
     }
 }
@@ -194,24 +217,24 @@ static int list_of(int page, int enc, const uint8_t *raw, const char *const **wo
         } else if (enc == 3) {
             *words = MOD_SYNC, *hi = 8;
         } else if (enc == 4) {
-            *words = MOD_TRIG, *hi = 13;
+            *words = MOD_TRIG, *hi = N(MOD_TRIG) - 1;
         } else {
             return 0;
         }
         return 1;
     }
-    if (is_layer(page) && enc == 1) {
-        *words = TYPES, *hi = LAYER_OFF;
+    if (is_synth_page(page) && enc == 1) {
+        *words = TYPES, *hi = TYPE_OFF;
         return 1;
     }
-    if (layer_off(page, raw)) {
+    if (type_off(page, raw)) {
         return 0;
     }
     page = as_synth(page);
     int synth = page == 6 || page == 7, kind = synth ? synth_kind(raw) : K303,
-        plaits = kind == KPLAITS || kind == KDRAW;
+        plaits = kind == KPLAITS || kind == KDRAW || kind == KVA || kind == KEP;
     if (synth && enc == 1) {
-        *words = TYPES, *hi = DRAW;
+        *words = TYPES, *hi = TYPE_OFF;
     } else if (synth && kind == KPETRI && enc == 8) {
         *words = RELIEF, *hi = 3;
     } else if (synth && kind == KPETRI && enc == 10) {
@@ -270,8 +293,10 @@ int pl_knob_list(int page, int enc, const uint8_t page_raw[16])
 
 int pl_knob_skip(int page, int enc, const uint8_t page_raw[16])
 {
+    (void)page;
+    (void)enc;
     (void)page_raw;
-    return is_layer(page) && enc == 1 ? PETRI : -1;
+    return -1; // PETRI и OFF доступны на всех голосах, пропусков в списке типов нет
 }
 
 // Значения числовых ручек модулятора: частота, проценты, время, глубина со знаком (как считает acid_mod.c).
@@ -339,8 +364,9 @@ int pl_labels_depend(int page)
 }
 
 // Стиль «Б. Тёплый аналог»: цвета-лампы (docs/design/panel-mockups.html).
-static const uint32_t PAGE_COLOR[14] = {0xf2c46d, 0xff6b4a, 0xffb648, 0xff8a4c, 0xffa25e, 0xffd66b, 0xff9d2e,
-                                        0xa8d672, 0xe39bb0, 0x7fd1c0, 0xff9d2e, 0xa8d672, 0xff6b4a, 0x7fd1a0}; // слои - цветом своего синта
+static const uint32_t PAGE_COLOR[15] = {0xf2c46d, 0xff6b4a, 0xffb648, 0xff8a4c, 0xffa25e, 0xffd66b, 0xff9d2e,
+                                        0xa8d672, 0xe39bb0, 0x7fd1c0, 0xff9d2e, 0xa8d672, 0xff6b4a, 0x7fd1a0,
+                                        0x8fc4d8}; // слои - цветом своего синта, BUS - голубым шин
 
 uint32_t pl_page_color(int page)
 {
@@ -422,6 +448,10 @@ uint32_t pl_knob_color(int page, int enc, const uint8_t page_raw[16])
         if (enc <= 10) return 0xff6b4a;
         if (enc <= 13) return 0xe39bb0;
         return 0x8fc4d8;
+    case BUS_PG: // BUS: громкость, панорама и посыл дилэя по голосам, CHORD
+        if (enc <= 12) return ((enc - 1) / 3) % 2 ? 0xa8d672 : 0xff9d2e;
+        if (enc == 13) return 0xe39bb0;
+        return 0;
     case GRIDS_PAGE: // GRIDS: вкл, карта, плотности и хаос, руки, сбивки
         if (enc == 1) return 0xffd66b;
         if (enc <= 3) return 0x8fc4d8;
@@ -456,7 +486,11 @@ int pl_knob_bipolar(int page, int enc, const uint8_t page_raw[16])
         if (synth_kind(page_raw) == K303) {
             return enc == 9 || enc == 14;
         }
+        if (synth_kind(page_raw) == KVA || synth_kind(page_raw) == KEP) {
+            return enc == 8 || enc == 14;
+        }
         return (enc >= 8 && enc <= 11) || enc == 14;
+    case BUS_PG: return enc >= 1 && enc <= 12 && ((enc - 1) % 3) == 1; // панорама V1..V4
     case 9: return enc >= 8 && enc <= 15;
     case PETRI_PG: return enc == 2 || enc == 3 || (enc >= 11 && enc <= 13);
     default: return 0;
@@ -508,6 +542,8 @@ const char *pl_page_summary(int page, const uint8_t page_raw[16], char buf[24])
         snprintf(buf, 24, "%s %s", SCALE[page_raw[6] < N(SCALE) ? page_raw[6] : 0],
                  ROOT[page_raw[7] < N(ROOT) ? page_raw[7] : 0]);
         return buf;
+    case BUS_PG:
+        return "VOICE BUS";
     default:
         if (is_mod_page(page)) { // форма и запуск: SIN FREE, S&H KICK
             snprintf(buf, 24, "%s %s", MOD_SHAPE[page_raw[1] < N(MOD_SHAPE) ? page_raw[1] : 0],

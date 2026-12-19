@@ -173,7 +173,10 @@ TEST(test_reverb_panel_only)
     CHECK(knob(ACID_PAGE_REVERB, 2) == 33);
     CHECK(ev.page == ACID_PAGE_REVERB && ev.enc == 1 && ev.value == 33 && ev.src == ACID_SRC_PANEL && ev.held == 1);
     CHECK(s.page == 8 && l.held[ACID_PAGE_REVERB][1] == 1);
-    CHECK(panel(ACID_PAGE_REVERB, 8, 99) == 0);
+    CHECK(panel(ACID_PAGE_REVERB, 8, 99) == 1);
+    CHECK(knob(ACID_PAGE_REVERB, 8) == 99);
+    CHECK(panel(ACID_PAGE_REVERB, 9, 98) == 1 && knob(ACID_PAGE_REVERB, 9) == 98);
+    CHECK(panel(ACID_PAGE_REVERB, 10, 99) == 0);
     CHECK(acid_link_panel_page(&l, &s, ACID_PAGE_REVERB, &ev) == 0);
     CHECK(s.page == 8 && acid_link_page(&l, &s) == 8);
 }
@@ -427,18 +430,17 @@ TEST(test_mix_page_from_bsp)
     CHECK(ev.enc == 0 && ev.value == PL_PAGE_MIX_SYN1 && acid_link_page(&l, &s) == PL_PAGE_MIX_SYN1);
     CHECK(s.page == 6); // штатная страница синта прежняя
     CHECK(bsp(2, 90) == 1);
-    CHECK(knob(0, 4) == 90); // громкость синта 1: MIX E4
-    CHECK(ev.page == 0 && ev.enc == 3 && ev.value == 90 && ev.bsp_pos == 90 && ev.src == ACID_SRC_BSP);
+    CHECK(knob(ACID_PAGE_BUS, 2) == 90); // громкость V1: шина BUS E2
+    CHECK(ev.page == ACID_PAGE_BUS && ev.enc == 1 && ev.value == 90 && ev.bsp_pos == 90 && ev.src == ACID_SRC_BSP);
     CHECK(bsp(5, 70) == 1);
     CHECK(knob(6, 10) == 70); // TRANS у 303 - E10
-    int was = knob(0, 12);
-    CHECK(bsp(12, 50) == 0); // пустой слот
-    CHECK(knob(0, 12) == was && knob(6, 12) != 50);
-    // V3/V4 MIX: панорама/дилэй идут по активному layer_route (V4 на V1 -> MIX E14).
+    int was = knob(ACID_PAGE_BUS, 16);
+    CHECK(bsp(12, 50) == 0); // пустой слот MIX E12
+    CHECK(knob(ACID_PAGE_BUS, 16) == was && knob(6, 12) != 50);
+    // V4 MIX симметричен V1..V3: панорама идёт на шину BUS V4 PAN.
     acid_synth_set_knob(&s, 11, 1, 0);
-    acid_synth_set_route(&s, 1, ACID_ROUTE_LAYER_S1);
     CHECK(acid_link_panel_page(&l, &s, PL_PAGE_MIX_V4, &ev) == 1);
-    CHECK(bsp(3, 44) == 1 && knob(0, 14) == 44);
+    CHECK(bsp(3, 44) == 1 && knob(ACID_PAGE_BUS, 12) == 44);
     CHECK(acid_link_panel_page(&l, &s, PL_PAGE_MIX_DRUMS, &ev) == 1);
     CHECK(bsp(2, 55) == 1 && knob(0, 6) == 55); // бочка: MIX E6
     bsp(1, 2); // энкодер 1 - снова страница с BSP
@@ -452,12 +454,13 @@ TEST(test_mix_page_from_bsp)
 TEST(test_mix_page_pickup)
 {
     reset();
-    panel(0, 4, 100);
+    panel(ACID_PAGE_BUS, 2, 100);
     acid_link_panel_page(&l, &s, PL_PAGE_MIX_SYN1, &ev);
     CHECK(bsp(2, 20) == 1);
-    CHECK(knob(0, 4) == 100 && ev.held == 1 && ev.page == 0 && ev.enc == 3 && ev.bsp_pos == 20);
+    CHECK(knob(ACID_PAGE_BUS, 2) == 100 && ev.held == 1 && ev.page == ACID_PAGE_BUS && ev.enc == 1 &&
+          ev.bsp_pos == 20);
     bsp(2, 110);
-    CHECK(knob(0, 4) == 110 && ev.held == 0);
+    CHECK(knob(ACID_PAGE_BUS, 2) == 110 && ev.held == 0);
 }
 
 TEST(test_bsp_user_page_still_10)

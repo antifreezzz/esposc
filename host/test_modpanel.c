@@ -51,11 +51,11 @@ TEST(test_value_lists_match_synth)
 {
     static const char *const SHAPE[] = {"SIN", "TRI", "SAW", "RAMP", "SQR", "S&H", "DRIFT", "ENV", "DRAW"};
     static const char *const SYNC[] = {"FREE", "1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BARS", "4 BARS", "8 BARS"};
-    static const char *const TRIG[] = {"FREE", "V1 NOTE", "V2 NOTE", "V1 ACC", "V2 ACC", "KICK", "SNARE",
-                                       "HAT",  "CLAP",    "PERC",    "BEAT",   "BAR",    "4 BARS", "STEP"};
+    static const char *const TRIG[] = {"FREE", "V1 NOTE", "V2 NOTE", "V3 NOTE", "V4 NOTE", "V1 ACC", "V2 ACC", "KICK",
+                                       "SNARE", "HAT",    "CLAP",    "PERC",    "BEAT",   "BAR",    "4 BARS", "STEP"};
     uint8_t raw[16] = {0};
     char buf[12];
-    CHECK(ACID_SHAPES == 9 && ACID_MOD_SYNCS == 9 && ACID_MOD_TRIGS == 14 && ACID_SHAPE_ENV == PL_MOD_SHAPE_ENV);
+    CHECK(ACID_SHAPES == 9 && ACID_MOD_SYNCS == 9 && ACID_MOD_TRIGS == 16 && ACID_SHAPE_ENV == PL_MOD_SHAPE_ENV);
     for (int v = 0; v < ACID_SHAPES; v++) {
         CHECK(!strcmp(pl_value_text(PL_PAGE_MOD1, ACID_MOD_SHAPE, v, raw, buf), SHAPE[v]));
     }
@@ -139,11 +139,8 @@ TEST(test_can_target_matches_synth)
     acid_synth_init(&syn, 48000.0f);
     for (int page = 0; page < ACID_PAGES; page++) {
         int is_syn = page == 6 || page == 7 || page == 10 || page == 11;
-        int max_t = is_syn ? (page >= 10 ? ACID_LAYER_OFF : ACID_TYPES - 1) : 0;
+        int max_t = is_syn ? ACID_TYPE_OFF : 0;
         for (int t = 0; t <= max_t; t++) {
-            if (page >= 10 && t == ACID_TYPE_PETRI) {
-                continue;
-            }
             if (is_syn) {
                 acid_synth_set_knob(&syn, page, 1, t);
             }
@@ -163,14 +160,14 @@ TEST(test_can_target_examples)
     CHECK(!pl_mod_can_target(&m, 0, 0) && !pl_mod_can_target(&m, 0, 16) && !pl_mod_can_target(&m, 0, 15)); // пустой слот
     CHECK(!pl_mod_can_target(&m, 6, 1) && !pl_mod_can_target(&m, 8, 14) && pl_mod_can_target(&m, 8, 15) && !pl_mod_can_target(&m, 12, 12));
     CHECK(!pl_mod_can_target(&m, 9, 2) && !pl_mod_can_target(&m, PL_PAGE_PETRI, 2)); // TONAL, чашка
-    CHECK(!pl_mod_can_target(&m, 14, 2) && !pl_mod_can_target(&m, PL_PAGE_MIX_DRUMS, 2) && !pl_mod_can_target(&m, PL_PAGE_MOD1, 9));
+    CHECK(pl_mod_can_target(&m, PL_PAGE_BUS, 2) && !pl_mod_can_target(&m, PL_PAGE_MIX_DRUMS, 2) && !pl_mod_can_target(&m, PL_PAGE_MOD1, 9));
     CHECK(!pl_mod_can_target(&m, -1, 2) && !pl_mod_can_target(&m, 99, 2));
     // Тип синта меняет, какие ручки плавные: у 303 enc 10 пуст, у Plaits (M ENV) - нет, enc 8 (GLIDE) - не у Plaits.
     m.raw[6][1] = 0;
     CHECK(pl_mod_can_target(&m, 6, 2) && !pl_mod_can_target(&m, 6, 10) && !pl_mod_can_target(&m, 6, 7)); // WAVE - список
     m.raw[6][1] = 1;
     CHECK(pl_mod_can_target(&m, 6, 10) && pl_mod_can_target(&m, 6, 7) && !pl_mod_can_target(&m, 6, 8)); // TRANS - список
-    m.raw[10][1] = PL_LAYER_OFF;
+    m.raw[10][1] = PL_TYPE_OFF;
     CHECK(!pl_mod_can_target(&m, 10, 2));
 }
 

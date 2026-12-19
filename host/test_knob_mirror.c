@@ -74,6 +74,9 @@ static int ignored(int page, int enc, int v)
         return (enc == 2 && v > 4) || (page > 3 && enc >= 15); // у рима и ковбелла 15-16 свободны
     }
     if (page == 8) {
+        if (enc >= 13 && enc <= 15) {
+            return 1; // старые V3/V4 VOL и LYR HALF убраны со страницы FX
+        }
         return (enc == 7 || enc == 10) ? v > 4 : enc == 11 ? v > 2 : 0;
     }
     if (page == 9) {

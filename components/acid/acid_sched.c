@@ -10,17 +10,20 @@ int acid_sched_slot_cost_us(const acid_voice_t *v)
     if (t < 0 || t >= ACID_TYPES) {
         return 0;
     }
+    if (t == ACID_TYPE_POLY_VA || t == ACID_TYPE_POLY_EP) {
+        return 0; // заглушки до 4b/4c: движок молчит
+    }
     int c = t == 0 ? ACID_303_COST_US : t == ACID_TYPE_PETRI ? PETRI_COST_US : t == ACID_TYPE_DRAW ? DRAW_COST_US
                                                                                       : PLAITS_COST_US[t - 1];
     int drv = (t == v->type) ? (v->drv.drive > 0) : (v->knob[t][DRIVE_ENC] != KNOB_NONE && v->knob[t][DRIVE_ENC] > 0);
     return c + (drv ? DRIVE_COST_US : 0);
 }
 
-// Приоритет защиты качества V3/V4: своя дорожка > DUO > слой, при равной роли V3 выше V4.
+// Приоритет защиты качества V3/V4: своя дорожка > DUO > POLY > слой, при равной роли V3 выше V4.
 int acid_sched_layer_prio(const acid_synth_t *s, int k)
 {
-    int r = s->layer_route[k];
-    int role = r == ACID_ROUTE_OWN_TRACK ? 4 : (r == ACID_ROUTE_DUO_S1 || r == ACID_ROUTE_DUO_S2) ? 2 : 0;
+    int m = s->route[ACID_SLOTS + k].mode;
+    int role = m == ACID_ROUTE_OWN ? 4 : m == ACID_ROUTE_DUO ? 2 : m == ACID_ROUTE_POLY ? 1 : 0;
     return role + (k == 0 ? 1 : 0);
 }
 

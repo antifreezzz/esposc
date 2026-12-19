@@ -29,7 +29,7 @@ static inline float acid_voice_slot_sr(const acid_synth_t *s, const acid_voice_t
 // Слой звучит: тип не OFF, идёт уход в OFF или ждёт смены типа.
 static inline int acid_voice_layer_on(const acid_voice_t *lv)
 {
-    return lv->type != ACID_LAYER_OFF || lv->fade != 0 || lv->switch_pending != 0;
+    return lv->type != ACID_TYPE_OFF || lv->fade != 0 || lv->switch_pending != 0;
 }
 
 // Высота ноты с учетом строя и тональности (только на событиях, не в рендере).

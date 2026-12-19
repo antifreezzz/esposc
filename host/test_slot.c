@@ -67,10 +67,16 @@ TEST(test_slot_type_is_screen_value)
     CHECK(s.voice[0].type == 3);
     type(24);
     CHECK(s.voice[0].type == 24);
-    type(27); // вне списка (25 - PETRI, 26 - DRAW, 27 - «выкл» только у слоя): игнор
-    CHECK(s.voice[0].type == 24);
+    type(ACID_TYPE_POLY_VA);
+    CHECK(s.voice[0].type == ACID_TYPE_POLY_VA); // заглушка POLY VA допустима
+    type(ACID_TYPE_POLY_EP);
+    CHECK(s.voice[0].type == ACID_TYPE_POLY_EP);
+    type(ACID_TYPE_OFF);
+    CHECK(s.voice[0].type == ACID_TYPE_OFF); // OFF доступен и на V1
+    type(ACID_TYPE_OFF + 1); // вне списка 0..29: игнор
+    CHECK(s.voice[0].type == ACID_TYPE_OFF);
     type(127);
-    CHECK(s.voice[0].type == 24);
+    CHECK(s.voice[0].type == ACID_TYPE_OFF);
     type(0);
     CHECK(s.voice[0].type == 0);
 }
@@ -429,7 +435,7 @@ TEST(test_slot_save_flag)
     acid_synth_set_knob(&s, 8, 3, 50); // панель, сцена
     CHECK(acid_synth_take_save(&s) == 1);
     page(6);
-    cc(2, 27); // тип вне списка: ничего не поменялось
+    cc(2, ACID_TYPE_OFF + 1); // тип вне списка: ничего не поменялось
     CHECK(acid_synth_take_save(&s) == 0);
 }
 
@@ -492,6 +498,16 @@ TEST(test_blob_old_magic_rejected)
     memcpy(blob, old, sizeof old);
     acid_synth_init(&b, SR);
     CHECK(acid_synth_import(&b, blob, sizeof blob) == 0);
+    // Старые размеры и магии v1..v12 отвергаются чисто.
+    for (int ver = 1; ver <= 12; ver++) {
+        static uint8_t oldbuf[ACID_SYNTH_BLOB];
+        memset(oldbuf, 0, sizeof oldbuf);
+        memcpy(oldbuf, "AS5", 3);
+        oldbuf[3] = (uint8_t)ver;
+        acid_synth_init(&b, SR);
+        CHECK(acid_synth_import(&b, oldbuf, sizeof oldbuf) == 0);
+        CHECK(acid_synth_import(&b, oldbuf, ACID_SYNTH_BLOB - 16 * ACID_KNOBS) == 0);
+    }
 }
 
 TEST(test_slot_import_applies_type)
@@ -509,7 +525,7 @@ TEST(test_slot_import_applies_type)
 }
 
 // Страницы без своих knob[] синтов (микс, ударка, тарелки, перкуссия, эффекты, Grids, чашка) - тоже в blob.
-static const int PAGES_V5[] = {0, 1, 2, 3, 4, 5, 8, ACID_PAGE_GRIDS, ACID_PAGE_PETRI};
+static const int PAGES_V5[] = {0, 1, 2, 3, 4, 5, 8, ACID_PAGE_GRIDS, ACID_PAGE_PETRI, ACID_PAGE_BUS};
 #define NPAGES_V5 ((int)(sizeof PAGES_V5 / sizeof PAGES_V5[0]))
 
 // Исполнительские ручки (статтер, фриз чашки, сбивка Grids сейчас) после перезагрузки не включаются сами.
@@ -534,9 +550,12 @@ TEST(test_blob_v5_all_pages_roundtrip)
     acid_synth_set_knob(&s, ACID_PAGE_GRIDS, DRM_X, 99);
     acid_synth_set_knob(&s, ACID_PAGE_GRIDS, DRM_ROLL, 55);
     acid_synth_set_knob(&s, ACID_PAGE_PETRI, 2, 30);
+    acid_synth_set_knob(&s, ACID_PAGE_BUS, 1, 100); // V1 GAIN
+    acid_synth_set_knob(&s, ACID_PAGE_BUS, 2, 40);  // V1 PAN
+    acid_synth_set_knob(&s, ACID_PAGE_BUS, 3, 77);  // V1 DLY
     static uint8_t blob[ACID_SYNTH_BLOB];
     CHECK(acid_synth_export(&s, blob, sizeof blob) == ACID_SYNTH_BLOB);
-    CHECK(blob[3] == 12);
+    CHECK(blob[3] == 13);
 
     acid_synth_init(&b, SR);
     acid_synth_notes_off(&b);
@@ -555,8 +574,11 @@ TEST(test_blob_v5_all_pages_roundtrip)
     CHECK(acid_synth_knob(&b, 0, 1) == 10);
     CHECK_NEAR(b.master, s.master, 1e-6f);
     CHECK_NEAR(b.kick_tune, s.kick_tune, 1e-6f);
-    CHECK_NEAR(b.send1, s.send1, 1e-6f);
-    CHECK_NEAR(b.pan_l[ACID_PAN_SYNTH1], s.pan_l[ACID_PAN_SYNTH1], 1e-6f);
+    CHECK_NEAR(b.voice[0].bus.delay_send, s.voice[0].bus.delay_send, 1e-6f);
+    CHECK_NEAR(b.voice[0].bus.reverb_send, s.voice[0].bus.reverb_send, 1e-6f);
+    CHECK_NEAR(b.voice[0].bus.gain, s.voice[0].bus.gain, 1e-6f);
+    CHECK_NEAR(b.voice[0].bus.pan_l, s.voice[0].bus.pan_l, 1e-6f);
+    CHECK_NEAR(b.voice[0].bus.pan_r, s.voice[0].bus.pan_r, 1e-6f);
     CHECK(b.perc.inst[2].model == 2);
     CHECK(b.dl_time == 3);
     CHECK(b.drummer.knob[DRM_ROLL] == 55);
@@ -595,15 +617,20 @@ TEST(test_blob_v4_still_imports)
     acid_synth_set_knob(&s, 0, 1, 10);
     static uint8_t blob[ACID_SYNTH_BLOB];
     acid_synth_export(&s, blob, sizeof blob);
-    blob[3] = 4;
-    size_t v4 = ACID_SYNTH_BLOB_V4; // 26 типов: размер версий 4..11, не текущий
+    for (int ver = 1; ver <= 12; ver++) {
+        blob[3] = (uint8_t)ver;
+        acid_synth_init(&b, SR);
+        acid_synth_notes_off(&b);
+        CHECK(acid_synth_import(&b, blob, sizeof blob) == 0); // v4..v12 отвергаются
+    }
+    blob[3] = 13;
     acid_synth_init(&b, SR);
     acid_synth_notes_off(&b);
-    CHECK(acid_synth_import(&b, blob, v4) == 1);
+    CHECK(acid_synth_import(&b, blob, sizeof blob) == 1);
     CHECK(b.voice[0].type == FM2);
-    static acid_synth_t d;
-    acid_synth_init(&d, SR);
-    CHECK(acid_synth_knob(&b, 0, 1) == acid_synth_knob(&d, 0, 1));
+    acid_synth_set_knob(&b, 0, 1, 90);
+    CHECK(acid_synth_import(&b, blob, sizeof blob - 1) == 0);
+    CHECK(acid_synth_knob(&b, 0, 1) == 90);
 }
 
 TEST(test_engine_registry)
@@ -638,9 +665,21 @@ TEST(test_engine_registry)
     CHECK(e->uses_vfilt == 0);
     CHECK(e->cost_us_48k == DRAW_COST_US);
 
-    CHECK(acid_engine_get(ACID_LAYER_OFF) == NULL);
-    CHECK(acid_engine_get(-1) == NULL);
+    static const int STUB[2] = {ACID_TYPE_POLY_VA, ACID_TYPE_POLY_EP};
+    for (int k = 0; k < 2; k++) {
+        e = acid_engine_get(STUB[k]);
+        CHECK(e != NULL && e->name != NULL && e->is_poly == 1 && e->cost_us_48k == 0);
+        CHECK(e->render != NULL);
+        float out[32];
+        acid_voice_ctl_t ctl = {0};
+        for (int i = 0; i < 32; i++) out[i] = 1.0f;
+        CHECK(e->render(NULL, &ctl, out, 32) == 0);
+        for (int i = 0; i < 32; i++) CHECK(out[i] == 0.0f); // заглушка отдаёт тишину
+    }
+    CHECK(acid_engine_get(ACID_TYPE_OFF) == NULL);
+    CHECK(acid_engine_get(ACID_TYPES) == NULL);
     CHECK(acid_engine_get(ACID_TYPES + 1) == NULL);
+    CHECK(acid_engine_get(-1) == NULL);
     CHECK(acid_engine_get(127) == NULL);
 }
 
@@ -682,46 +721,254 @@ TEST(test_voice_chunk_matches_single_step)
     CHECK(a.voice[0].now == b.voice[0].now);
 }
 
-// Симметричный voice[0..3]: шина каждого голоса заполняется из ручек и обновляется при их повороте.
+// Симметричный voice[0..3]: шина каждого голоса по умолчанию и ручкам страницы BUS, REVERB_KNOBS = 8.
 TEST(test_voice_bus_init_and_sync)
 {
     live();
-    CHECK_NEAR(s.voice[0].bus.gain, s.voice[0].gain, 1e-6f);
-    CHECK_NEAR(s.voice[1].bus.gain, s.voice[1].gain, 1e-6f);
-    CHECK_NEAR(s.voice[2].bus.gain, s.voice[2].gain * s.layer_gain[0], 1e-6f);
-    CHECK_NEAR(s.voice[3].bus.gain, s.voice[3].gain * s.layer_gain[1], 1e-6f);
-    CHECK_NEAR(s.voice[0].bus.pan_l, s.pan_l[ACID_PAN_SYNTH1], 1e-6f);
-    CHECK_NEAR(s.voice[0].bus.pan_r, s.pan_r[ACID_PAN_SYNTH1], 1e-6f);
-    CHECK_NEAR(s.voice[2].bus.pan_l, s.pan_l[ACID_PAN_SYNTH1], 1e-6f);
-    CHECK_NEAR(s.voice[1].bus.pan_l, s.pan_l[ACID_PAN_SYNTH2], 1e-6f);
-    CHECK_NEAR(s.voice[3].bus.pan_l, s.pan_l[ACID_PAN_SYNTH2], 1e-6f);
-    CHECK_NEAR(s.voice[0].bus.delay_send, 0.0f, 1e-6f);
-    CHECK_NEAR(s.voice[1].bus.delay_send, 0.0f, 1e-6f);
-    CHECK_NEAR(s.voice[0].bus.reverb_send, 64.0f / 127.0f, 1e-6f);
+    for (int k = 0; k < ACID_VOICES; k++) {
+        CHECK_NEAR(s.voice[k].bus.gain, 0.9f, 1e-6f);
+        CHECK_NEAR(s.voice[k].bus.gain_s, 0.9f, 1e-6f);
+        CHECK_NEAR(s.voice[k].bus.pan_l, 1.0f, 1e-6f);
+        CHECK_NEAR(s.voice[k].bus.pan_r, 1.0f, 1e-6f);
+        CHECK_NEAR(s.voice[k].bus.delay_send, 0.0f, 1e-6f);
+        CHECK_NEAR(s.voice[k].bus.reverb_send, 64.0f / 127.0f, 1e-6f);
+    }
+    static const int def8[ACID_REVERB_KNOBS] = {64, 64, 64, 64, 64, 64, 50, 127};
+    for (int e = 0; e < ACID_REVERB_KNOBS; e++) {
+        CHECK(acid_synth_knob(&s, ACID_PAGE_REVERB, e + 1) == def8[e]);
+    }
 
-    acid_synth_set_knob(&s, 0, 3, 127); // громкость V1
-    CHECK_NEAR(s.voice[0].gain, 1.35f, 1e-5f);
-    CHECK_NEAR(s.voice[0].bus.gain, 1.35f, 1e-5f);
-    CHECK_NEAR(s.voice[2].bus.gain, 1.35f * s.layer_gain[0], 1e-5f);
-    acid_synth_set_knob(&s, 8, 12, 64); // громкость V3 (FX 13)
-    CHECK_NEAR(s.layer_gain[0], 64.0f / 127.0f, 1e-6f);
-    CHECK_NEAR(s.voice[2].bus.gain, s.voice[2].gain * s.layer_gain[0], 1e-6f);
+    // Ручки BUS: 4 голоса x (GAIN, PAN, DLY) пишут в voice[k].bus.
+    for (int k = 0; k < ACID_VOICES; k++) {
+        acid_synth_set_knob(&s, ACID_PAGE_BUS, 1 + 3 * k, (uint8_t)(100 + 5 * k));
+        acid_synth_set_knob(&s, ACID_PAGE_BUS, 2 + 3 * k, 0);
+        acid_synth_set_knob(&s, ACID_PAGE_BUS, 3 + 3 * k, 127);
+        float want_gain = (float)(100 + 5 * k) / 127.0f * 1.5f * 0.9f;
+        CHECK_NEAR(s.voice[k].bus.gain, want_gain, 1e-5f);
+        CHECK_NEAR(s.voice[k].bus.gain_s, want_gain, 1e-5f);
+        CHECK_NEAR(s.voice[k].bus.pan_l, 1.0f, 1e-6f);
+        CHECK_NEAR(s.voice[k].bus.pan_r, 0.0f, 1e-6f);
+        CHECK_NEAR(s.voice[k].bus.pan_l_s, 1.0f, 1e-6f);
+        CHECK_NEAR(s.voice[k].bus.pan_r_s, 0.0f, 1e-6f);
+        CHECK_NEAR(s.voice[k].bus.delay_send, 1.0f, 1e-6f);
+        CHECK_NEAR(s.voice[k].bus.delay_s, 1.0f, 1e-6f);
+    }
+    // Голоса независимы: нулевая громкость V1 не трогает V2..V4.
+    acid_synth_set_knob(&s, ACID_PAGE_BUS, 1, 0);
+    CHECK_NEAR(s.voice[0].bus.gain, 0.0f, 1e-6f);
+    CHECK_NEAR(s.voice[1].bus.gain, 105.0f / 127.0f * 1.5f * 0.9f, 1e-5f);
+    CHECK_NEAR(s.voice[2].bus.gain, 110.0f / 127.0f * 1.5f * 0.9f, 1e-5f);
+    CHECK_NEAR(s.voice[3].bus.gain, 115.0f / 127.0f * 1.5f * 0.9f, 1e-5f);
+    // Старые ручки FX V3/V4 VOL и LYR HALF больше не меняют шины.
+    float g2 = s.voice[2].bus.gain;
+    s.auto_half[0] = 0;
+    acid_synth_set_knob(&s, 8, 12, 0);
+    acid_synth_set_knob(&s, 8, 13, 0);
+    acid_synth_set_knob(&s, 8, 14, 127);
+    CHECK_NEAR(s.voice[2].bus.gain, g2, 1e-6f);
 
-    acid_synth_set_knob(&s, 0, 13, 0); // панорама V1 влево
-    CHECK_NEAR(s.voice[0].bus.pan_l, s.pan_l[ACID_PAN_SYNTH1], 1e-6f);
-    CHECK_NEAR(s.voice[2].bus.pan_l, s.pan_l[ACID_PAN_SYNTH1], 1e-6f);
-    acid_synth_set_knob(&s, 0, 14, 127); // панорама V2 вправо
-    CHECK_NEAR(s.voice[1].bus.pan_l, s.pan_l[ACID_PAN_SYNTH2], 1e-6f);
-    CHECK_NEAR(s.voice[3].bus.pan_l, s.pan_l[ACID_PAN_SYNTH2], 1e-6f);
+    // REVERB_KNOBS = 8: отдельные посылы V1..V4, следом ударка, DECAY, DAMP, WIDTH.
+    static const uint8_t rv[4] = {0, 32, 64, 127};
+    for (int k = 0; k < 4; k++) {
+        acid_synth_set_knob(&s, ACID_PAGE_REVERB, k + 1, rv[k]);
+        CHECK_NEAR(s.voice[k].bus.reverb_send, rv[k] / 127.0f, 1e-6f);
+        CHECK_NEAR(s.voice[k].bus.reverb_s, rv[k] / 127.0f, 1e-6f);
+        CHECK(acid_synth_knob(&s, ACID_PAGE_REVERB, k + 1) == rv[k]);
+    }
+    acid_synth_set_knob(&s, ACID_PAGE_REVERB, 5, 100);
+    acid_synth_set_knob(&s, ACID_PAGE_REVERB, 6, 70);
+    acid_synth_set_knob(&s, ACID_PAGE_REVERB, 7, 80);
+    acid_synth_set_knob(&s, ACID_PAGE_REVERB, 8, 40);
+    CHECK_NEAR(s.rv_send_drums, 100.0f / 127.0f, 1e-6f);
+    CHECK(acid_synth_knob(&s, ACID_PAGE_REVERB, 6) == 70 && acid_synth_knob(&s, ACID_PAGE_REVERB, 7) == 80 &&
+          acid_synth_knob(&s, ACID_PAGE_REVERB, 8) == 40);
+    acid_synth_set_knob(&s, ACID_PAGE_REVERB, 9, 99); // за пределами 8 ручек игнор
+    CHECK(acid_synth_knob(&s, ACID_PAGE_REVERB, 9) == 0);
+}
 
-    acid_synth_set_knob(&s, 8, 3, 127); // посыл дилэя V1
-    CHECK_NEAR(s.voice[0].bus.delay_send, 1.0f, 1e-6f);
-    CHECK_NEAR(s.voice[2].bus.delay_send, 1.0f, 1e-6f);
-    CHECK_NEAR(s.voice[1].bus.delay_send, 0.0f, 1e-6f);
-    acid_synth_set_knob(&s, ACID_PAGE_REVERB, 2, 127); // посыл реверба V2
-    CHECK_NEAR(s.voice[1].bus.reverb_send, 1.0f, 1e-6f);
-    CHECK_NEAR(s.voice[3].bus.reverb_send, 1.0f, 1e-6f);
-    CHECK_NEAR(s.voice[0].bus.reverb_send, 64.0f / 127.0f, 1e-6f);
+// Ручки MIX/FX и BUS правят одни поля шин voice[0..1].bus: парные ячейки raw идут вместе.
+TEST(test_mix_fx_bus_raw_sync)
+{
+    live();
+    // MIX -> BUS: громкость V1/V2 (enc 3/4), панорама V1/V2 (enc 13/14).
+    acid_synth_set_knob(&s, 0, 3, 100);
+    acid_synth_set_knob(&s, 0, 4, 90);
+    acid_synth_set_knob(&s, 0, 13, 40);
+    acid_synth_set_knob(&s, 0, 14, 50);
+    CHECK(acid_synth_knob(&s, ACID_PAGE_BUS, 1) == 100);
+    CHECK(acid_synth_knob(&s, ACID_PAGE_BUS, 4) == 90);
+    CHECK(acid_synth_knob(&s, ACID_PAGE_BUS, 2) == 40);
+    CHECK(acid_synth_knob(&s, ACID_PAGE_BUS, 5) == 50);
+    CHECK_NEAR(s.voice[0].bus.gain, 100.0f / 127.0f * 1.5f * 0.9f, 1e-5f);
+    // FX -> BUS: посыл дилэя V1/V2 (enc 3/4).
+    acid_synth_set_knob(&s, 8, 3, 70);
+    acid_synth_set_knob(&s, 8, 4, 80);
+    CHECK(acid_synth_knob(&s, ACID_PAGE_BUS, 3) == 70);
+    CHECK(acid_synth_knob(&s, ACID_PAGE_BUS, 6) == 80);
+    CHECK_NEAR(s.voice[0].bus.delay_send, 70.0f / 127.0f, 1e-6f);
+    // BUS -> MIX/FX обратно.
+    acid_synth_set_knob(&s, ACID_PAGE_BUS, 1, 30);
+    acid_synth_set_knob(&s, ACID_PAGE_BUS, 4, 35);
+    acid_synth_set_knob(&s, ACID_PAGE_BUS, 2, 20);
+    acid_synth_set_knob(&s, ACID_PAGE_BUS, 5, 25);
+    acid_synth_set_knob(&s, ACID_PAGE_BUS, 3, 10);
+    acid_synth_set_knob(&s, ACID_PAGE_BUS, 6, 15);
+    CHECK(acid_synth_knob(&s, 0, 3) == 30 && acid_synth_knob(&s, 0, 4) == 35);
+    CHECK(acid_synth_knob(&s, 0, 13) == 20 && acid_synth_knob(&s, 0, 14) == 25);
+    CHECK(acid_synth_knob(&s, 8, 3) == 10 && acid_synth_knob(&s, 8, 4) == 15);
+    CHECK_NEAR(s.voice[0].bus.gain, 30.0f / 127.0f * 1.5f * 0.9f, 1e-5f);
+    CHECK_NEAR(s.voice[1].bus.delay_send, 15.0f / 127.0f, 1e-6f);
+
+    // Оверлей модулятора не портит сохранённую пару: база остаётся в обоих raw.
+    CHECK(acid_synth_mod_apply(&s, 0, 3, 120));
+    CHECK(s.mod_base[0][3] == 30);
+    CHECK(s.raw[0][3] == 120);
+    CHECK(s.raw[ACID_PAGE_BUS][1] == 30);
+    acid_synth_mod_release(&s, 0, 3);
+    CHECK(s.raw[0][3] == 30 && s.raw[ACID_PAGE_BUS][1] == 30);
+    CHECK(acid_synth_mod_apply(&s, ACID_PAGE_BUS, 3, 110));
+    CHECK(s.mod_base[ACID_PAGE_BUS][3] == 10);
+    CHECK(s.raw[ACID_PAGE_BUS][3] == 110);
+    CHECK(s.raw[8][3] == 10);
+    acid_synth_mod_release(&s, ACID_PAGE_BUS, 3);
+    CHECK(s.raw[ACID_PAGE_BUS][3] == 10 && s.raw[8][3] == 10);
+
+    // Экспорт/импорт сохраняет правки с MIX, FX и BUS и парные ячейки один в один.
+    static acid_synth_t b;
+    static uint8_t blob[ACID_SYNTH_BLOB];
+    live();
+    acid_synth_set_knob(&s, 0, 3, 111);
+    acid_synth_set_knob(&s, 8, 4, 66);
+    acid_synth_set_knob(&s, ACID_PAGE_BUS, 1, 44); // BUS поверх MIX
+    acid_synth_set_knob(&s, ACID_PAGE_BUS, 2, 33);
+    acid_synth_set_knob(&s, ACID_PAGE_BUS, 6, 55); // BUS поверх FX
+    acid_synth_set_knob(&s, 0, 14, 22);            // MIX поверх BUS
+    acid_synth_set_knob(&s, 8, 3, 77);
+    acid_synth_set_knob(&s, ACID_PAGE_BUS, 4, 88);
+    CHECK(acid_synth_knob(&s, 0, 3) == 44 && acid_synth_knob(&s, ACID_PAGE_BUS, 1) == 44);
+    CHECK(acid_synth_knob(&s, 0, 4) == 88 && acid_synth_knob(&s, ACID_PAGE_BUS, 4) == 88);
+    CHECK(acid_synth_knob(&s, 0, 13) == 33 && acid_synth_knob(&s, ACID_PAGE_BUS, 2) == 33);
+    CHECK(acid_synth_knob(&s, 0, 14) == 22 && acid_synth_knob(&s, ACID_PAGE_BUS, 5) == 22);
+    CHECK(acid_synth_knob(&s, 8, 3) == 77 && acid_synth_knob(&s, ACID_PAGE_BUS, 3) == 77);
+    CHECK(acid_synth_knob(&s, 8, 4) == 55 && acid_synth_knob(&s, ACID_PAGE_BUS, 6) == 55);
+    CHECK(acid_synth_export(&s, blob, sizeof blob) == ACID_SYNTH_BLOB);
+    acid_synth_init(&b, SR);
+    acid_synth_notes_off(&b);
+    CHECK(acid_synth_import(&b, blob, sizeof blob) == 1);
+    static const int pair[6][4] = {
+        {0, 3, ACID_PAGE_BUS, 1}, {0, 4, ACID_PAGE_BUS, 4},   {0, 13, ACID_PAGE_BUS, 2},
+        {0, 14, ACID_PAGE_BUS, 5}, {8, 3, ACID_PAGE_BUS, 3},  {8, 4, ACID_PAGE_BUS, 6},
+    };
+    for (int i = 0; i < 6; i++) {
+        int v = acid_synth_knob(&s, pair[i][0], pair[i][1]);
+        CHECK(acid_synth_knob(&s, pair[i][2], pair[i][3]) == v);
+        CHECK(acid_synth_knob(&b, pair[i][0], pair[i][1]) == v);
+        CHECK(acid_synth_knob(&b, pair[i][2], pair[i][3]) == v);
+    }
+    CHECK_NEAR(b.voice[0].bus.gain, s.voice[0].bus.gain, 1e-6f);
+    CHECK_NEAR(b.voice[0].bus.pan_l, s.voice[0].bus.pan_l, 1e-6f);
+    CHECK_NEAR(b.voice[0].bus.pan_r, s.voice[0].bus.pan_r, 1e-6f);
+    CHECK_NEAR(b.voice[0].bus.delay_send, s.voice[0].bus.delay_send, 1e-6f);
+    CHECK_NEAR(b.voice[1].bus.gain, s.voice[1].bus.gain, 1e-6f);
+    CHECK_NEAR(b.voice[1].bus.pan_l, s.voice[1].bus.pan_l, 1e-6f);
+    CHECK_NEAR(b.voice[1].bus.delay_send, s.voice[1].bus.delay_send, 1e-6f);
+}
+
+// BUS-ручки реально слышны в миксе: громкость глушит голос, панорама уводит в канал (V1..V4).
+TEST(test_bus_audio_mix)
+{
+    static float l[4800], r[4800];
+    for (int v = 0; v < 4; v++) {
+        int sp = v < 2 ? 6 + v : ACID_PAGE_LAYER1 + v - 2;
+        int ch = v == 0 ? BASS : v == 1 ? SEQ2 : 4 + v; // каналы 5..8
+        live();
+        for (int k = 0; k < 4; k++) {
+            int p = k < 2 ? 6 + k : ACID_PAGE_LAYER1 + k - 2;
+            acid_synth_set_knob(&s, p, 1, 0);
+            acid_synth_set_route(&s, k, ACID_ROUTE_OWN, k);
+        }
+        acid_synth_set_knob(&s, sp, 2, 100);
+        acid_synth_set_knob(&s, ACID_PAGE_BUS, 1 + 3 * v, 0); // Vk GAIN = 0 (снимок при clock_now 0)
+        rms(960); // уход старых типов и приход 303
+        CHECK(s.voice[v].type == 0);
+        CHECK_NEAR(s.voice[v].bus.gain_s, 0.0f, 1e-6f);
+        on((uint8_t)ch, 45, 120);
+        acid_synth_render_lr(&s, l, r, 4800);
+        double e = 0.0;
+        for (int i = 0; i < 4800; i++) e += (double)l[i] * l[i] + (double)r[i] * r[i];
+        CHECK(e < 1e-9);
+
+        live();
+        for (int k = 0; k < 4; k++) {
+            int p = k < 2 ? 6 + k : ACID_PAGE_LAYER1 + k - 2;
+            acid_synth_set_knob(&s, p, 1, 0);
+            acid_synth_set_route(&s, k, ACID_ROUTE_OWN, k);
+        }
+        acid_synth_set_knob(&s, sp, 2, 100);
+        acid_synth_set_knob(&s, ACID_PAGE_BUS, 2 + 3 * v, 0); // Vk PAN влево
+        rms(960);
+        CHECK_NEAR(s.voice[v].bus.pan_r_s, 0.0f, 1e-6f);
+        on((uint8_t)ch, 45, 120);
+        acid_synth_render_lr(&s, l, r, 4800);
+        double el = 0.0, er = 0.0;
+        for (int i = 0; i < 4800; i++) {
+            el += (double)l[i] * l[i];
+            er += (double)r[i] * r[i];
+        }
+        CHECK(el > 0.01 && er < 1e-9);
+
+        live();
+        for (int k = 0; k < 4; k++) {
+            int p = k < 2 ? 6 + k : ACID_PAGE_LAYER1 + k - 2;
+            acid_synth_set_knob(&s, p, 1, 0);
+            acid_synth_set_route(&s, k, ACID_ROUTE_OWN, k);
+        }
+        acid_synth_set_knob(&s, sp, 2, 100);
+        acid_synth_set_knob(&s, ACID_PAGE_BUS, 2 + 3 * v, 127); // Vk PAN вправо
+        rms(960);
+        CHECK_NEAR(s.voice[v].bus.pan_l_s, 0.0f, 1e-6f);
+        on((uint8_t)ch, 45, 120);
+        acid_synth_render_lr(&s, l, r, 4800);
+        el = er = 0.0;
+        for (int i = 0; i < 4800; i++) {
+            el += (double)l[i] * l[i];
+            er += (double)r[i] * r[i];
+        }
+        CHECK(er > 0.01 && el < 1e-9);
+    }
+}
+
+// OFF (29) доступен на всех V1..V4 и молчит; POLY VA/EP - заглушки, отдают тишину без мусора.
+TEST(test_off_and_poly_stubs_silent)
+{
+    static float l[4800], r[4800];
+    for (int v = 0; v < 4; v++) {
+        int page = v < 2 ? 6 + v : ACID_PAGE_LAYER1 + v - 2;
+        live();
+        acid_synth_set_knob(&s, page, 1, ACID_TYPE_OFF);
+        rms(960);
+        CHECK(s.voice[v].type == ACID_TYPE_OFF);
+        on((uint8_t)(v == 0 ? BASS : v == 1 ? SEQ2 : 4 + v), 45, 120); // каналы 5..8
+        acid_synth_render_lr(&s, l, r, 4800);
+        double e = 0.0;
+        for (int i = 0; i < 4800; i++) e += (double)l[i] * l[i] + (double)r[i] * r[i];
+        CHECK(e == 0.0);
+    }
+    for (int t = 0; t < 2; t++) {
+        live();
+        int type = t ? ACID_TYPE_POLY_EP : ACID_TYPE_POLY_VA;
+        acid_synth_set_knob(&s, 6, 1, type);
+        rms(960);
+        CHECK(s.voice[0].type == type);
+        on(BASS, 45, 120);
+        acid_synth_render_lr(&s, l, r, 4800);
+        double e = 0.0;
+        for (int i = 0; i < 4800; i++) {
+            CHECK(isfinite(l[i]) && isfinite(r[i]));
+            e += (double)l[i] * l[i] + (double)r[i] * r[i];
+        }
+        CHECK(e == 0.0); // заглушка движка молчит
+    }
 }
 
 // Симметрия голосов: V3 и V4 (voice[2] и voice[3]) играют как самостоятельные 303 на своих дорожках.
@@ -730,8 +977,8 @@ TEST(test_voice_symmetric_render)
     live();
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1, 1, 0);
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1 + 1, 1, 0);
-    acid_synth_set_route(&s, 0, ACID_ROUTE_OWN_TRACK);
-    acid_synth_set_route(&s, 1, ACID_ROUTE_OWN_TRACK);
+    acid_synth_set_route(&s, 2, ACID_ROUTE_OWN, 2);
+    acid_synth_set_route(&s, 3, ACID_ROUTE_OWN, 3);
     rms(960);
     CHECK(s.voice[2].type == 0 && s.voice[3].type == 0);
     on(6, 45, 100); // V3
@@ -893,6 +1140,9 @@ int main(void)
     RUN(test_engine_registry);
     RUN(test_voice_chunk_matches_single_step);
     RUN(test_voice_bus_init_and_sync);
+    RUN(test_mix_fx_bus_raw_sync);
+    RUN(test_bus_audio_mix);
+    RUN(test_off_and_poly_stubs_silent);
     RUN(test_voice_symmetric_render);
     RUN(test_voice_triple_sleep_filter_tail);
     RUN(test_voice_triple_sleep_drive_tail);

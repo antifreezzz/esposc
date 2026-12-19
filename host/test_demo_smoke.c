@@ -17,8 +17,8 @@ typedef struct {
     int wave[2], models[ACID_TYPES], drum[128], hat_knob, pump, djf[3], drive, pan;
     int howl_303, drive_plaits, whistle; // перегруз синта с воем на 303, на Plaits, свист резонанса 303
     int motion[3], times[5], sends, crush, stutter[5], tonal_step, scale_chrom, scale_mode, cym_knob, perc_models[ACID_PERC_MODELS], perc_knob;
-    int layer[2], layer_vol; // слои синтов звучали, их громкость крутили
-    int layer_half;          // слой звучал на половинной частоте
+    int layer[2], layer_vol; // слои синтов звучали, их громкость крутили (шина BUS)
+    int bus_dly;             // посыл дилэя голоса V1/V2 был ненулевым
     int reverb;              // реверб был включён и считался
     int grids, grids_fill, grids_ride; // автобарабаны играли, у них была сбивка, рука времени на райде
     int grids_bank, grids_swing;       // играл рисунок из банка классики, играли со свингом
@@ -99,9 +99,8 @@ static void play_cycle(seen_t *z, int c)
         }
         for (int k = 0; k < 2; k++) {
             const acid_voice_t *lv = &s.voice[ACID_SLOTS + k];
-            z->layer[k] |= lv->type != ACID_LAYER_OFF && lv->nheld > 0;
-            z->layer_vol |= s.layer_gain[k] != 100.0f / 127.0f;
-            z->layer_half |= s.layer_half && lv->half && lv->nheld > 0;
+            z->layer[k] |= lv->type != ACID_TYPE_OFF && lv->nheld > 0;
+            z->layer_vol |= lv->bus.gain != 0.9f;
         }
         z->reverb |= s.rv_wet > 0.0f && acid_reverb_active(&s.reverb);
         z->hat_knob |= s.hat_tone != ACID_HAT_HZ;
@@ -131,7 +130,9 @@ static void play_cycle(seen_t *z, int c)
             z->motion[s.delay.motion] = 1;
             z->times[s.delay.time_knob] = 1;
         }
-        z->sends |= (s.send1 > 0.0f) | (s.send2 > 0.0f) << 1 | (s.send_drums > 0.0f) << 2;
+        z->sends |= (s.voice[0].bus.delay_send > 0.0f) | (s.voice[1].bus.delay_send > 0.0f) << 1 |
+                    (s.send_drums > 0.0f) << 2;
+        z->bus_dly |= s.voice[0].bus.delay_send > 0.0f && s.voice[1].bus.delay_send > 0.0f;
         z->crush |= acid_crush_active(&s.crush);
         z->stutter[s.stutter.knob] = 1;
         if (acid_tonal_active(&s.tonal)) {
@@ -192,7 +193,7 @@ static void coverage(const acid_demo_song_t *song)
         CHECK(count(z.stutter, 5, 1) >= 2);
         CHECK(z.tonal_step && z.scale_chrom && z.scale_mode);
         CHECK(z.layer[0] && z.layer[1] && z.layer_vol);
-        CHECK(z.layer_half);
+        CHECK(z.bus_dly);
         CHECK(z.reverb);
         CHECK(z.grids && z.grids_fill);
         CHECK(z.grids_bank && z.grids_swing);

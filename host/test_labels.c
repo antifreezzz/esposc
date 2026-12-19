@@ -14,11 +14,12 @@ static int empty(int page, int enc, int type)
     case 4:
     case 5: return enc >= 14;
     case 6:
-    case 7: return type == 0 && enc >= 10 && enc <= 12;
+    case 7: return type == PL_TYPE_OFF ? enc >= 2 : type == 0 && enc >= 10 && enc <= 12;
     case 10:
-    case 11: return type == 27 ? enc >= 2 : type == 0 && enc >= 10 && enc <= 12; // слой: как синт, OFF (27) - пусто
-    case 8: return enc == 14; // FX: LYR HALF убран с экрана (Auto-Eco под капотом)
+    case 11: return type == PL_TYPE_OFF ? enc >= 2 : type == 0 && enc >= 10 && enc <= 12; // все голоса симметричны
+    case 8: return enc >= 12 && enc <= 14; // FX: V3/V4 VOL и LYR HALF убраны, 16 REVERB
     case 12: return 0; // Grids: 13 PATTERN, 14 SWING, 15 ROLL
+    case 14: return enc >= 14; // BUS: 12 шин, 13 CHORD, 14-15 резерв
     default: return 0;
     }
 }
@@ -28,7 +29,7 @@ TEST(test_labels_cover_synth)
     uint8_t raw[16] = {0};
     for (int page = 0; page < PL_PAGES; page++) {
         CHECK(pl_page_name(page) != NULL);
-        int variants = (page == 6 || page == 7) ? 27 : (page == 10 || page == 11) ? 28 : (page >= 3 && page <= 5) ? 5 : 1;
+        int variants = (page == 6 || page == 7 || page == 10 || page == 11) ? 30 : (page >= 3 && page <= 5) ? 5 : 1;
         for (int t = 0; t < variants; t++) {
             raw[1] = (uint8_t)t;
             CHECK(pl_knob_label(page, 0, raw) == NULL); // энкодер 1 - страница, на круге его нет
@@ -68,9 +69,9 @@ TEST(test_ranges)
     range(9, 6, 0, 0, 7);   // лад
     range(9, 7, 0, 0, 11);  // тоника
     range(9, 8, 0, 52, 76); // шаг 1
-    range(6, 1, 0, 0, 26);  // тип синта (25 - PETRI, 26 - DRAW, 27 - «выкл» только у слоя)
-    range(10, 1, 0, 0, 27); // тип слоя: без PETRI, с «выкл»
-    range(10, 1, 27, 0, 27);
+    range(6, 1, 0, 0, 29);  // тип синта: 0..29, включая POLY VA/EP и OFF
+    range(10, 1, 0, 0, 29); // тип слоя: тот же список
+    range(6, 1, 29, 0, 29);
     range(6, 7, 0, 0, 1);   // wave 303
     range(6, 9, 0, 52, 76); // transpose 303
     range(7, 8, 11, 52, 76); // transpose Plaits
@@ -149,8 +150,11 @@ TEST(test_label_follows_model)
     CHECK(strcmp(pl_value_text(9, 4, 2, raw, buf), "V2") == 0);
     CHECK(strcmp(pl_value_text(PL_PAGE_MOD1, 4, 1, raw, buf), "V1 NOTE") == 0);
     CHECK(strcmp(pl_value_text(PL_PAGE_MOD1, 4, 2, raw, buf), "V2 NOTE") == 0);
-    CHECK(strcmp(pl_value_text(PL_PAGE_MOD1, 4, 3, raw, buf), "V1 ACC") == 0);
-    CHECK(strcmp(pl_value_text(PL_PAGE_MOD1, 4, 4, raw, buf), "V2 ACC") == 0);
+    CHECK(strcmp(pl_value_text(PL_PAGE_MOD1, 4, 3, raw, buf), "V3 NOTE") == 0);
+    CHECK(strcmp(pl_value_text(PL_PAGE_MOD1, 4, 4, raw, buf), "V4 NOTE") == 0);
+    CHECK(strcmp(pl_value_text(PL_PAGE_MOD1, 4, 5, raw, buf), "V1 ACC") == 0);
+    CHECK(strcmp(pl_value_text(PL_PAGE_MOD1, 4, 6, raw, buf), "V2 ACC") == 0);
+    CHECK(strcmp(pl_value_text(PL_PAGE_MOD1, 4, 15, raw, buf), "STEP") == 0);
 }
 
 TEST(test_labels_depend)
@@ -167,7 +171,7 @@ TEST(test_colors)
     uint8_t raw[16] = {0};
     for (int p = 0; p < 10; p++) {
         CHECK(pl_page_color(p) != 0);
-        int variants = (p == 6 || p == 7) ? 26 : (p >= 3 && p <= 5) ? 5 : 1;
+        int variants = (p == 6 || p == 7) ? 30 : (p >= 3 && p <= 5) ? 5 : 1;
         for (int t = 0; t < variants; t++) {
             raw[1] = (uint8_t)t;
             CHECK(pl_knob_color(p, 0, raw) == 0);
@@ -266,19 +270,24 @@ TEST(test_layer_labels)
     CHECK(strcmp(pl_knob_label(10, 2, raw), "CUTOFF") == 0);
     raw[1] = 21;
     CHECK(strcmp(pl_knob_label(11, 2, raw), "HARMONICS") == 0);
-    raw[1] = 27;
+    raw[1] = PL_TYPE_POLY_VA;
     CHECK(strcmp(pl_knob_label(10, 1, raw), "TYPE") == 0);
-    CHECK(pl_knob_label(10, 2, raw) == NULL);
+    CHECK(strcmp(pl_knob_label(10, 2, raw), "WAVE") == 0);
+    CHECK(strcmp(pl_knob_label(10, 7, raw), "F DEC") == 0 && strcmp(pl_knob_label(10, 8, raw), "TRANS") == 0);
+    raw[1] = PL_TYPE_POLY_EP;
+    CHECK(strcmp(pl_knob_label(11, 2, raw), "CHAR") == 0 && strcmp(pl_knob_label(11, 8, raw), "TRANS") == 0);
+    raw[1] = PL_TYPE_OFF;
+    CHECK(pl_knob_label(10, 2, raw) == NULL && pl_knob_label(6, 2, raw) == NULL);
     char buf[12];
-    CHECK(strcmp(pl_value_text(10, 1, 27, raw, buf), "OFF") == 0);
-    CHECK(strcmp(pl_value_text(6, 1, 27, raw, buf), "OFF") != 0); // у синта OFF нет
+    CHECK(strcmp(pl_value_text(10, 1, PL_TYPE_OFF, raw, buf), "OFF") == 0);
+    CHECK(strcmp(pl_value_text(6, 1, PL_TYPE_OFF, raw, buf), "OFF") == 0);
+    raw[1] = 0;
     int lo, hi;
     pl_knob_range(10, 1, raw, &lo, &hi);
-    CHECK(lo == 0 && hi == 27);
+    CHECK(lo == 0 && hi == 29);
     pl_knob_range(6, 1, raw, &lo, &hi);
-    CHECK(lo == 0 && hi == 26);
-    CHECK(pl_knob_skip(10, 1, raw) == 25 && pl_knob_skip(11, 1, raw) == 25); // слой не бывает PETRI
-    CHECK(pl_knob_skip(6, 1, raw) == -1 && pl_knob_skip(10, 2, raw) == -1);
+    CHECK(lo == 0 && hi == 29);
+    CHECK(pl_knob_skip(10, 1, raw) == -1 && pl_knob_skip(6, 1, raw) == -1 && pl_knob_skip(10, 2, raw) == -1);
     CHECK(pl_labels_depend(10) && pl_labels_depend(11));
     raw[1] = 0;
     CHECK(pl_knob_color(10, 3, raw) == pl_knob_color(6, 3, raw) && pl_knob_color(10, 3, raw) != 0);
@@ -287,20 +296,20 @@ TEST(test_layer_labels)
 TEST(test_fx_reverb_labels)
 {
     uint8_t raw[16] = {0};
-    CHECK(strcmp(pl_knob_label(8, 12, raw), "V3 VOL") == 0);
-    CHECK(strcmp(pl_knob_label(8, 13, raw), "V4 VOL") == 0);
+    CHECK(pl_knob_label(8, 12, raw) == NULL);
+    CHECK(pl_knob_label(8, 13, raw) == NULL);
     CHECK(pl_knob_label(8, 14, raw) == NULL);
     CHECK(strcmp(pl_knob_label(8, 15, raw), "REVERB") == 0);
     char buf[12];
     CHECK(strcmp(pl_value_text(8, 15, 0, raw, buf), "0") == 0);
     CHECK(strcmp(pl_value_text(8, 15, 64, raw, buf), "64") == 0);
     CHECK(strcmp(pl_value_text(8, 15, 127, raw, buf), "127") == 0);
-    static const char *const name[6] = {"RVB V1", "RVB V2", "RVB DRUMS", "DECAY", "DAMP", "WIDTH"};
+    static const char *const name[8] = {"RVB V1", "RVB V2", "RVB V3", "RVB V4", "RVB DRUMS", "DECAY", "DAMP", "WIDTH"};
     CHECK(strcmp(pl_page_name(PL_PAGE_REVERB), "REVERB") == 0);
     CHECK(pl_page_color(PL_PAGE_REVERB) == pl_page_color(8));
     for (int e = 1; e < PL_KNOBS; e++) {
         const char *label = pl_knob_label(PL_PAGE_REVERB, e, raw);
-        CHECK(label == (e <= 6 ? name[e - 1] : NULL));
+        CHECK(label == (e <= PL_REVERB_KNOBS ? name[e - 1] : NULL));
         if (label) {
             CHECK(strcmp(label, name[e - 1]) == 0);
             CHECK(strcmp(pl_value_text(PL_PAGE_REVERB, e, 64, raw, buf), "64") == 0);
@@ -308,6 +317,16 @@ TEST(test_fx_reverb_labels)
             pl_knob_range(PL_PAGE_REVERB, e, raw, &lo, &hi);
             CHECK(lo == 0 && hi == 127);
         }
+    }
+    // Страница BUS: 4 голоса x (gain, pan, delay), CHORD и два резерва.
+    static const char *const bus[16] = {NULL, "V1 GAIN", "V1 PAN", "V1 DLY", "V2 GAIN", "V2 PAN", "V2 DLY",
+                                        "V3 GAIN", "V3 PAN", "V3 DLY", "V4 GAIN", "V4 PAN", "V4 DLY", "CHORD",
+                                        NULL, NULL};
+    CHECK(strcmp(pl_page_name(PL_PAGE_BUS), "BUS") == 0);
+    for (int e = 0; e < 16; e++) {
+        const char *label = pl_knob_label(PL_PAGE_BUS, e, raw);
+        CHECK((label == NULL) == (bus[e] == NULL));
+        if (label) CHECK(strcmp(label, bus[e]) == 0);
     }
 }
 
@@ -381,12 +400,13 @@ TEST(petri_labels)
     pl_knob_range(6, 8, raw, &lo, &hi);
     CHECK(lo == 0 && hi == 3);
     pl_knob_range(6, 1, raw, &lo, &hi);
-    CHECK(hi == 26);
+    CHECK(hi == 29);
     pl_knob_range(10, 1, raw, &lo, &hi);
-    CHECK(hi == 27);
-    raw[1] = 27;
-    CHECK(strcmp(pl_value_text(10, 1, 27, raw, buf), "OFF") == 0);
-    CHECK(pl_knob_label(10, 2, raw) == NULL);
+    CHECK(hi == 29);
+    raw[1] = 29;
+    CHECK(strcmp(pl_value_text(10, 1, 29, raw, buf), "OFF") == 0);
+    CHECK(strcmp(pl_value_text(6, 1, 29, raw, buf), "OFF") == 0);
+    CHECK(pl_knob_label(10, 2, raw) == NULL && pl_knob_label(6, 2, raw) == NULL);
 }
 
 TEST(test_pitch_labels)

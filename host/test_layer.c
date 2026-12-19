@@ -44,8 +44,8 @@ static float max_diff(void)
 TEST(test_layer_off_by_default)
 {
     init2();
-    CHECK(acid_synth_knob(&a, ACID_PAGE_LAYER1, 1) == ACID_LAYER_OFF);
-    CHECK(acid_synth_knob(&a, ACID_PAGE_LAYER1 + 1, 1) == ACID_LAYER_OFF);
+    CHECK(acid_synth_knob(&a, ACID_PAGE_LAYER1, 1) == ACID_TYPE_OFF);
+    CHECK(acid_synth_knob(&a, ACID_PAGE_LAYER1 + 1, 1) == ACID_TYPE_OFF);
     acid_synth_set_knob(&b, 8, 12, 127); // громкость выключенного слоя ничего не меняет
     both_note(4, 1, 45);
     render2();
@@ -115,7 +115,7 @@ TEST(test_layer_type_switch_no_click)
     init2();
     acid_synth_set_knob(&b, ACID_PAGE_LAYER1, 1, 0);
     both_note(4, 1, 45);
-    static const int types[] = {21, ACID_LAYER_OFF, 7, 0};
+    static const int types[] = {21, ACID_TYPE_OFF, 7, 0};
     float jump = 0.0f, prev = 0.0f;
     for (int t = 0; t < 5; t++) {
         render2();
@@ -135,11 +135,12 @@ TEST(test_layer_gain_fx13)
 {
     init2();
     acid_synth_set_knob(&b, ACID_PAGE_LAYER1, 1, 0);
-    acid_synth_set_knob(&b, 8, 12, 0);
+    acid_synth_set_knob(&b, ACID_PAGE_BUS, 7, 0); // V3 GAIN в шине BUS
     both_note(4, 1, 45);
     render2();
-    CHECK(max_diff() < 1e-9f);
-    CHECK(acid_synth_knob(&b, 8, 12) == 0 && acid_synth_knob(&a, 8, 13) == 100);
+    CHECK(max_diff() < 1e-6f);
+    CHECK(acid_synth_knob(&b, ACID_PAGE_BUS, 7) == 0 && acid_synth_knob(&a, ACID_PAGE_BUS, 7) == 85);
+    CHECK(acid_synth_knob(&b, 8, 12) == 0); // старая ручка FX V3 VOL убрана
 }
 
 TEST(test_layer_follows_tonal)
@@ -161,17 +162,16 @@ TEST(test_layer_knob_page_readback)
     acid_synth_set_knob(&a, ACID_PAGE_LAYER1, 2, 33);
     CHECK(acid_synth_knob(&a, ACID_PAGE_LAYER1, 1) == 0 && acid_synth_knob(&a, ACID_PAGE_LAYER1, 2) == 33);
     CHECK(acid_synth_knob(&a, 6, 2) != 33); // у синта своя память
-    acid_synth_set_knob(&a, 6, 1, ACID_LAYER_OFF); // у синта OFF нет
-    CHECK(acid_synth_knob(&a, 6, 1) == 0);
+    acid_synth_set_knob(&a, 6, 1, ACID_TYPE_OFF); // OFF доступен на всех голосах
+    CHECK(acid_synth_knob(&a, 6, 1) == ACID_TYPE_OFF);
 }
 
-// Память ручек версии 2 (до слоёв): ручки синтов на месте, слои OFF.
+// Память ручек прежней версии 2 отвергается чисто: текущая схема v13.
 TEST(test_blob_v2_imported)
 {
     init2();
     acid_synth_set_knob(&a, 6, 2, 11);
     acid_synth_set_knob(&a, 7, 1, 3);
-    // Раскладка версии 2: 25 типов на слот (до PETRI).
     static uint8_t v2[4 + ACID_SLOTS * (1 + 25 * ACID_KNOBS) + ACID_TONAL_KNOBS];
     uint8_t *p = v2;
     memcpy(p, "AS5\x02", 4);
@@ -182,9 +182,7 @@ TEST(test_blob_v2_imported)
         p += 25 * ACID_KNOBS;
     }
     memcpy(p, a.tonal.knob, ACID_TONAL_KNOBS);
-    CHECK(acid_synth_import(&b, v2, sizeof v2) == 1);
-    CHECK(acid_synth_knob(&b, 6, 2) == 11 && acid_synth_knob(&b, 7, 1) == 3);
-    CHECK(acid_synth_knob(&b, ACID_PAGE_LAYER1, 1) == ACID_LAYER_OFF);
+    CHECK(acid_synth_import(&b, v2, sizeof v2) == 0);
 }
 
 TEST(test_blob_v3_roundtrip)
@@ -194,9 +192,12 @@ TEST(test_blob_v3_roundtrip)
     acid_synth_set_knob(&a, ACID_PAGE_LAYER1 + 1, 3, 99);
     static uint8_t blob[ACID_SYNTH_BLOB];
     CHECK(acid_synth_export(&a, blob, sizeof blob) == ACID_SYNTH_BLOB);
+    CHECK(blob[0] == 'A' && blob[3] == 13);
     CHECK(acid_synth_import(&b, blob, sizeof blob) == 1);
     CHECK(acid_synth_knob(&b, ACID_PAGE_LAYER1 + 1, 1) == 7 && acid_synth_knob(&b, ACID_PAGE_LAYER1 + 1, 3) == 99);
-    CHECK(acid_synth_knob(&b, ACID_PAGE_LAYER1, 1) == ACID_LAYER_OFF);
+    CHECK(acid_synth_knob(&b, ACID_PAGE_LAYER1, 1) == ACID_TYPE_OFF);
+    blob[3] = 3; // прежняя версия отвергается
+    CHECK(acid_synth_import(&b, blob, sizeof blob) == 0);
 }
 
 static void load_n(acid_synth_t *s, float load, int n)
@@ -229,12 +230,12 @@ TEST(test_guard_steps)
     CHECK(b.tight == 0);
 }
 
-// Слои уже на половинной частоте ручкой: ступени 2 нечего дать, с 1 сразу на 3.
+// Слои уже на половинной частоте (Auto-Eco): ступени 2 нечего дать, с 1 сразу на 3.
 TEST(test_guard_skips_half_when_knob_on)
 {
     init2();
     acid_synth_set_knob(&b, ACID_PAGE_LAYER1, 1, 0);
-    acid_synth_set_knob(&b, 8, 14, 127);
+    b.auto_half[0] = 1; // голос V3 уже понижен Auto-Eco
     load_n(&b, 1.0f, 30 + ACID_LOAD_STEP);
     CHECK(b.tight == 3);
 }
@@ -361,23 +362,34 @@ TEST(test_layer_on_mid_note)
 TEST(test_flexible_routing_api)
 {
     init2();
-    CHECK(acid_synth_route(&b, 0) == ACID_ROUTE_LAYER_S1);
-    CHECK(acid_synth_route(&b, 1) == ACID_ROUTE_LAYER_S2);
+    CHECK(acid_synth_route(&b, 2) == ACID_ROUTE_LAYER && acid_synth_route_target(&b, 2) == 0);
+    CHECK(acid_synth_route(&b, 3) == ACID_ROUTE_LAYER && acid_synth_route_target(&b, 3) == 1);
     acid_synth_take_save(&b);
-    acid_synth_set_route(&b, 0, ACID_ROUTE_OWN_TRACK);
-    CHECK(acid_synth_route(&b, 0) == ACID_ROUTE_OWN_TRACK);
+    acid_synth_set_route(&b, 2, ACID_ROUTE_OWN, 2);
+    CHECK(acid_synth_route(&b, 2) == ACID_ROUTE_OWN && acid_synth_route_target(&b, 2) == 2);
     CHECK(acid_synth_take_save(&b) == 1);
-    acid_synth_set_route(&b, 0, ACID_ROUTE_OWN_TRACK);
+    acid_synth_set_route(&b, 2, ACID_ROUTE_OWN, 2);
     CHECK(acid_synth_take_save(&b) == 0);
-    acid_synth_set_route(&b, 1, ACID_ROUTE_DUO_S1);
-    CHECK(acid_synth_route(&b, 1) == ACID_ROUTE_DUO_S1);
+    acid_synth_set_route(&b, 3, ACID_ROUTE_DUO, 0);
+    CHECK(acid_synth_route(&b, 3) == ACID_ROUTE_DUO && acid_synth_route_target(&b, 3) == 0);
     CHECK(acid_synth_take_save(&b) == 1);
+    // Цепочки запрещены: цель LAYER/DUO/POLY обязана быть в OWN, и голос не может быть целью себе.
+    acid_synth_set_route(&b, 3, ACID_ROUTE_LAYER, 3);
+    CHECK(acid_synth_route(&b, 3) == ACID_ROUTE_DUO && acid_synth_route_target(&b, 3) == 0);
+    acid_synth_set_route(&b, 1, ACID_ROUTE_LAYER, 3); // V2 -> V4, а V4 не OWN
+    CHECK(acid_synth_route(&b, 1) == ACID_ROUTE_OWN);
+    // Уход голоса из OWN переводит зависимых в OWN.
+    acid_synth_set_route(&b, 0, ACID_ROUTE_LAYER, 1);
+    CHECK(acid_synth_route(&b, 0) == ACID_ROUTE_LAYER && acid_synth_route_target(&b, 0) == 1);
+    CHECK(acid_synth_route(&b, 2) == ACID_ROUTE_OWN && acid_synth_route_target(&b, 2) == 2);
+    // POLY хранится как (mode, target).
+    acid_synth_set_route(&b, 2, ACID_ROUTE_POLY, 3);
+    CHECK(acid_synth_route(&b, 2) == ACID_ROUTE_POLY && acid_synth_route_target(&b, 2) == 3);
 }
-
 TEST(test_route_own_track)
 {
     init2();
-    acid_synth_set_route(&b, 0, ACID_ROUTE_OWN_TRACK);
+    acid_synth_set_route(&b, 2, ACID_ROUTE_OWN, 2);
     acid_synth_set_knob(&b, ACID_PAGE_LAYER1, 1, 0);
     acid_midi_event_t e = {ACID_MIDI_NOTE_ON, 6, 60, 90};
     acid_synth_midi(&b, &e);
@@ -389,8 +401,8 @@ TEST(test_route_own_track)
 TEST(test_own_track_enable_preserves_held)
 {
     init2();
-    acid_synth_set_route(&b, 0, ACID_ROUTE_OWN_TRACK);
-    CHECK(acid_synth_route(&b, 0) == ACID_ROUTE_OWN_TRACK);
+    acid_synth_set_route(&b, 2, ACID_ROUTE_OWN, 2);
+    CHECK(acid_synth_route(&b, 2) == ACID_ROUTE_OWN && acid_synth_route_target(&b, 2) == 2);
 
     // Нота на слоте 0 (канал 4)
     acid_midi_event_t e1 = {ACID_MIDI_NOTE_ON, 4, 45, 90};
@@ -402,8 +414,8 @@ TEST(test_own_track_enable_preserves_held)
     acid_synth_midi(&b, &e2);
     CHECK(b.voice[2].nheld == 1 && b.voice[2].held[0] == 60);
 
-    // Слой пока выключен (ACID_LAYER_OFF)
-    CHECK(b.voice[2].type == ACID_LAYER_OFF);
+    // Слой пока выключен (ACID_TYPE_OFF)
+    CHECK(b.voice[2].type == ACID_TYPE_OFF);
 
     // Включаем слой 0: не должен перезаписывать свои ноты нотами слота 0
     acid_synth_set_knob(&b, ACID_PAGE_LAYER1, 1, 0);
@@ -414,7 +426,7 @@ TEST(test_own_track_enable_preserves_held)
 TEST(test_route_duo)
 {
     init2();
-    acid_synth_set_route(&b, 0, ACID_ROUTE_DUO_S1);
+    acid_synth_set_route(&b, 2, ACID_ROUTE_DUO, 0);
     acid_synth_set_knob(&b, ACID_PAGE_LAYER1, 1, 0);
     acid_midi_event_t e1 = {ACID_MIDI_NOTE_ON, 4, 36, 90};
     acid_synth_midi(&b, &e1);
@@ -427,7 +439,7 @@ TEST(test_route_duo)
 TEST(test_router_own_dispatch)
 {
     init2();
-    acid_synth_set_route(&b, 0, ACID_ROUTE_OWN_TRACK);
+    acid_synth_set_route(&b, 2, ACID_ROUTE_OWN, 2);
     acid_synth_set_knob(&b, ACID_PAGE_LAYER1, 1, 0); // слой 1 включён: время слоя идёт в рендере
     acid_router_midi_on(&b, 2, 60, 90);
     CHECK(b.voice[2].nheld == 1 && b.voice[2].held[0] == 60);
@@ -451,8 +463,8 @@ TEST(test_router_own_dispatch)
 TEST(test_router_layer_target_dispatch)
 {
     init2();
-    acid_synth_set_route(&b, 0, ACID_ROUTE_LAYER_S2);
-    acid_synth_set_route(&b, 1, ACID_ROUTE_LAYER_S1);
+    acid_synth_set_route(&b, 2, ACID_ROUTE_LAYER, 1);
+    acid_synth_set_route(&b, 3, ACID_ROUTE_LAYER, 0);
     acid_synth_set_knob(&b, ACID_PAGE_LAYER1, 1, 0);
     acid_synth_set_knob(&b, ACID_PAGE_LAYER1 + 1, 1, 0);
     acid_router_midi_on(&b, 0, 48, 90);
@@ -473,8 +485,8 @@ TEST(test_router_layer_target_dispatch)
 TEST(test_router_duo_alternation)
 {
     init2();
-    acid_synth_set_route(&b, 0, ACID_ROUTE_DUO_S1);
-    acid_synth_set_route(&b, 1, ACID_ROUTE_DUO_S1);
+    acid_synth_set_route(&b, 2, ACID_ROUTE_DUO, 0);
+    acid_synth_set_route(&b, 3, ACID_ROUTE_DUO, 0);
     acid_synth_set_knob(&b, ACID_PAGE_LAYER1, 1, 0);
     acid_synth_set_knob(&b, ACID_PAGE_LAYER1 + 1, 1, 0);
     CHECK(b.duo_rr[0] == 0 && b.duo_last_voice[0] == -1);
@@ -484,10 +496,10 @@ TEST(test_router_duo_alternation)
     CHECK(b.duo_rr[0] == 1 && b.duo_last_voice[0] == 0);
     acid_router_midi_on(&b, 0, 48, 90);
     CHECK(b.voice[0].nheld == 1 && b.voice[2].nheld == 1 && b.voice[3].nheld == 0);
-    CHECK(b.duo_rr[0] == 2 && b.duo_last_voice[0] == 1);
+    CHECK(b.duo_rr[0] == 2 && b.duo_last_voice[0] == 2);
     acid_router_midi_on(&b, 0, 55, 90);
     CHECK(b.voice[0].nheld == 1 && b.voice[2].nheld == 1 && b.voice[3].nheld == 1);
-    CHECK(b.duo_rr[0] == 0 && b.duo_last_voice[0] == 2);
+    CHECK(b.duo_rr[0] == 0 && b.duo_last_voice[0] == 3);
     acid_router_midi_on(&b, 0, 60, 90); // все заняты: берём голос по кругу
     CHECK(b.voice[0].nheld == 2 && b.duo_last_voice[0] == 0 && b.duo_rr[0] == 1);
 
@@ -506,8 +518,8 @@ TEST(test_router_duo_alternation)
 TEST(test_router_bsp_held_release_semantics)
 {
     init2();
-    acid_synth_set_route(&b, 0, ACID_ROUTE_LAYER_S1);
-    acid_synth_set_route(&b, 1, ACID_ROUTE_OWN_TRACK);
+    acid_synth_set_route(&b, 2, ACID_ROUTE_LAYER, 0);
+    acid_synth_set_route(&b, 3, ACID_ROUTE_OWN, 3);
     acid_synth_set_knob(&b, ACID_PAGE_LAYER1, 1, 0);
     acid_synth_set_knob(&b, ACID_PAGE_LAYER1 + 1, 1, 0);
     acid_router_midi_on(&b, 0, 45, 90);

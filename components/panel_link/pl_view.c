@@ -59,7 +59,7 @@ int pl_view_mix(const pl_model_t *m, int page, int enc, int *tpage, int *tenc)
 {
     int v = page == PL_PAGE_MIX_V2 ? 1 : page == PL_PAGE_MIX_V3 ? 2 : page == PL_PAGE_MIX_V4 ? 3 : 0;
     int src_page = v < 2 ? PL_PAGE_SYNTH1 + v : PL_PAGE_LAYER1 + (v - 2);
-    int route = v >= 2 ? m->layer_route[v - 2] : 0;
+    int route = m->route[v].mode;
     return pl_mix_target_route(page, enc, m->raw[src_page][1], route, tpage, tenc);
 }
 
@@ -234,8 +234,9 @@ const char *pl_view_status(const pl_model_t *m, int linked)
 
 int pl_view_dish(const pl_model_t *m, int page)
 {
-    int synth = page == PL_PAGE_SYNTH1 || page == PL_PAGE_SYNTH1 + 1;
-    return m->have && (page == PL_PAGE_PETRI || (synth && m->raw[page][1] == PL_TYPE_PETRI));
+    int voice = page == PL_PAGE_SYNTH1 || page == PL_PAGE_SYNTH1 + 1 || page == PL_PAGE_LAYER1 ||
+                page == PL_PAGE_LAYER1 + 1;
+    return m->have && (page == PL_PAGE_PETRI || (voice && m->raw[page][1] == PL_TYPE_PETRI));
 }
 
 int pl_view_draw(const pl_model_t *m, int page)
@@ -244,3 +245,5 @@ int pl_view_draw(const pl_model_t *m, int page)
                 page == PL_PAGE_LAYER1 + 1;
     return m->have && voice && m->raw[page][1] == PL_TYPE_DRAW;
 }
+
+// Подэкран шины/маршрутов голоса: POLY VA/EP пока рисуются как обычные страницы синта.

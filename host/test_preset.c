@@ -83,9 +83,9 @@ static void feed_frame(harness_t *h, uint8_t type, const uint8_t *p, size_t len)
             acid_link_panel_set(&h->link, &h->synth, s.page, s.enc, s.value, &ev);
         }
         break;
-    case PL_LAYER_ROUTE:
-        if (len == 2) {
-            acid_synth_set_route(&h->synth, p[0], p[1]);
+    case PL_VOICE_ROUTE:
+        if (len == 3) {
+            acid_synth_set_route(&h->synth, p[0], p[1], p[2]);
         }
         break;
     case PL_CUSTOM_EDIT:
@@ -214,8 +214,12 @@ TEST(test_patch_capture_validate_and_cross_voice)
     CHECK(!pl_patch_capture(&pt, &m, -1));
     CHECK(!pl_patch_capture(&pt, &m, 4));
 
-    m.raw[PL_PAGE_LAYER1][1] = PL_LAYER_OFF;
-    CHECK(!pl_patch_capture(&pt, &m, 2));
+    // OFF (29) теперь доступен на любом голосе и сохраняется патчем.
+    m.raw[PL_PAGE_LAYER1][1] = PL_TYPE_OFF;
+    CHECK(pl_patch_capture(&pt, &m, 2) && pt.type == PL_TYPE_OFF);
+    CHECK(pl_patch_valid(&pt));
+    CHECK(memcmp(pt.magic, "PT1\x02", 4) == 0);
+    for (int v = 0; v < 4; v++) CHECK(pl_patch_can_load(&pt, v));
 
     // V1 с 303/Plaits и glide=3
     m.raw[PL_PAGE_SYNTH1][1] = 4;
@@ -230,6 +234,10 @@ TEST(test_patch_capture_validate_and_cross_voice)
     CHECK(!pl_patch_valid(&pt));
     CHECK(!pl_patch_can_load(&pt, 0));
     pt.sound[5] ^= 0x55;
+    CHECK(pl_patch_valid(&pt));
+    pt.magic[3] = 1; // прежний PT1\x01 отвергается
+    CHECK(!pl_patch_valid(&pt));
+    pt.magic[3] = 2;
     CHECK(pl_patch_valid(&pt));
 
     // Совместимость V1 -> V2 -> V3 -> V4
@@ -247,15 +255,13 @@ TEST(test_patch_capture_validate_and_cross_voice)
     CHECK(m.raw[PL_PAGE_LAYER1][1] == 4 && m.raw[PL_PAGE_LAYER1][7] == 27);
     CHECK(m.pitch[3] == 2);
 
-    // Патч типа PETRI (V2 -> V1 ок, но на V3/V4 запрещён)
+    // Патч типа PETRI загружается на любой голос V1..V4.
     m.raw[PL_PAGE_SYNTH1 + 1][1] = PL_TYPE_PETRI;
     CHECK(pl_patch_capture(&pt, &m, 1));
     CHECK(pl_patch_valid(&pt));
-    CHECK(pl_patch_can_load(&pt, 0));
-    CHECK(pl_patch_can_load(&pt, 1));
-    CHECK(!pl_patch_can_load(&pt, 2));
-    CHECK(!pl_patch_can_load(&pt, 3));
-    CHECK(!pl_patch_apply_model(&m, &pt, 2));
+    for (int v = 0; v < 4; v++) CHECK(pl_patch_can_load(&pt, v));
+    CHECK(pl_patch_apply_model(&m, &pt, 2));
+    CHECK(m.raw[PL_PAGE_LAYER1][1] == PL_TYPE_PETRI);
 }
 
 TEST(test_proj_blob_roundtrip_and_init)
@@ -272,8 +278,8 @@ TEST(test_proj_blob_roundtrip_and_init)
     src.raw[PL_PAGE_SYNTH1][2] = 73;
     src.reverb[3] = 91;
     src.pitch[2] = 4;
-    src.layer_route[0] = 4;
-    src.layer_route[1] = 2;
+    src.route[2] = (pl_voice_route_t){PL_ROUTE_POLY, 0};
+    src.route[3] = (pl_voice_route_t){PL_ROUTE_DUO, 1};
     src.user_t[0][2][0] = (pl_target_t){(6 << 4 | 2), 10, 110};
     src.user_val[0][2] = 66;
     src.mod_knob[1][1] = 3;
@@ -312,7 +318,8 @@ TEST(test_proj_blob_roundtrip_and_init)
     CHECK(dst.have);
     CHECK(dst.raw[0][1] == 111 && dst.raw[PL_PAGE_SYNTH1][2] == 73);
     CHECK(dst.reverb[3] == 91 && dst.pitch[2] == 4);
-    CHECK(dst.layer_route[0] == 4 && dst.layer_route[1] == 2);
+    CHECK(dst.route[2].mode == PL_ROUTE_POLY && dst.route[2].target == 0);
+    CHECK(dst.route[3].mode == PL_ROUTE_DUO && dst.route[3].target == 1);
     CHECK(dst.user_t[0][2][0].pe == (6 << 4 | 2) && dst.user_val[0][2] == 66);
     CHECK(dst.mod_knob[1][1] == 3 && dst.mod_t[1][0].page == 6 && dst.mod_t[1][0].enc == 2);
     CHECK(dst.mod_draw[2][7] == 201 && dst.mod_draw_used == 1 && (dst.mod_draw_have & (1 << 2)));
@@ -332,8 +339,10 @@ TEST(test_proj_blob_roundtrip_and_init)
 
     pl_proj_init_model(&dst);
     CHECK(dst.have);
-    CHECK(dst.raw[PL_PAGE_LAYER1][1] == PL_LAYER_OFF);
-    CHECK(dst.layer_route[0] == 0 && dst.layer_route[1] == 1);
+    CHECK(dst.raw[PL_PAGE_LAYER1][1] == PL_TYPE_OFF);
+    CHECK(dst.route[0].mode == PL_ROUTE_OWN && dst.route[1].mode == PL_ROUTE_OWN);
+    CHECK(dst.route[2].mode == PL_ROUTE_LAYER && dst.route[2].target == 0);
+    CHECK(dst.route[3].mode == PL_ROUTE_LAYER && dst.route[3].target == 1);
     CHECK(dst.scene.used == 0);
     CHECK(dst.mod_draw_used == 0 && (dst.mod_draw_have & (1 << 2)));
     CHECK(dst.seq[0].bpm == 120 && dst.seq[2].run == 0);
@@ -360,9 +369,9 @@ TEST(test_proj_sync_end_to_end_live_synth)
     src.raw[PL_PAGE_SYNTH1 + 1][2] = 52;
     src.raw[PL_PAGE_LAYER1][1] = 10; // V3 Plaits OWN_TRACK
     src.raw[PL_PAGE_LAYER1][2] = 61;
-    src.raw[PL_PAGE_LAYER1 + 1][1] = PL_LAYER_OFF; // V4 выключен
-    src.layer_route[0] = ACID_ROUTE_OWN_TRACK;
-    src.layer_route[1] = ACID_ROUTE_DUO_S1;
+    src.raw[PL_PAGE_LAYER1 + 1][1] = PL_TYPE_OFF; // V4 выключен
+    src.route[2] = (pl_voice_route_t){ACID_ROUTE_OWN, 2};
+    src.route[3] = (pl_voice_route_t){ACID_ROUTE_DUO, 0};
 
     // FX, TONAL, Reverb, Pitch
     src.raw[0][1] = 115;
@@ -485,9 +494,10 @@ TEST(test_proj_sync_end_to_end_live_synth)
     CHECK(acid_synth_user_knob(&live.synth, PL_PAGE_SYNTH1 + 1, 2) == 52);
     CHECK(acid_synth_user_knob(&live.synth, PL_PAGE_LAYER1, 1) == 10);
     CHECK(acid_synth_user_knob(&live.synth, PL_PAGE_LAYER1, 2) == 61);
-    CHECK(acid_synth_user_knob(&live.synth, PL_PAGE_LAYER1 + 1, 1) == PL_LAYER_OFF);
-    CHECK(acid_synth_route(&live.synth, 0) == ACID_ROUTE_OWN_TRACK);
-    CHECK(acid_synth_route(&live.synth, 1) == ACID_ROUTE_DUO_S1);
+    CHECK(acid_synth_user_knob(&live.synth, PL_PAGE_LAYER1 + 1, 1) == PL_TYPE_OFF);
+    CHECK(acid_synth_route(&live.synth, 0) == ACID_ROUTE_OWN && acid_synth_route_target(&live.synth, 0) == 0);
+    CHECK(acid_synth_route(&live.synth, 2) == ACID_ROUTE_OWN && acid_synth_route_target(&live.synth, 2) == 2);
+    CHECK(acid_synth_route(&live.synth, 3) == ACID_ROUTE_DUO && acid_synth_route_target(&live.synth, 3) == 0);
     CHECK(acid_synth_knob(&live.synth, ACID_PAGE_REVERB, 4) == 88);
     CHECK(acid_synth_knob(&live.synth, ACID_PAGE_PITCH, 1) == 2);
 
@@ -523,6 +533,47 @@ TEST(test_proj_sync_end_to_end_live_synth)
     CHECK(live.scene.user[1][0][3] == 55);
 }
 
+// Маршрут LAYER на голос выше по номеру, который сам становится OWN: применяем и шлём OWN первым.
+TEST(test_proj_routes_target_above_apply_own_first)
+{
+    static pl_model_t src, dst;
+    static pl_proj_blob_t blob;
+    pl_model_init(&src);
+    src.have = 1;
+    src.route[0] = (pl_voice_route_t){PL_ROUTE_LAYER, 2}; // V1 LAYER -> V3
+    src.route[2] = (pl_voice_route_t){PL_ROUTE_OWN, 2};   // V3 OWN
+    CHECK(pl_proj_capture(&blob, &src));
+    CHECK(pl_proj_valid(&blob));
+
+    pl_model_init(&dst);
+    CHECK(pl_proj_apply_model(&dst, &blob));
+    CHECK(dst.route[0].mode == PL_ROUTE_LAYER && dst.route[0].target == 2);
+    CHECK(dst.route[2].mode == PL_ROUTE_OWN && dst.route[2].target == 2);
+
+    // Живой синт по умолчанию: V3 = LAYER -> V1; сначала V3 должен стать OWN, потом V1 -> V3.
+    static harness_t live;
+    reset_live(&live);
+    CHECK(acid_synth_route(&live.synth, 2) == ACID_ROUTE_LAYER && acid_synth_route_target(&live.synth, 2) == 0);
+    static pl_proj_sync_t sync;
+    pl_proj_sync_start(&sync, &blob);
+    CHECK(pl_proj_sync_active(&sync));
+    live.max_per_step = 0;
+    while (pl_proj_sync_active(&sync)) {
+        step_nf = 0;
+        int n = pl_proj_sync_step(&sync, collect_cb, NULL);
+        CHECK(n == step_nf);
+        CHECK(n <= PL_PROJ_SYNC_MAX_PER_STEP);
+        if (n > live.max_per_step) live.max_per_step = n;
+        for (int i = 0; i < step_nf; i++) {
+            feed_frame(&live, step_frames[i].type, step_frames[i].payload, step_frames[i].len);
+        }
+        live.n_steps++;
+        CHECK(live.n_steps < 500);
+    }
+    CHECK(acid_synth_route(&live.synth, 0) == ACID_ROUTE_LAYER && acid_synth_route_target(&live.synth, 0) == 2);
+    CHECK(acid_synth_route(&live.synth, 2) == ACID_ROUTE_OWN && acid_synth_route_target(&live.synth, 2) == 2);
+}
+
 TEST(test_kit_capture_validate_apply_and_summary)
 {
     static pl_model_t m, d;
@@ -537,9 +588,14 @@ TEST(test_kit_capture_validate_apply_and_summary)
     }
     for (int e = 5; e <= 8; e++) m.raw[0][e] = (uint8_t)(60 + e);
     m.raw[8][5] = 77;
-    m.reverb[3] = 88;
+    m.reverb[5] = 88;
 
     CHECK(pl_kit_capture(&k, &m));
+    CHECK(pl_kit_valid(&k));
+    CHECK(memcmp(k.magic, "KT1\x02", 4) == 0);
+    k.magic[3] = 1;
+    CHECK(!pl_kit_valid(&k)); // прежний KT1\x01 отвергается
+    k.magic[3] = 2;
     CHECK(pl_kit_valid(&k));
     CHECK(k.used == 1);
     CHECK(k.pages[0][2] == (uint8_t)(16 + 2));
@@ -559,7 +615,7 @@ TEST(test_kit_capture_validate_apply_and_summary)
     CHECK(d.raw[3][2] == k.pages[2][2] && d.held[3][2] == 1);
     CHECK(d.raw[0][5] == k.mix[0] && d.held[0][8] == 1 && d.raw[0][8] == k.mix[3]);
     CHECK(d.raw[8][5] == 77 && d.held[8][5] == 1);
-    CHECK(d.reverb[3] == 88 && d.reverb_held[3] == 1);
+    CHECK(d.reverb[5] == 88 && d.reverb_held[5] == 1);
     CHECK(d.raw[2][14] == 0); // у CYMBALS нет подписи на энкодере 15
 
     char sub[16];
@@ -606,7 +662,7 @@ TEST(test_kit_sync_live_keeps_modulation)
     src.raw[3][2] = 110;
     for (int e = 5; e <= 8; e++) src.raw[0][e] = (uint8_t)(70 + e);
     src.raw[8][5] = 93;
-    src.reverb[3] = 81;
+    src.reverb[5] = 81;
     CHECK(pl_kit_capture(&kit, &src));
     CHECK(pl_kit_valid(&kit));
 
@@ -642,7 +698,7 @@ TEST(test_kit_sync_live_keeps_modulation)
         CHECK(acid_synth_user_knob(&live.synth, 0, e) == kit.mix[e - 5]);
     }
     CHECK(acid_synth_user_knob(&live.synth, 8, 5) == kit.fx_send);
-    CHECK(acid_synth_user_knob(&live.synth, ACID_PAGE_REVERB, 3) == kit.rv_send);
+    CHECK(acid_synth_user_knob(&live.synth, ACID_PAGE_REVERB, 5) == kit.rv_send);
 
     // Модуляция не сломалась: маска цела, базы обновились, цели на месте.
     CHECK(live.synth.mod_mask[1] == mask1 && live.synth.mod_mask[3] == mask3);
@@ -654,82 +710,48 @@ TEST(test_kit_sync_live_keeps_modulation)
     CHECK(live.mod.m[0].t[1].page == 3 && live.mod.m[0].t[1].enc == 2);
 }
 
-TEST(test_proj_v1_upgrade)
+TEST(test_proj_old_versions_rejected)
 {
     static pl_model_t m;
-    static pl_proj_blob_t v2;
+    static pl_proj_blob_t blob;
     pl_model_init(&m);
     m.have = 1;
     m.raw[0][1] = 111;
-    m.raw[PL_PAGE_SYNTH1][2] = 73;
-    m.reverb[3] = 91;
-    CHECK(pl_proj_capture(&v2, &m));
-    CHECK(pl_proj_valid(&v2));
-
-    static uint8_t buf[sizeof(pl_proj_blob_t)];
-    const size_t cut = offsetof(pl_proj_blob_t, mod_draw); // общие поля кончаются здесь
-    memset(buf, 0, sizeof buf);
-    memcpy(buf, &v2, cut);
-    memcpy(buf, "PJ1\x01", 4);
-    uint32_t crc = pl_crc32(buf, PL_PROJ_V1_CRC_OFF); // у прежнего проекта crc32 выровнен на 4
-    memcpy(buf + PL_PROJ_V1_CRC_OFF, &crc, sizeof crc);
-
-    static uint8_t bad[sizeof(pl_proj_blob_t)];
-    memcpy(bad, buf, sizeof bad);
-    bad[5] ^= 0x01; // испортили байт bpm: crc прежнего не сойдётся
-    CHECK(!pl_proj_unpack((pl_proj_blob_t *)bad));
-
-    pl_proj_blob_t *b = (pl_proj_blob_t *)buf;
-    CHECK(pl_proj_unpack(b));
-    CHECK(memcmp(b->magic, "PJ1\x04", 4) == 0);
-    CHECK(b->raw[0][1] == 111 && b->raw[PL_PAGE_SYNTH1][2] == 73 && b->reverb[2] == 91);
-    CHECK(b->dseq.len[0] == 16 && b->dseq.run == 0 && b->dseq.edit == 0);
-    CHECK(b->dseq.cell[0][0] == PL_SEQ_EMPTY && b->dseq.rep[0] == 1);
-    CHECK(b->mod_draw_used == 0 && b->mod_draw[0][32] == 228); // пресет SIN
-    CHECK(pl_proj_valid(b));
-
+    m.raw[PL_PAGE_LAYER1][1] = PL_TYPE_POLY_EP;
+    m.route[2] = (pl_voice_route_t){PL_ROUTE_POLY, 0};
+    m.reverb[5] = 91;
+    m.reverb[8] = 55;
+    CHECK(pl_proj_capture(&blob, &m));
+    CHECK(pl_proj_valid(&blob));
+    CHECK(memcmp(blob.magic, "PJ1\x05", 4) == 0);
+    // Проект в нынешнем формате разворачивается целиком, старые версии PJ1 отвергаются.
+    static pl_proj_blob_t again;
+    again = blob;
+    CHECK(pl_proj_unpack(&again));
+    for (int ver = 1; ver <= 4; ver++) {
+        again = blob;
+        again.magic[3] = (uint8_t)ver;
+        CHECK(!pl_proj_unpack(&again));
+    }
+    again = blob;
+    again.crc32 ^= 1;
+    CHECK(!pl_proj_unpack(&again));
+    again = blob;
     static pl_model_t dst;
     pl_model_init(&dst);
-    CHECK(pl_proj_apply_model(&dst, b));
-    CHECK(dst.raw[0][1] == 111 && dst.dseq_have && dst.dseq.len[0] == 16);
-}
-
-TEST(test_proj_v2_upgrade)
-{
-    static pl_model_t m;
-    static pl_proj_blob_t v3;
-    pl_model_init(&m);
-    m.have = 1;
-    m.raw[0][1] = 111;
-    m.dseq.len[2] = 20;
-    m.dseq.pat[2][1][3] = pl_dseq_make_step(PL_DSEQ_HIT, 1, 0);
-    m.mod_draw_used = 0;
-    CHECK(pl_proj_capture(&v3, &m));
-
-    static uint8_t buf[sizeof(pl_proj_blob_t)];
-    memset(buf, 0, sizeof buf);
-    memcpy(buf, &v3, offsetof(pl_proj_blob_t, mod_draw)); // общие поля
-    memcpy(buf + offsetof(pl_proj_blob_t, mod_draw), &v3.dseq, sizeof v3.dseq); // у v2 dseq сразу за ними
-    memcpy(buf, "PJ1\x02", 4);
-    uint32_t crc = pl_crc32(buf, PL_PROJ_V2_CRC_OFF);
-    memcpy(buf + PL_PROJ_V2_CRC_OFF, &crc, sizeof crc);
-
-    pl_proj_blob_t *b = (pl_proj_blob_t *)buf;
-    CHECK(pl_proj_unpack(b));
-    CHECK(memcmp(b->magic, "PJ1\x04", 4) == 0);
-    CHECK(b->raw[0][1] == 111);
-    CHECK(b->dseq.len[2] == 20 && b->dseq.pat[2][1][3] == pl_dseq_make_step(PL_DSEQ_HIT, 1, 0));
-    CHECK(b->mod_draw_used == 0 && b->mod_draw[0][32] == 228);
-    CHECK(pl_proj_valid(b));
+    CHECK(pl_proj_apply_model(&dst, &again));
+    CHECK(dst.raw[PL_PAGE_LAYER1][1] == PL_TYPE_POLY_EP);
+    CHECK(dst.route[2].mode == PL_ROUTE_POLY && dst.route[2].target == 0);
+    CHECK(dst.reverb[5] == 91 && dst.reverb[8] == 55);
 }
 
 int main(void)
 {
-    RUN(test_proj_v1_upgrade);
-    RUN(test_proj_v2_upgrade);
+    RUN(test_proj_old_versions_rejected);
     RUN(test_patch_capture_validate_and_cross_voice);
     RUN(test_proj_blob_roundtrip_and_init);
     RUN(test_proj_sync_end_to_end_live_synth);
+    RUN(test_proj_routes_target_above_apply_own_first);
     RUN(test_kit_capture_validate_apply_and_summary);
     RUN(test_kit_sync_live_keeps_modulation);
     TEST_MAIN_END();

@@ -5,6 +5,8 @@
 
 #include <string.h>
 
+_Static_assert(sizeof(pl_snapshot_t) <= PL_PAYLOAD_MAX, "snapshot frame > 255");
+_Static_assert(sizeof(pl_snapshot2_t) <= PL_PAYLOAD_MAX, "snapshot2 frame > 255");
 _Static_assert(sizeof(pl_scene_data_t) <= PL_PAYLOAD_MAX, "scene data frame > 255");
 _Static_assert(sizeof(pl_dseq_meta_t) <= PL_PAYLOAD_MAX, "dseq meta frame > 255");
 _Static_assert(sizeof(pl_dseq_pat_drum_t) <= PL_PAYLOAD_MAX, "dseq pattern frame > 255");
@@ -78,7 +80,7 @@ static int payload_len(uint8_t type)
     case PL_MOD: return (int)sizeof(pl_mod_t);
     case PL_MOD_EDIT: return (int)sizeof(pl_mod_edit_t);
     case PL_MOD_POS: return PL_MOD_POS_LEN;
-    case PL_LAYER_ROUTE: return 2;
+    case PL_VOICE_ROUTE: return 3;
     case PL_SEQ_LOCK: return 5;
     case PL_SEQ_HOLD: return 3;
     case PL_SEQ_COPY: return 4;
@@ -124,14 +126,15 @@ int pl_pack_seq_dup(uint8_t *out, int synth, int pat)
     return 2;
 }
 
-int pl_pack_layer_route(uint8_t *out, int layer_idx, int route)
+int pl_pack_voice_route(uint8_t *out, int voice, int mode, int target)
 {
-    if (layer_idx < 0 || layer_idx > 1 || route < 0 || route >= PL_ROUTES) {
+    if (voice < 0 || voice >= PL_VOICES || mode < 0 || mode >= PL_ROUTES || target < 0 || target >= PL_VOICES) {
         return -1;
     }
-    out[0] = (uint8_t)layer_idx;
-    out[1] = (uint8_t)route;
-    return 2;
+    out[0] = (uint8_t)voice;
+    out[1] = (uint8_t)mode;
+    out[2] = (uint8_t)target;
+    return 3;
 }
 
 int pl_pack_seq_lock(uint8_t *out, int synth, int pat, int step, int enc, int val)
@@ -214,7 +217,7 @@ int pl_page_bsp(int page)
     if (page >= PL_PAGE_LAYER1 && page < PL_PAGE_LAYER1 + 2) {
         return 16 + page - PL_PAGE_LAYER1; // слои
     }
-    if (page == PL_PAGE_GRIDS) {
+    if (page == PL_PAGE_GRIDS || page == PL_PAGE_BUS) {
         return -1;
     }
     if (page == PL_PAGE_PETRI) {
@@ -279,7 +282,13 @@ int pl_petri_collect(pl_petri_rx_t *r, uint8_t type, const uint8_t *payload, siz
 
 int pl_petri_synth(const uint8_t raw[PL_PAGES][PL_KNOBS])
 {
-    return raw[PL_PAGE_SYNTH1][1] == PL_TYPE_PETRI ? 0 : raw[PL_PAGE_SYNTH1 + 1][1] == PL_TYPE_PETRI ? 1 : -1;
+    static const int PG[4] = {PL_PAGE_SYNTH1, PL_PAGE_SYNTH1 + 1, PL_PAGE_LAYER1, PL_PAGE_LAYER1 + 1};
+    for (int k = 0; k < 4; k++) {
+        if (raw[PG[k]][1] == PL_TYPE_PETRI) {
+            return k;
+        }
+    }
+    return -1;
 }
 
 int pl_mode_ok(int live, int mode)

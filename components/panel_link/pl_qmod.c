@@ -152,15 +152,21 @@ int pl_qmod_trig_val(int tpage, int i)
         return 0;
     }
     if (i == 0) {
-        if (tpage == PL_PAGE_SYNTH1 || tpage == PL_PAGE_LAYER1) {
+        if (tpage == PL_PAGE_SYNTH1) {
             return 1; // V1 NOTE
         }
-        if (tpage == PL_PAGE_SYNTH1 + 1 || tpage == PL_PAGE_LAYER1 + 1) {
+        if (tpage == PL_PAGE_SYNTH1 + 1) {
             return 2; // V2 NOTE
         }
-        return 5; // KICK
+        if (tpage == PL_PAGE_LAYER1) {
+            return 3; // V3 NOTE
+        }
+        if (tpage == PL_PAGE_LAYER1 + 1) {
+            return 4; // V4 NOTE
+        }
+        return 7; // KICK
     }
-    static const uint8_t VAL[PL_QMOD_QUICK_N] = {5, 5, 6, 13, 10, 11}; // _, KICK, SNARE, STEP, BEAT, BAR
+    static const uint8_t VAL[PL_QMOD_QUICK_N] = {7, 7, 8, 15, 12, 13}; // _, KICK, SNARE, STEP, BEAT, BAR
     return VAL[i];
 }
 

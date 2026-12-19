@@ -28,14 +28,18 @@
 static const char *TAG = "panel";
 
 _Static_assert(ACID_PAGE_PETRI == PL_PAGE_PETRI && ACID_BSP_PETRI == 18 && ACID_TYPE_PETRI == PL_TYPE_PETRI &&
-                   ACID_TYPE_DRAW == PL_TYPE_DRAW && ACID_LAYER_OFF == PL_LAYER_OFF &&
+                   ACID_TYPE_DRAW == PL_TYPE_DRAW && ACID_TYPE_POLY_VA == PL_TYPE_POLY_VA &&
+                   ACID_TYPE_POLY_EP == PL_TYPE_POLY_EP && ACID_TYPE_OFF == PL_TYPE_OFF &&
                    ACID_PETRI_TABLE == PL_PETRI_POINTS,
                "petri numbers shared by synth and panel (pl_proto.h, pl_page_bsp)");
-_Static_assert(ACID_PAGES == PL_PAGES && ACID_PAGE_GRIDS == PL_PAGE_GRIDS && ACID_USER_FIRST == PL_USER_FIRST &&
-                   ACID_PAGE_REVERB == PL_PAGE_REVERB && ACID_REVERB_KNOBS == PL_REVERB_KNOBS &&
-                   ACID_PAGE_PITCH == PL_PAGE_PITCH && ACID_PITCH_KNOBS == PL_PITCH_KNOBS,
+_Static_assert(ACID_PAGES == PL_PAGES && ACID_PAGE_BUS == PL_PAGE_BUS && ACID_PAGE_GRIDS == PL_PAGE_GRIDS &&
+                   ACID_USER_FIRST == PL_USER_FIRST && ACID_PAGE_REVERB == PL_PAGE_REVERB &&
+                   ACID_REVERB_KNOBS == PL_REVERB_KNOBS && ACID_PAGE_PITCH == PL_PAGE_PITCH &&
+                   ACID_PITCH_KNOBS == PL_PITCH_KNOBS && ACID_PAGE_MOD1 == PL_PAGE_MOD1,
                "synth and panel page numbering");
-_Static_assert(sizeof(pl_snapshot2_t) <= PL_PAYLOAD_MAX, "snapshot2 fits UART frame");
+_Static_assert(sizeof(pl_snapshot_t) <= PL_PAYLOAD_MAX && sizeof(pl_snapshot2_t) <= PL_PAYLOAD_MAX &&
+                   sizeof(pl_scene_data_t) <= PL_PAYLOAD_MAX,
+               "snapshot and scene frames fit UART payload");
 _Static_assert(ACID_SEQ_REST == PL_SEQ_REST && ACID_SEQ_DEG == PL_SEQ_DEG && ACID_SEQ_ACC == PL_SEQ_ACC &&
                    ACID_SEQ_SLIDE == PL_SEQ_SLIDE && ACID_SEQ_EMPTY == PL_SEQ_EMPTY && ACID_SEQ_SYNTHS == PL_SEQ_SYNTHS &&
                    ACID_SEQ_PATS == PL_SEQ_PATS && ACID_SEQ_STEPS == PL_SEQ_STEPS && ACID_SEQ_ROWS == PL_SEQ_ROWS &&
@@ -47,7 +51,10 @@ _Static_assert(ACID_PAGE_MOD1 == PL_PAGE_MOD1 && ACID_BSP_MOD_FIRST == PL_BSP_MO
                    ACID_SHAPE_ENV == PL_MOD_SHAPE_ENV && ACID_DRAW_POINTS == PL_WAVE_POINTS &&
                    ACID_DRAW_SLOTS == PL_WAVE_SLOTS,
                "modulator numbers shared by synth and panel");
-_Static_assert((int)PL_ROUTES == (int)ACID_ROUTES, "routes");
+_Static_assert((int)PL_ROUTES == (int)ACID_ROUTES && (int)PL_ROUTE_OWN == (int)ACID_ROUTE_OWN &&
+                   (int)PL_ROUTE_LAYER == (int)ACID_ROUTE_LAYER && (int)PL_ROUTE_DUO == (int)ACID_ROUTE_DUO &&
+                   (int)PL_ROUTE_POLY == (int)ACID_ROUTE_POLY && PL_VOICES == ACID_VOICES,
+               "routes and voices shared between synth and panel");
 _Static_assert(ACID_DSEQ_DRUMS == PL_DSEQ_DRUMS && ACID_DSEQ_PATS == PL_DSEQ_PATS &&
                    ACID_DSEQ_STEPS == PL_DSEQ_STEPS && ACID_DSEQ_ROWS == PL_DSEQ_ROWS &&
                    ACID_DSEQ_CELLS == PL_DSEQ_CELLS && ACID_DSEQ_SWING_MAX == PL_DSEQ_SWING_MAX &&
@@ -418,7 +425,7 @@ static void send_snapshot(void)
         snap2.pitch[e] = (uint8_t)acid_synth_knob(s_synth, ACID_PAGE_PITCH, e + 1);
     }
     send(PL_SNAPSHOT, &snap, sizeof snap);
-    send(PL_SNAPSHOT2, &snap2, sizeof snap2); // весь снимок с 14 страницами не влезает в один кадр
+    send(PL_SNAPSHOT2, &snap2, sizeof snap2); // вторая часть снимка: BSP, подхват, реверб, pitch
 }
 
 static void send_custom(int up)
@@ -570,7 +577,7 @@ static void link_task(void *arg)
                         __atomic_fetch_or(&s_rx_pending, 1u << RX_PETRI, __ATOMIC_RELEASE);
                         s_petri_count++;
                     }
-                } else if (((type >= PL_SEQ_STEP && type <= PL_SEQ_BPM) || type == PL_SEQ_SCALE || type == PL_SEQ_LEN || type == PL_SEQ_DIV || type == PL_SEQ_DUP || type == PL_LAYER_ROUTE || type == PL_SEQ_LOCK || type == PL_SEQ_HOLD || type == PL_SEQ_COPY) && len <= PANEL_SEQ_MAX) {
+                } else if (((type >= PL_SEQ_STEP && type <= PL_SEQ_BPM) || type == PL_SEQ_SCALE || type == PL_SEQ_LEN || type == PL_SEQ_DIV || type == PL_SEQ_DUP || type == PL_VOICE_ROUTE || type == PL_SEQ_LOCK || type == PL_SEQ_HOLD || type == PL_SEQ_COPY) && len <= PANEL_SEQ_MAX) {
                     seq_frame_t f = {.type = type};
                     memcpy(f.p, p, len);
                     rx_push(s_seq_q, RX_SEQ, &f);
@@ -663,10 +670,17 @@ static void link_task(void *arg)
             } else {
                 s_dseq_pat = -1;
             }
-            for (int k = 0; k < 2; k++) {
-                uint8_t route_buf[2];
-                if (pl_pack_layer_route(route_buf, k, acid_synth_route(s_synth, k)) == 2) {
-                    send(PL_LAYER_ROUTE, route_buf, 2);
+            // Два прохода: сначала OWN, затем ведомые, иначе цель выше по номеру ещё не станет OWN.
+            for (int pass = 0; pass < 2; pass++) {
+                for (int k = 0; k < ACID_VOICES; k++) {
+                    int mode = acid_synth_route(s_synth, k);
+                    if ((pass == 0) != (mode == ACID_ROUTE_OWN)) {
+                        continue;
+                    }
+                    uint8_t route_buf[3];
+                    if (pl_pack_voice_route(route_buf, k, mode, acid_synth_route_target(s_synth, k)) == 3) {
+                        send(PL_VOICE_ROUTE, route_buf, 3);
+                    }
                 }
             }
             s_chunk_synth = 0;

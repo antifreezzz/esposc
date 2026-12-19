@@ -33,9 +33,10 @@ static int play_differs(acid_synth_t *dry, acid_synth_t *wet, int ch, int n)
 static void only_send(acid_synth_t *s, int enc)
 {
     acid_synth_set_knob(s, 8, 15, 127);
-    for (int e = 0; e < 3; e++) {
-        acid_synth_set_knob(s, ACID_PAGE_REVERB, e + 1, e + 1 == enc ? 64 : 0);
+    for (int e = 1; e <= 4; e++) {
+        acid_synth_set_knob(s, ACID_PAGE_REVERB, e, e == enc ? 64 : 0);
     }
+    acid_synth_set_knob(s, ACID_PAGE_REVERB, 5, enc == 5 ? 64 : 0);
 }
 
 TEST(test_reverb_defaults_and_off_bit_exact)
@@ -44,7 +45,7 @@ TEST(test_reverb_defaults_and_off_bit_exact)
     memset(&b, 0, sizeof b);
     acid_synth_init(&a, SR);
     acid_synth_init(&b, SR);
-    static const int def[ACID_REVERB_KNOBS] = {64, 64, 64, 64, 50, 127};
+    static const int def[ACID_REVERB_KNOBS] = {64, 64, 64, 64, 64, 64, 50, 127};
     for (int e = 0; e < ACID_REVERB_KNOBS; e++) {
         CHECK(acid_synth_knob(&a, ACID_PAGE_REVERB, e + 1) == def[e]);
     }
@@ -72,32 +73,31 @@ TEST(test_reverb_kick_not_sent)
 
 TEST(test_reverb_each_send)
 {
-    static const int ch[] = {4, 5, 1};
-    static const int note_no[] = {48, 55, 42};
-    for (int e = 0; e < 3; e++) {
+    // V1..V4 (каналы 5..8) и ударка (канал 1) - у каждого свой посыл, V3/V4 симметричны V1/V2.
+    static const int ch[] = {4, 5, 6, 7, 1};
+    static const int note[] = {48, 55, 50, 52, 42};
+    for (int e = 0; e < 5; e++) {
         memset(&a, 0, sizeof a);
         memset(&b, 0, sizeof b);
         acid_synth_init(&a, SR);
         acid_synth_init(&b, SR);
+        if (e >= 2 && e <= 3) {
+            int voice = e; // V3/V4
+            int page = ACID_PAGE_LAYER1 + voice - 2;
+            acid_synth_set_knob(&a, page, 1, 0);
+            acid_synth_set_knob(&b, page, 1, 0);
+            acid_synth_set_route(&a, voice, ACID_ROUTE_OWN, voice);
+            acid_synth_set_route(&b, voice, ACID_ROUTE_OWN, voice);
+        }
         only_send(&b, e + 1);
-        CHECK(play_differs(&a, &b, ch[e], note_no[e]));
+        CHECK(play_differs(&a, &b, ch[e], note[e]));
         CHECK(acid_reverb_active(&b.reverb));
+        CHECK(acid_synth_knob(&b, ACID_PAGE_REVERB, e + 1) == 64);
+        // Соседние посылы остались нулевыми (кроме ударки при e == 4).
+        for (int k = 1; k <= 4; k++) {
+            CHECK(acid_synth_knob(&b, ACID_PAGE_REVERB, k) == (k == e + 1 ? 64 : 0));
+        }
     }
-}
-
-
-// Текущий blob (27 типов) в расклад версий 4..11 (26 типов): у каждого слота нет строки ручек DRAW.
-static size_t to_old(uint8_t *dst, const uint8_t *src)
-{
-    const size_t old_slot = 1 + ACID_TYPES_V11 * ACID_KNOBS, new_slot = 1 + ACID_TYPES * ACID_KNOBS;
-    memcpy(dst, src, 4);
-    const uint8_t *s = src + 4;
-    uint8_t *d = dst + 4;
-    for (int k = 0; k < 2 * ACID_SLOTS; k++, s += new_slot, d += old_slot) {
-        memcpy(d, s, old_slot);
-    }
-    memcpy(d, s, (size_t)(ACID_SYNTH_BLOB_V11 - 4 - 2 * ACID_SLOTS * old_slot));
-    return ACID_SYNTH_BLOB_V11;
 }
 
 TEST(test_reverb_blob_import_and_roundtrip)
@@ -106,54 +106,29 @@ TEST(test_reverb_blob_import_and_roundtrip)
     memset(&b, 0, sizeof b);
     acid_synth_init(&a, SR);
     acid_synth_init(&b, SR);
-    static const int val[ACID_REVERB_KNOBS] = {11, 22, 33, 77, 88, 99};
+    static const int val[ACID_REVERB_KNOBS] = {11, 22, 33, 77, 88, 99, 66, 44};
     for (int e = 0; e < ACID_REVERB_KNOBS; e++) {
         acid_synth_set_knob(&a, ACID_PAGE_REVERB, e + 1, val[e]);
     }
     uint8_t blob[ACID_SYNTH_BLOB];
     CHECK(acid_synth_export(&a, blob, sizeof blob) == ACID_SYNTH_BLOB);
-    CHECK(blob[3] == 12);
+    CHECK(blob[3] == 13);
     CHECK(acid_synth_import(&b, blob, sizeof blob));
     for (int e = 0; e < ACID_REVERB_KNOBS; e++) {
         CHECK(acid_synth_knob(&b, ACID_PAGE_REVERB, e + 1) == val[e]);
     }
-    static uint8_t old[ACID_SYNTH_BLOB];
-    to_old(old, blob);
-    old[3] = 5;
-    acid_synth_init(&b, SR);
-    CHECK(acid_synth_import(&b, old, ACID_SYNTH_BLOB_V5));
-    static const int def[ACID_REVERB_KNOBS] = {64, 64, 64, 64, 50, 127};
-    for (int e = 0; e < ACID_REVERB_KNOBS; e++) {
-        CHECK(acid_synth_knob(&b, ACID_PAGE_REVERB, e + 1) == def[e]);
+    static const int def[ACID_REVERB_KNOBS] = {64, 64, 64, 64, 64, 64, 50, 127};
+    for (int ver = 1; ver <= 12; ver++) {
+        blob[3] = (uint8_t)ver;
+        acid_synth_init(&b, SR);
+        CHECK(acid_synth_import(&b, blob, sizeof blob) == 0);
+        for (int e = 0; e < ACID_REVERB_KNOBS; e++) {
+            CHECK(acid_synth_knob(&b, ACID_PAGE_REVERB, e + 1) == def[e]);
+        }
     }
-    CHECK(acid_synth_export(&b, blob, sizeof blob) == ACID_SYNTH_BLOB);
-    CHECK(blob[3] == 12);
-    // Версия 7: пять ручек, ширины нет - полная.
-    acid_synth_init(&a, SR);
-    for (int e = 0; e < ACID_REVERB_KNOBS; e++) {
-        acid_synth_set_knob(&a, ACID_PAGE_REVERB, e + 1, val[e]);
-    }
-    CHECK(acid_synth_export(&a, blob, sizeof blob) == ACID_SYNTH_BLOB);
-    to_old(old, blob);
-    old[3] = 7;
-    acid_synth_init(&b, SR);
-    CHECK(acid_synth_import(&b, old, ACID_SYNTH_BLOB_V7));
-    for (int e = 0; e < 5; e++) {
-        CHECK(acid_synth_knob(&b, ACID_PAGE_REVERB, e + 1) == val[e]);
-    }
-    CHECK(acid_synth_knob(&b, ACID_PAGE_REVERB, 6) == 127);
-    // Версия 6 (сборка одного дня): wet лежал на месте LYR HALF (FX 15). Переезжает на FX 16, LYR HALF выключен.
-    acid_synth_init(&a, SR);
-    acid_synth_set_knob(&a, 8, 14, 0);
-    acid_synth_set_knob(&a, 8, 15, 0);
-    CHECK(acid_synth_export(&a, blob, sizeof blob) == ACID_SYNTH_BLOB);
-    to_old(old, blob);
-    old[3] = 6;
-    old[ACID_SYNTH_BLOB_V4 + 6 * ACID_KNOBS + 14] = 90; // эффекты - седьмая из сохраняемых страниц
-    acid_synth_init(&b, SR);
-    CHECK(acid_synth_import(&b, old, ACID_SYNTH_BLOB_V7));
-    CHECK(acid_synth_knob(&b, 8, 15) == 90);
-    CHECK(acid_synth_knob(&b, 8, 14) == 0 && !b.layer_half);
+    blob[3] = 13;
+    CHECK(acid_synth_import(&b, blob, sizeof blob - 1) == 0);
+    CHECK(acid_synth_import(&b, blob, sizeof blob) == 1);
 }
 
 // Ширина: wet = разница с сухим синтом. На 0 оба канала wet одинаковы (моно), на 127 - как раньше, разные.
@@ -164,7 +139,7 @@ static float wet_side(int width)
     acid_synth_init(&a, SR);
     acid_synth_init(&b, SR);
     acid_synth_set_knob(&b, 8, 15, 127);
-    acid_synth_set_knob(&b, ACID_PAGE_REVERB, 6, width);
+    acid_synth_set_knob(&b, ACID_PAGE_REVERB, 8, width);
     note(&a, 4, 48);
     note(&b, 4, 48);
     float dl[CH], dr[CH], wl[CH], wr[CH];

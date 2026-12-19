@@ -7,13 +7,8 @@
 #define TYPE_ENC 1
 #define PAGE_SYNTH1 6
 
-static const uint8_t MAGIC[4] = {'S', 'C', 'N', 5}; // 3: 13 страниц (Grids), 4: 14 (чашка Петри), 5: тип DRAW
-#define OLD_BLOB(pages) (4 + 1 + ACID_SCENES * (pages) * ACID_KNOBS + sizeof(((acid_scene_t *)0)->user))
-// Старые версии: 1 - 10 страниц (без слоёв), 2 - 12 (без Grids), 3 - 13, 4 - 14 без DRAW.
-static const struct {
-    uint8_t ver, pages;
-} OLD[] = {{1, 10}, {2, 12}, {3, 13}, {4, 14}};
-#define UNSET 0xFF // ручка в сцене не задана (старая сцена без слоёв или Grids): вызов её не трогает
+static const uint8_t MAGIC[4] = {'S', 'C', 'N', 6}; // 6: 15 страниц (добавлена BUS), 4-ре голоса и типы 0..29
+#define UNSET 0xFF // ручка в сцене не задана: вызов её не трогает
 
 void acid_scene_init(acid_scene_t *sc)
 {
@@ -56,7 +51,7 @@ int acid_scene_recall(acid_scene_t *sc, int n, int bars)
     return 1;
 }
 
-// Страница с типом синтеза: синты и их слои.
+// Страница с типом синтеза: четыре голоса V1..V4.
 static int typed(int p)
 {
     return p == PAGE_SYNTH1 || p == PAGE_SYNTH1 + 1 || p == ACID_PAGE_LAYER1 || p == ACID_PAGE_LAYER1 + 1;
@@ -189,8 +184,12 @@ int acid_scene_step(acid_scene_t *sc, acid_link_t *l, acid_synth_t *s)
         if (!is_type(p, e) && sc->knob[sc->cur][p][e] != UNSET) {
             int v = want(sc, p, e);
             if (acid_synth_user_knob(s, p, e) != v) {
+                int mp;
                 put(l, s, p, e, v);
                 budget--;
+                if (acid_synth_bus_pair(p, e, &mp) >= 0) {
+                    budget--; // зеркальная ячейка шины меняется тем же куском
+                }
                 sc->dirty = 1;
             }
         }
@@ -226,45 +225,11 @@ size_t acid_scene_export(const acid_scene_t *sc, void *buf, size_t cap)
     return ACID_SCENE_BLOB;
 }
 
-// Старый blob (pages страниц): эти страницы как были, остальные не заданы.
-static int import_old(acid_scene_t *sc, const uint8_t *b, int pages, int v1)
-{
-    size_t len = OLD_BLOB(pages);
-    for (size_t i = 5; i < len; i++) {
-        if (b[i] > 127 && (v1 || i >= 5 + (size_t)ACID_SCENES * pages * ACID_KNOBS || b[i] != UNSET)) {
-            return 0;
-        }
-    }
-    sc->used = b[4];
-    memset(sc->knob, UNSET, sizeof sc->knob);
-    for (int n = 0; n < ACID_SCENES; n++) {
-        memcpy(sc->knob[n], b + 5 + n * pages * ACID_KNOBS, (size_t)pages * ACID_KNOBS);
-    }
-    memcpy(sc->user, b + 5 + ACID_SCENES * pages * ACID_KNOBS, sizeof sc->user);
-    for (int n = 0; n < ACID_SCENES; n++) {
-        for (int k = 0; k < ACID_SLOTS; k++) {
-            uint8_t *t = &sc->knob[n][ACID_PAGE_LAYER1 + k][1];
-            if (*t == 25) {
-                *t = ACID_LAYER_OFF; // до PETRI 25 был «выкл» слоя, теперь это PETRI, которого у слоя нет
-            }
-            if (*t == 26) {
-                *t = ACID_LAYER_OFF; // до DRAW 26 был «выкл» слоя, у синтов DRAW появился позже
-            }
-        }
-    }
-    return 1;
-}
-
 int acid_scene_import(acid_scene_t *sc, const void *buf, size_t len)
 {
     const uint8_t *b = buf;
-    for (size_t k = 0; k < sizeof OLD / sizeof OLD[0]; k++) {
-        if (len == OLD_BLOB(OLD[k].pages) && memcmp(b, MAGIC, 3) == 0 && b[3] == OLD[k].ver) {
-            return import_old(sc, b, OLD[k].pages, OLD[k].ver == 1);
-        }
-    }
     if (len != ACID_SCENE_BLOB || memcmp(b, MAGIC, sizeof MAGIC) != 0) {
-        return 0;
+        return 0; // старые SCN отвергаются
     }
     for (size_t i = 5; i < len; i++) {
         if (b[i] > 127 && !(i < 5 + sizeof sc->knob && b[i] == UNSET)) {

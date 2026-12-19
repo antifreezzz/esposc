@@ -2,6 +2,17 @@
 
 #include "acid_sched.h"
 
+// Заглушка POLY VA/EP до этапов 4b/4c: движок молчит.
+static int poly_stub_render(void *state, const acid_voice_ctl_t *ctl, float *out, int n)
+{
+    (void)state;
+    (void)ctl;
+    for (int i = 0; i < n; i++) {
+        out[i] = 0.0f;
+    }
+    return 0;
+}
+
 // Адаптеры движков подключаются к ops по мере перевода голоса на общий тракт.
 // Пока таблица несет метаданные типа и цену для планировщика; вызовы ops только куском.
 #define ENGINE_META(tag_name, poly, vfilt, cost) \
@@ -21,7 +32,8 @@
     }
 
 // Цены моделей Plaits 0..23, те же значения, что PLAITS_COST_US в acid_sched.c (сверяет host/test_slot).
-// Индексы совпадают с номерами типов acid_synth.h: 0 - 303, 1..24 - Plaits 0..23, 25 - PETRI, 26 - DRAW.
+// Индексы совпадают с номерами типов acid_synth.h: 0 - 303, 1..24 - Plaits 0..23, 25 - PETRI,
+// 26 - DRAW, 27 - POLY VA, 28 - POLY EP; OFF (29) в таблице нет.
 static const acid_engine_ops_t ENGINE_OPS[ACID_TYPES] = {
     [0] = ENGINE_META("303", 0, 1, ACID_303_COST_US),
     [1] = ENGINE_META("PLAITS 0", 0, 0, 334),
@@ -50,6 +62,8 @@ static const acid_engine_ops_t ENGINE_OPS[ACID_TYPES] = {
     [24] = ENGINE_META("PLAITS 23", 0, 0, 132),
     [25] = ENGINE_META("PETRI", 1, 1, PETRI_COST_US),
     [26] = ENGINE_META("DRAW", 0, 0, DRAW_COST_US),
+    [27] = {.name = "POLY VA", .is_poly = 1, .uses_vfilt = 0, .cost_us_48k = 0, .render = poly_stub_render},
+    [28] = {.name = "POLY EP", .is_poly = 1, .uses_vfilt = 0, .cost_us_48k = 0, .render = poly_stub_render},
 };
 
 const acid_engine_ops_t *acid_engine_get(int type)

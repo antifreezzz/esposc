@@ -59,14 +59,14 @@ TEST(test_model_snapshot_replaces_all)
     memset(&s2, 0, sizeof s2);
     s2.bsp_pos[2] = 55;
     s2.held[(6 * 16 + 2) / 8] = (uint8_t)(1 << ((6 * 16 + 2) % 8));
-    for (int e = 1; e <= 6; e++) {
+    for (int e = 1; e <= PL_REVERB_KNOBS; e++) {
         s2.reverb[e - 1] = (uint8_t)(20 + e);
     }
     pl_model_apply(&m, PL_SNAPSHOT2, (const uint8_t *)&s2, sizeof s2, 20);
     CHECK(m.have && m.mode == 1 && m.bsp_page == 3);
     CHECK(m.demo == 1);
     CHECK(m.raw[6][2] == 62 && m.raw[9][15] == 105);
-    for (int e = 1; e <= 6; e++) {
+    for (int e = 1; e <= PL_REVERB_KNOBS; e++) {
         CHECK(m.reverb[e] == 20 + e);
     }
     CHECK(m.bsp_pos[2] == 55);
@@ -157,7 +157,9 @@ TEST(test_reverb_local_set)
     CHECK(m.reverb[2] == 40 && m.reverb_held[2] == 1);
     CHECK(m.raw[8][2] == 0 && m.mod_knob[0][2] == 0);
     CHECK(pl_model_local_set(&m, PL_PAGE_REVERB, 0, 40) == 0);
-    CHECK(pl_model_local_set(&m, PL_PAGE_REVERB, 7, 40) == 0);
+    CHECK(pl_model_local_set(&m, PL_PAGE_REVERB, 7, 40) == 1 && m.reverb[7] == 40);
+    CHECK(pl_model_local_set(&m, PL_PAGE_REVERB, 8, 41) == 1 && m.reverb[8] == 41);
+    CHECK(pl_model_local_set(&m, PL_PAGE_REVERB, 9, 42) == 0);
 }
 
 TEST(test_toast_skips_empty_knob)
@@ -554,17 +556,50 @@ TEST(test_pitch_local_set)
     CHECK(pl_model_local_set(&m, PL_PAGE_PITCH, 0, 1) == 0 && pl_model_local_set(&m, PL_PAGE_PITCH, 6, 1) == 0);
 }
 
-TEST(test_model_layer_route)
+TEST(test_model_voice_route)
 {
     pl_model_t m;
     pl_model_init(&m);
-    CHECK(m.layer_route[0] == 0);
-    CHECK(m.layer_route[1] == 1);
-    CHECK(pl_model_layer_route(&m, 0, 2) == 2);
-    CHECK(m.layer_route[0] == 2);
-    uint8_t payload[2] = {1, 4};
-    pl_model_apply(&m, PL_LAYER_ROUTE, payload, 2, 100);
-    CHECK(m.layer_route[1] == 4);
+    CHECK(m.route[0].mode == PL_ROUTE_OWN && m.route[0].target == 0);
+    CHECK(m.route[1].mode == PL_ROUTE_OWN && m.route[1].target == 1);
+    CHECK(m.route[2].mode == PL_ROUTE_LAYER && m.route[2].target == 0);
+    CHECK(m.route[3].mode == PL_ROUTE_LAYER && m.route[3].target == 1);
+
+    // Уход OWN-голоса переводит его ведомых в OWN.
+    CHECK(pl_model_voice_route(&m, 0, PL_ROUTE_LAYER, 1) == 1);
+    CHECK(m.route[0].mode == PL_ROUTE_LAYER && m.route[0].target == 1);
+    CHECK(m.route[2].mode == PL_ROUTE_OWN && m.route[2].target == 2);
+    CHECK(m.route[3].mode == PL_ROUTE_LAYER && m.route[3].target == 1);
+
+    // Цепочка и цикл запрещены: цель обязана быть в OWN и не равна себе.
+    CHECK(pl_model_voice_route(&m, 0, PL_ROUTE_LAYER, 0) == 0);
+    CHECK(pl_model_voice_route(&m, 3, PL_ROUTE_LAYER, 0) == 0);
+    CHECK(pl_model_voice_route(&m, 1, PL_ROUTE_LAYER, 1) == 0);
+    CHECK(m.route[3].mode == PL_ROUTE_LAYER && m.route[3].target == 1);
+    // Цикл V1 -> V2 -> V1 запрещён: после V1 в LAYER на V2 цель V2 больше не OWN.
+    CHECK(pl_model_voice_route(&m, 1, PL_ROUTE_LAYER, 0) == 0);
+    CHECK(m.route[1].mode == PL_ROUTE_OWN && m.route[1].target == 1);
+
+    // POLY хранится как (mode, target); уход голоса из OWN сбрасывает зависимых.
+    CHECK(pl_model_voice_route(&m, 1, PL_ROUTE_POLY, 2) == 1);
+    CHECK(m.route[1].mode == PL_ROUTE_POLY && m.route[1].target == 2);
+    CHECK(m.route[3].mode == PL_ROUTE_OWN && m.route[3].target == 3);
+    CHECK(pl_model_voice_route(&m, 0, PL_ROUTE_OWN, 2) == 1); // у OWN target нормализуется
+    CHECK(m.route[0].mode == PL_ROUTE_OWN && m.route[0].target == 0);
+    CHECK(pl_model_voice_route(&m, 2, PL_ROUTE_POLY, 0) == 1);
+    CHECK(m.route[2].mode == PL_ROUTE_POLY && m.route[2].target == 0);
+    CHECK(pl_model_voice_route(&m, 4, PL_ROUTE_OWN, 0) == 0);
+    CHECK(pl_model_voice_route(&m, 0, PL_ROUTES, 0) == 0);
+    CHECK(pl_model_voice_route(&m, 1, PL_ROUTE_OWN, 4) == 0);
+
+    // Кадр PL_VOICE_ROUTE применяется и не даёт собрать цепочку.
+    pl_model_init(&m);
+    uint8_t payload[3] = {3, PL_ROUTE_DUO, 0};
+    pl_model_apply(&m, PL_VOICE_ROUTE, payload, 3, 100);
+    CHECK(m.route[3].mode == PL_ROUTE_DUO && m.route[3].target == 0);
+    uint8_t bad[3] = {2, PL_ROUTE_LAYER, 3}; // V3 -> V4, а V4 теперь не OWN
+    pl_model_apply(&m, PL_VOICE_ROUTE, bad, 3, 110);
+    CHECK(m.route[2].mode == PL_ROUTE_LAYER && m.route[2].target == 0);
 }
 
 TEST(test_model_seq_lock)
@@ -783,7 +818,7 @@ int main(void)
     RUN(test_scene_state_applied);
     RUN(test_seq_dump_pos_and_local_edits);
     RUN(test_pitch_local_set);
-    RUN(test_model_layer_route);
+    RUN(test_model_voice_route);
     RUN(test_model_seq_lock);
     RUN(test_model_seq_chunk_resets_locks);
     TEST_MAIN_END();

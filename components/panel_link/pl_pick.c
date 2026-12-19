@@ -85,7 +85,11 @@ int pl_pick_view(const pl_model_t *m, int page, int enc, int *tp, int *te)
         return pl_pick_kind(page, enc, m->mod_knob[page - PL_PAGE_MOD1]);
     }
     if (pl_mix_is(page)) { // вкладка MIX: класс цели, пустой слот - ничего
-        return pl_view_mix(m, page, enc, tp, te) ? pl_pick_kind(*tp, *te, m->raw[*tp]) : PL_PICK_NONE;
+        if (!pl_view_mix(m, page, enc, tp, te)) {
+            return PL_PICK_NONE;
+        }
+        const uint8_t *raw = pl_model_raw(m, *tp);
+        return raw ? pl_pick_kind(*tp, *te, raw) : PL_PICK_NONE;
     }
     if (page >= PL_PAGE_MOD1 + PL_MOD_PAGES) {
         return PL_PICK_NONE;
@@ -119,7 +123,7 @@ int pl_pick_value(int page, int enc, const uint8_t raw[16], int slot)
     int lo, hi, skip = pl_knob_skip(page, enc, raw);
     span(page, enc, raw, &lo, &hi);
     int v = lo + slot;
-    return skip >= lo && v >= skip ? v + 1 : v; // TYPE слоя: PETRI пропущен, OFF на его месте
+    return skip >= lo && v >= skip ? v + 1 : v; // пропуск значения (сейчас список без пропусков)
 }
 
 int pl_pick_slot(int page, int enc, const uint8_t raw[16], int v)
@@ -151,10 +155,10 @@ int pl_pick_grab(int page, int enc, const uint8_t raw[16], int hold)
     return k == PL_PICK_GRID && !hold && !(is_synth(page) && enc == 1);
 }
 
-// Столбцы по числу значений: типы - прежняя сетка 4x7, короткий список - один ряд.
+// Столбцы по числу значений: типы - сетка 4 столбца, короткий список - один ряд.
 static void layout(int n, int *cols, int *rows, int *sx, int *sy, int *y0)
 {
-    *cols = n <= 3 ? (n > 0 ? n : 1) : n <= 9 ? 3 : n <= 16 || n > 25 ? 4 : 5;
+    *cols = n <= 3 ? (n > 0 ? n : 1) : n <= 9 ? 3 : n <= 16 ? 4 : 5;
     *rows = (n + *cols - 1) / *cols;
     if (*rows < 1) {
         *rows = 1;
@@ -163,9 +167,6 @@ static void layout(int n, int *cols, int *rows, int *sx, int *sy, int *y0)
     *sy = AREA_H / *rows;
     *sy = *sy > MAX_STEP_Y ? MAX_STEP_Y : *sy;
     *y0 = Y0 + (AREA_H - *rows * *sy) / 2;
-    if (n > 25) {
-        *y0 = Y0; // типы - как раньше, от шапки
-    }
 }
 
 void pl_pick_rect(int n, int slot, int *x, int *y, int *w, int *h)

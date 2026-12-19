@@ -31,11 +31,11 @@ TEST(test_qmod_resolve)
     CHECK(pl_qmod_resolve(&m, 10, 2, &tp, &te) && tp == 10 && te == 2);
 
     // Псевдонимы MIX -> штатная цель.
-    CHECK(pl_qmod_resolve(&m, PL_PAGE_MIX_V1, 1, &tp, &te) && tp == 0 && te == 3);
+    CHECK(pl_qmod_resolve(&m, PL_PAGE_MIX_V1, 1, &tp, &te) && tp == PL_PAGE_BUS && te == 1);
     CHECK(pl_qmod_resolve(&m, PL_PAGE_MIX_V2, 5, &tp, &te) && tp == 7 && te == 13);
-    m.layer_route[0] = 1; // V3 -> V2
-    CHECK(pl_qmod_resolve(&m, PL_PAGE_MIX_V3, 2, &tp, &te) && tp == 0 && te == 14);
+    CHECK(pl_qmod_resolve(&m, PL_PAGE_MIX_V3, 2, &tp, &te) && tp == PL_PAGE_BUS && te == 8);
     CHECK(pl_qmod_resolve(&m, PL_PAGE_MIX_DRUMS, 1, &tp, &te) && tp == 0 && te == 5);
+    CHECK(pl_qmod_resolve(&m, PL_PAGE_BUS, 2, &tp, &te) && tp == PL_PAGE_BUS && te == 2);
 
     // Одиночный псевдоним MACRO разрешается, многоцелевой макрос отвергается.
     m.user_t[0][1][0] = (pl_target_t){6 << 4 | 2, 0, 127};
@@ -132,10 +132,10 @@ TEST(test_qmod_layout_and_hits)
     int mid = pl_qmod_bar_val(PL_QM_DEPTH, 0, 0, x + w / 2);
     CHECK(mid >= 62 && mid <= 65);
 
-    // Быстрые кнопки TRIG при ENV: для V1/V3 NOTE -> V1 NOTE (1), для V2/V4 -> V2 NOTE (2).
-    CHECK(pl_qmod_trig_val(6, 0) == 1 && pl_qmod_trig_val(10, 0) == 1);
-    CHECK(pl_qmod_trig_val(7, 0) == 2 && pl_qmod_trig_val(11, 0) == 2);
-    CHECK(pl_qmod_trig_val(1, 0) == 5); // барабаны -> KICK
+    // Быстрые кнопки TRIG при ENV: V1..V4 NOTE -> 1..4 (NOTE1..NOTE4), барабаны -> KICK (7).
+    CHECK(pl_qmod_trig_val(6, 0) == 1 && pl_qmod_trig_val(10, 0) == 3);
+    CHECK(pl_qmod_trig_val(7, 0) == 2 && pl_qmod_trig_val(11, 0) == 4);
+    CHECK(pl_qmod_trig_val(1, 0) == 7); // барабаны -> KICK
     CHECK(pl_qmod_sync_val(0) == 0 && pl_qmod_sync_val(1) == 1 && pl_qmod_sync_val(5) == 7);
 }
 

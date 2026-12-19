@@ -16,8 +16,8 @@ static float buf[4800];
 
 TEST(snapshot_fits)
 {
-    CHECK(PL_PAGES == 14 && PL_PAGE_PETRI == 13 && PL_USER_FIRST == 14);
-    CHECK(ACID_PAGES == 14 && ACID_PAGE_PETRI == 13);
+    CHECK(PL_PAGES == 15 && PL_PAGE_PETRI == 13 && PL_USER_FIRST == 15);
+    CHECK(ACID_PAGES == 15 && ACID_PAGE_PETRI == 13);
     CHECK(sizeof(pl_snapshot_t) <= PL_PAYLOAD_MAX);
     CHECK(sizeof(pl_snapshot2_t) <= PL_PAYLOAD_MAX);
     uint8_t f[PL_FRAME_MAX];
@@ -73,7 +73,7 @@ TEST(bsp_cc_reaches_petri_page)
     acid_synth_render(&s, buf, 4800);
 }
 
-// Сцены версии 3 (13 страниц) после прошивки: страницы на месте, «Чашка» не задана.
+// Старые сцены (SCN версий 1..5, в т.ч. 13 страниц) отвергаются чисто.
 TEST(scene_imports_13_pages)
 {
     const size_t user = sizeof sc.user;
@@ -81,17 +81,11 @@ TEST(scene_imports_13_pages)
     memset(blob, 0xFF, sizeof blob);
     memcpy(blob, "SCN\x03", 4);
     blob[4] = 1;
-    blob[5 + 6 * ACID_KNOBS + 2] = 77; // сцена 0, страница 6, энкодер 3
-    blob[5 + 10 * ACID_KNOBS + 1] = 25; // слой 1 «выкл» по-старому
-    blob[5 + 11 * ACID_KNOBS + 1] = 7;  // слой 2 - модель 7
-    memset(blob + 5 + ACID_SCENES * 13 * ACID_KNOBS, 0, user); // значения своих страниц в старом blob - 0..127
+    memset(blob + 5 + ACID_SCENES * 13 * ACID_KNOBS, 0, user);
     acid_scene_init(&sc);
-    CHECK(acid_scene_import(&sc, blob, sizeof blob) == 1);
-    CHECK(sc.used == 1);
-    CHECK(sc.knob[0][6][2] == 77);
-    CHECK(sc.knob[0][ACID_PAGE_PETRI][2] == 0xFF);
-    CHECK(sc.knob[0][ACID_PAGE_LAYER1][1] == ACID_LAYER_OFF); // 25 был «выкл», теперь это PETRI
-    CHECK(sc.knob[0][ACID_PAGE_LAYER1 + 1][1] == 7);
+    CHECK(acid_scene_import(&sc, blob, sizeof blob) == 0);
+    blob[3] = 6;
+    CHECK(acid_scene_import(&sc, blob, sizeof blob) == 0); // размер старый
 }
 
 // Короткий аккорд (короче окна дребезга): все голоса чашки отпускаются.

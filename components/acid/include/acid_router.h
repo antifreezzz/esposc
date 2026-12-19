@@ -2,13 +2,13 @@
 
 #include "acid_synth.h"
 
-// Маршрутизация нот и голосов (слоты 0-1, слои 2-3): OWN / LAYER / DUO, стек удерживаемых нот,
+// Маршрутизация нот и голосов voice[0..3]: OWN / LAYER / DUO / POLY, стек удерживаемых нот,
 // дребезг пэдов BSP, дрон и перестройка по тональности. Только фаза событий: без локов, аллокаций и логов.
 
 // Новая нота голоса: со слайдом только глайд, без него перезапуск огибающих.
 void acid_router_voice_note(acid_synth_t *s, acid_voice_t *v, int note, int accent, int slide);
 
-// Нота синта/дорожки (0..3): слот и слои с учетом layer_route.
+// Нота дорожки synth (0..3): если голос в OWN, раздаётся ему и ведомым LAYER/DUO/POLY целевого голоса.
 void acid_router_note(acid_synth_t *s, int synth, int on, int note, int vel);
 
 // Канал MIDI -> синт/дорожка 0..3 (каналы 5..8), -1 - не нота синта.
@@ -24,9 +24,12 @@ int acid_router_bsp_held(const acid_synth_t *s, int synth, int note);
 // Синхронизация стека нот слоя с синтом при включении слоя.
 void acid_router_layer_sync(acid_voice_t *lv, const acid_voice_t *v);
 
-// Смена маршрута слоя: сбрасывает залипшие ноты слоя и подключает свою дорожку секвенсера.
-void acid_router_set_route(acid_synth_t *s, int layer_idx, int route);
-int acid_router_route(const acid_synth_t *s, int layer_idx);
+// Смена маршрута голоса: mode ACID_ROUTE_*, target 0..3. Цель LAYER/DUO/POLY обязана быть в OWN и не равна
+// самому голосу; уход голоса из OWN сбрасывает зависимые голоса в OWN. Сбрасывает залипшие ноты и подключает
+// свою дорожку секвенсера при переходе в OWN.
+void acid_router_set_route(acid_synth_t *s, int voice, int mode, int target);
+int acid_router_route(const acid_synth_t *s, int voice);
+int acid_router_route_target(const acid_synth_t *s, int voice);
 
 // Отпустить все ноты и сбросить bsp_held (паника, хвосты доигрывают без щелчка).
 void acid_router_notes_off(acid_synth_t *s);

@@ -60,7 +60,7 @@ TEST(test_view_cell_mod_page)
     pl_view_cell(&m, PL_PAGE_MOD1 + 1, 2, &c);
     CHECK(!strcmp(c.label, "RATE") && c.v == 100 && c.lo == 0 && c.hi == 127 && !c.bipolar);
     pl_view_cell(&m, PL_PAGE_MOD1 + 1, 4, &c);
-    CHECK(!strcmp(c.label, "TRIG") && c.held == 1 && c.hi == 13);
+    CHECK(!strcmp(c.label, "TRIG") && c.held == 1 && c.hi == 15);
     pl_view_cell(&m, PL_PAGE_MOD1 + 1, 11, &c);
     CHECK(!strcmp(c.label, "DEPTH 3") && c.bipolar && c.v == 100 && !strcmp(c.text, "+36") && c.src == NULL);
     pl_view_cell(&m, PL_PAGE_MOD1 + 1, 13, &c);
@@ -118,10 +118,10 @@ TEST(test_pickable_pages)
 {
     setup();
     for (int p = 0; p < PL_PAGES; p++) {
-        int want = p <= 8 || (p >= 10 && p <= 12);
+        int want = p <= 8 || (p >= 10 && p <= 12) || p == PL_PAGE_BUS;
         CHECK(pl_mod_page_has_target(&m, p) == want);
     }
-    m.raw[10][1] = PL_LAYER_OFF; // выключенный слой - плавных ручек нет
+    m.raw[10][1] = PL_TYPE_OFF; // выключенный слой - плавных ручек нет
     CHECK(!pl_mod_page_has_target(&m, 10) && pl_mod_page_has_target(&m, 11));
     CHECK(!pl_mod_page_has_target(&m, PL_USER_FIRST) && !pl_mod_page_has_target(&m, PL_PAGE_MOD1) && !pl_mod_page_has_target(&m, -1));
 }

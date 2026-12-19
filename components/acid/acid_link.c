@@ -255,12 +255,15 @@ static int mix_midi(acid_link_t *l, acid_synth_t *s, int enc, int v, int src, ac
     if (src == ACID_SRC_BSP) {
         l->bsp_pos[enc] = (uint8_t)v;
     }
-    if (l->mix == PL_PAGE_MIX_V1 || l->mix == PL_PAGE_MIX_V2) {
-        type = acid_synth_knob(s, PAGE_SYNTH1 + (l->mix - PL_PAGE_MIX_V1), TYPE_ENC);
-    } else if (l->mix == PL_PAGE_MIX_V3 || l->mix == PL_PAGE_MIX_V4) {
-        int idx = l->mix - PL_PAGE_MIX_V3;
-        type = acid_synth_knob(s, ACID_PAGE_LAYER1 + idx, TYPE_ENC);
-        route = acid_synth_route(s, idx);
+    int voice = l->mix == PL_PAGE_MIX_V1   ? 0
+                : l->mix == PL_PAGE_MIX_V2 ? 1
+                : l->mix == PL_PAGE_MIX_V3 ? 2
+                : l->mix == PL_PAGE_MIX_V4 ? 3
+                                           : -1;
+    if (voice >= 0) {
+        int sp = voice < 2 ? PAGE_SYNTH1 + voice : ACID_PAGE_LAYER1 + voice - 2;
+        type = acid_synth_knob(s, sp, TYPE_ENC);
+        route = acid_synth_route(s, voice);
     }
     if (!pl_mix_target_route(l->mix, enc, type, route, &page, &tenc)) {
         return 0;

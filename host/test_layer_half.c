@@ -22,7 +22,7 @@ static void init_pair(int type)
     acid_synth_init(&h, SR);
     acid_synth_set_knob(&f, ACID_PAGE_LAYER1, 1, type);
     acid_synth_set_knob(&h, ACID_PAGE_LAYER1, 1, type);
-    acid_synth_set_knob(&h, PAGE_FX, 14, 127);
+    h.tight = 2; // слои на половинной частоте (защита/авто-эко)
 }
 
 static void note(int on, int n)
@@ -92,16 +92,16 @@ static int tail_win(const float *x, int n, float frac)
 TEST(test_half_knob_is_switch)
 {
     acid_synth_init(&h, SR);
-    CHECK(!h.layer_half);
-    acid_synth_set_knob(&h, PAGE_FX, 14, 63);
-    CHECK(!h.layer_half);
-    acid_synth_set_knob(&h, PAGE_FX, 14, 64);
-    CHECK(h.layer_half);
-    acid_synth_set_knob(&h, PAGE_FX, 14, 0);
-    CHECK(!h.layer_half);
+    CHECK(acid_synth_knob(&h, PAGE_FX, 14) == 0); // LYR HALF убран со страницы FX
     acid_synth_set_knob(&h, PAGE_FX, 14, 127);
-    acid_synth_init(&h, SR); // смена режима (демо/живой) начинает с выключенной
-    CHECK(!h.layer_half);
+    CHECK(acid_synth_knob(&h, PAGE_FX, 14) == 0);
+    acid_synth_set_knob(&h, ACID_PAGE_LAYER1, 1, 0);
+    h.auto_half[0] = 1;
+    acid_synth_render_layer(&h, 0, yf, 8);
+    CHECK(h.voice[2].half);
+    h.auto_half[0] = 0;
+    acid_synth_render_layer(&h, 0, yf, 8);
+    CHECK(!h.voice[2].half);
 }
 
 // 303: та же высота и та же огибающая громкости по окнам 5 мс.
@@ -171,7 +171,7 @@ TEST(test_half_toggle_no_click)
 {
     for (int type = 0; type <= 7; type += 7) {
         init_pair(type);
-        acid_synth_set_knob(&h, PAGE_FX, 14, 0);
+        h.tight = 0;
         note(1, 45);
         render(yf, yh, 4800);
         float base = 0.0f;
@@ -180,7 +180,7 @@ TEST(test_half_toggle_no_click)
         }
         float jump = 0.0f, prev = yh[4799];
         for (int k = 0; k < 6; k++) {
-            acid_synth_set_knob(&h, PAGE_FX, 14, k % 2 ? 0 : 127);
+            h.tight = k % 2 ? 0 : 2;
             render(yf, yh, 1000);
             for (int i = 0; i < 1000; i++) {
                 jump = fabsf(yh[i] - prev) > jump ? fabsf(yh[i] - prev) : jump;
@@ -224,10 +224,10 @@ TEST(test_auto_eco_priority)
     acid_synth_set_knob(&s, 7, 1, 21); // MODAL
     acid_synth_set_knob(&s, 7, 13, 100);
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1, 1, 21); // V3 MODAL
-    acid_synth_set_route(&s, 0, ACID_ROUTE_OWN_TRACK);
+    acid_synth_set_route(&s, 2, ACID_ROUTE_OWN, 2);
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1 + 1, 1, 20); // V4 STRING + drive
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1 + 1, 13, 100);
-    acid_synth_set_route(&s, 1, ACID_ROUTE_LAYER_S1);
+    acid_synth_set_route(&s, 3, ACID_ROUTE_LAYER, 0);
     CHECK(s.auto_half[1] == 1 && s.auto_half[0] == 0);
     acid_synth_render_layer(&s, 0, tmp, 64);
     acid_synth_render_layer(&s, 1, tmp, 64);
@@ -236,10 +236,10 @@ TEST(test_auto_eco_priority)
     // Обратный порядок ролей: V3 в LAYER должен уступать раньше, чем V4 в OWN_TRACK.
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1, 1, 21);
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1, 13, 100);
-    acid_synth_set_route(&s, 0, ACID_ROUTE_LAYER_S1);
+    acid_synth_set_route(&s, 2, ACID_ROUTE_LAYER, 0);
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1 + 1, 1, 21);
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1 + 1, 13, 0);
-    acid_synth_set_route(&s, 1, ACID_ROUTE_OWN_TRACK);
+    acid_synth_set_route(&s, 3, ACID_ROUTE_OWN, 3);
     CHECK(s.auto_half[0] == 1 && s.auto_half[1] == 0);
 
     // Экстремальная нагрузка: оба дополнительных голоса уходят в Auto-Eco.
@@ -256,8 +256,8 @@ TEST(test_guard_ducks_lower_priority_first)
     acid_synth_set_knob(&s, 7, 1, 0);
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1, 1, 0);
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1 + 1, 1, 0);
-    acid_synth_set_route(&s, 0, ACID_ROUTE_OWN_TRACK);
-    acid_synth_set_route(&s, 1, ACID_ROUTE_LAYER_S2);
+    acid_synth_set_route(&s, 2, ACID_ROUTE_OWN, 2);
+    acid_synth_set_route(&s, 3, ACID_ROUTE_LAYER, 1);
     int n = 0;
     while (s.tight < 3 && n++ < 500) {
         acid_synth_set_load(&s, 1.05f);

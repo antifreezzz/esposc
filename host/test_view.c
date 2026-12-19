@@ -28,7 +28,7 @@ TEST(test_standard_cell)
     CHECK(c.label == NULL);
     CHECK(c.skip == -1);
     pl_view_cell(&m, PL_PAGE_LAYER1, 1, &c);
-    CHECK(c.skip == 25); // TYPE слоя: PETRI крутилка перескакивает
+    CHECK(c.skip == -1); // в списке типов 0..29 пропусков нет
     pl_view_cell(&m, 8, 6, &c);
     CHECK(c.skip == -1);
 }
@@ -42,7 +42,11 @@ TEST(test_reverb_cell)
     CHECK(strcmp(c.label, "RVB V1") == 0);
     CHECK(c.v == 33 && c.lo == 0 && c.hi == 127 && strcmp(c.text, "33") == 0);
     CHECK(c.held == 1 && c.eff == -1 && c.color == pl_knob_color(PL_PAGE_REVERB, 1, m.reverb));
+    pl_view_cell(&m, PL_PAGE_REVERB, 4, &c);
+    CHECK(strcmp(c.label, "RVB V4") == 0);
     pl_view_cell(&m, PL_PAGE_REVERB, 7, &c);
+    CHECK(strcmp(c.label, "DAMP") == 0);
+    pl_view_cell(&m, PL_PAGE_REVERB, 9, &c);
     CHECK(c.label == NULL);
     CHECK(strcmp(pl_view_page_name(PL_PAGE_REVERB), "REVERB") == 0);
     CHECK(pl_view_page_color(PL_PAGE_REVERB) == pl_page_color(8));
@@ -53,15 +57,15 @@ TEST(test_reverb_cell)
 TEST(test_mix_cell_shows_target)
 {
     setup();
-    m.raw[0][3] = 97; // громкость синта 1
-    m.held[0][3] = 1;
+    m.raw[PL_PAGE_BUS][1] = 97; // громкость V1 в шине BUS
+    m.held[PL_PAGE_BUS][1] = 1;
     pl_view_cell(&m, PL_PAGE_MIX_SYN1, 1, &c);
     pl_cell_t t;
-    pl_view_cell(&m, 0, 3, &t);
+    pl_view_cell(&m, PL_PAGE_BUS, 1, &t);
     CHECK(c.label && strcmp(c.label, t.label) == 0 && c.v == 97 && c.held == 1 && c.color == t.color);
-    CHECK(c.src && strcmp(c.src, pl_page_name(0)) == 0 && c.src_color == pl_page_color(0));
+    CHECK(c.src && strcmp(c.src, pl_page_name(PL_PAGE_BUS)) == 0 && c.src_color == pl_page_color(PL_PAGE_BUS));
     int tp, te;
-    CHECK(pl_view_mix(&m, PL_PAGE_MIX_SYN1, 1, &tp, &te) && tp == 0 && te == 3);
+    CHECK(pl_view_mix(&m, PL_PAGE_MIX_SYN1, 1, &tp, &te) && tp == PL_PAGE_BUS && te == 1);
     CHECK(!pl_view_mix(&m, 0, 3, &tp, &te) && !pl_view_mix(&m, PL_USER_FIRST, 1, &tp, &te));
     // TRANS по типу синта: 303 - E10, Plaits - E9, у чашки слота нет
     m.raw[PL_PAGE_SYNTH1][1] = 0;
@@ -71,14 +75,14 @@ TEST(test_mix_cell_shows_target)
     m.raw[PL_PAGE_SYNTH1][1] = PL_TYPE_PETRI;
     pl_view_cell(&m, PL_PAGE_MIX_V1, 4, &c);
     CHECK(c.label == NULL && !pl_view_mix(&m, PL_PAGE_MIX_V1, 4, &tp, &te));
-    // V4 MIX: у выключенного слоя нет TRANS и перегруза; при активном типе и маршруте в V1 - шина V1.
-    m.raw[PL_PAGE_LAYER1 + 1][1] = PL_LAYER_OFF;
+    // V4 MIX симметричен: OFF скрывает TRANS и перегруз, при активном типе - своя шина BUS V4.
+    m.raw[PL_PAGE_LAYER1 + 1][1] = PL_TYPE_OFF;
     pl_view_cell(&m, PL_PAGE_MIX_V4, 4, &c);
     CHECK(c.label == NULL);
     m.raw[PL_PAGE_LAYER1 + 1][1] = 0;
-    m.layer_route[1] = 0; // LAYER V1
-    CHECK(pl_view_mix(&m, PL_PAGE_MIX_V4, 2, &tp, &te) && tp == 0 && te == 13);
+    CHECK(pl_view_mix(&m, PL_PAGE_MIX_V4, 2, &tp, &te) && tp == PL_PAGE_BUS && te == 11);
     CHECK(pl_view_mix(&m, PL_PAGE_MIX_V4, 4, &tp, &te) && tp == PL_PAGE_LAYER1 + 1 && te == 9);
+    CHECK(pl_view_mix(&m, PL_PAGE_MIX_V4, 8, &tp, &te) && tp == PL_PAGE_REVERB && te == 4);
     pl_view_cell(&m, PL_PAGE_MIX_V1, 12, &c);
     CHECK(c.label == NULL); // пустой слот
     pl_view_cell(&m, PL_PAGE_MIX_DRUMS, 5, &c); // крэш: громкость

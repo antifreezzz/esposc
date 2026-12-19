@@ -26,7 +26,7 @@ typedef struct {
 #define ACID_CUSTOM_BLOB (4 + sizeof(((acid_custom_t *)0)->t) + sizeof(((acid_custom_t *)0)->val))
 
 void acid_custom_init(acid_custom_t *c);
-// Цель idx слота enc своей страницы up: page 0..9, tenc 1..15, тип синта (энкодер 2 страниц 6-7) нельзя.
+// Цель idx слота enc своей страницы up: page 0..14 (включая BUS и слои), tenc 1..15, тип синта нельзя.
 // idx - заменить существующую или добавить следом. page ACID_CUSTOM_NONE - убрать цель idx, остальные
 // сдвигаются вверх. 1 - принято, 0 - отвергнуто.
 int acid_custom_edit(acid_custom_t *c, int up, int enc, int idx, int page, int tenc, int lo, int hi);

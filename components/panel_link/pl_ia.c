@@ -26,9 +26,10 @@ static const group_t GROUP[PL_GROUPS] = {
                    {{"SOUND", PL_TAB_PAGE, PL_PAGE_LAYER1}, {"SEQ", PL_TAB_SEQ, 2}, {"MIX", PL_TAB_PAGE, PL_PAGE_MIX_V3}}},
     [PL_GRP_V4] = {"V4", 3, 240,
                    {{"SOUND", PL_TAB_PAGE, PL_PAGE_LAYER1 + 1}, {"SEQ", PL_TAB_SEQ, 3}, {"MIX", PL_TAB_PAGE, PL_PAGE_MIX_V4}}},
-    [PL_GRP_FX] = {"FX", 5, 335,
-                   {{"FX", PL_TAB_PAGE, 8}, {"TONAL", PL_TAB_PAGE, 9}, {"MACRO", PL_TAB_USER, PL_USER_FIRST},
-                    {"PETRI", PL_TAB_PAGE, PL_PAGE_PETRI}, {"MOD", PL_TAB_MOD, PL_PAGE_MOD1}}},
+    [PL_GRP_FX] = {"FX", 6, 360,
+                   {{"FX", PL_TAB_PAGE, 8}, {"TONAL", PL_TAB_PAGE, 9}, {"BUS", PL_TAB_PAGE, PL_PAGE_BUS},
+                    {"MACRO", PL_TAB_USER, PL_USER_FIRST}, {"PETRI", PL_TAB_PAGE, PL_PAGE_PETRI},
+                    {"MOD", PL_TAB_MOD, PL_PAGE_MOD1}}},
 };
 
 static const group_t *grp(int group)

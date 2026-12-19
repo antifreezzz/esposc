@@ -16,10 +16,10 @@ int pl_mix_is(int page)
     return (page >= PL_PAGE_MIX_DRUMS && page <= PL_PAGE_MIX_V2) || page == PL_PAGE_MIX_V3 || page == PL_PAGE_MIX_V4;
 }
 
-// Энкодер TRANS по типу: 303 - E10, Plaits и DRAW - E9, у чашки и выключенного слоя нет (0).
+// Энкодер TRANS по типу: 303 - E10, Plaits/DRAW/POLY - E9, у чашки и OFF нет (0).
 static int trans_enc(int type)
 {
-    return type == 0 ? 9 : type >= 1 && type != PL_TYPE_PETRI && type != PL_LAYER_OFF ? 8 : 0;
+    return type == 0 ? 9 : type >= 1 && type != PL_TYPE_PETRI && type != PL_TYPE_OFF ? 8 : 0;
 }
 
 static const uint8_t DRUMS[PL_KNOBS][2] = {
@@ -32,44 +32,32 @@ static const uint8_t DRUMS[PL_KNOBS][2] = {
 
 int pl_mix_target_route(int page, int enc, int type, int route, int *tpage, int *tenc)
 {
+    (void)route;
     if (!pl_mix_is(page) || enc < 1 || enc >= PL_KNOBS) {
         return 0;
     }
     int p = -1, e = 0;
     if (page == PL_PAGE_MIX_DRUMS) {
         p = DRUMS[enc][0], e = DRUMS[enc][1];
-    } else if (page == PL_PAGE_MIX_V1 || page == PL_PAGE_MIX_V2) {
-        int k = page - PL_PAGE_MIX_V1; // V1 или V2
-        switch (enc) {
-        case 1: p = PAGE_MIX, e = 3 + k; break;
-        case 2: p = PAGE_MIX, e = 13 + k; break;
-        case 3: p = PAGE_FX, e = 3 + k; break;
-        case 4: p = PL_PAGE_SYNTH1 + k, e = trans_enc(type); break;
-        case 5:
-        case 6:
-        case 7: p = PL_PAGE_SYNTH1 + k, e = DRIVE_ENC + enc - 5; break;
-        default: break;
-        }
     } else {
-        int idx = page - PL_PAGE_MIX_V3; // V3 (0) или V4 (1)
-        int bus = idx == 0 ? (route == 1 || route == 3 ? 1 : 0) : (route == 0 || route == 2 ? 0 : 1);
-        int lpage = PL_PAGE_LAYER1 + idx;
+        int voice = page == PL_PAGE_MIX_V1   ? 0
+                    : page == PL_PAGE_MIX_V2 ? 1
+                    : page == PL_PAGE_MIX_V3 ? 2
+                                             : 3;
+        int sp = voice < 2 ? PL_PAGE_SYNTH1 + voice : PL_PAGE_LAYER1 + voice - 2;
         switch (enc) {
-        case 1: p = PAGE_FX, e = 12 + idx; break;
-        case 2: p = PAGE_MIX, e = 13 + bus; break;
-        case 3: p = PAGE_FX, e = 3 + bus; break;
-        case 4:
-            if (type != PL_LAYER_OFF) {
-                p = lpage, e = trans_enc(type);
-            }
-            break;
+        case 1: p = PL_PAGE_BUS, e = 1 + 3 * voice; break; // Vk GAIN
+        case 2: p = PL_PAGE_BUS, e = 2 + 3 * voice; break; // Vk PAN
+        case 3: p = PL_PAGE_BUS, e = 3 + 3 * voice; break; // Vk DLY
+        case 4: p = sp, e = trans_enc(type); break;
         case 5:
         case 6:
         case 7:
-            if (type != PL_LAYER_OFF) {
-                p = lpage, e = DRIVE_ENC + enc - 5;
+            if (type != PL_TYPE_OFF) {
+                p = sp, e = DRIVE_ENC + enc - 5;
             }
             break;
+        case 8: p = PL_PAGE_REVERB, e = 1 + voice; break; // Vk RVB
         default: break;
         }
     }

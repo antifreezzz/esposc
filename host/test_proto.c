@@ -217,15 +217,16 @@ TEST(test_mode_frame)
 
 TEST(test_snapshot_fits)
 {
-    CHECK(PL_PAGES == 14 && PL_PAGE_GRIDS == 12 && PL_PAGE_PETRI == 13 && PL_USER_FIRST == 14);
-    CHECK(sizeof(pl_snapshot_t) <= PL_PAYLOAD_MAX);
+    CHECK(PL_PAGES == 15 && PL_PAGE_GRIDS == 12 && PL_PAGE_PETRI == 13 && PL_PAGE_BUS == 14 && PL_USER_FIRST == 15);
+    CHECK(sizeof(pl_snapshot_t) == 243 && sizeof(pl_snapshot_t) <= PL_PAYLOAD_MAX);
+    CHECK(sizeof(pl_snapshot2_t) <= PL_PAYLOAD_MAX && PL_REVERB_KNOBS == 8);
 }
 
 TEST(test_page_bsp)
 {
     CHECK(pl_page_bsp(0) == 0 && pl_page_bsp(9) == 9);
     CHECK(pl_page_bsp(PL_PAGE_LAYER1) == 16 && pl_page_bsp(PL_PAGE_LAYER1 + 1) == 17);
-    CHECK(pl_page_bsp(PL_PAGE_GRIDS) == -1);
+    CHECK(pl_page_bsp(PL_PAGE_GRIDS) == -1 && pl_page_bsp(PL_PAGE_BUS) == -1);
     CHECK(pl_page_bsp(PL_USER_FIRST) == 10 && pl_page_bsp(PL_USER_FIRST + 5) == 15);
     CHECK(pl_page_bsp(PL_PAGE_MIX_DRUMS) == -1 && pl_page_bsp(PL_PAGE_MIX_V2) == -1);
     CHECK(pl_page_bsp(PL_PAGE_MIX_V3) == -1 && pl_page_bsp(PL_PAGE_MIX_V4) == -1);
@@ -320,21 +321,24 @@ TEST(test_grids_pat_frames)
     }
 }
 
-TEST(test_layer_route_proto)
+TEST(test_voice_route_proto)
 {
-    uint8_t buf[2];
-    CHECK(pl_pack_layer_route(buf, 0, 3) == 2);
-    CHECK(buf[0] == 0 && buf[1] == 3);
-    CHECK(pl_pack_layer_route(buf, 2, 0) < 0);
-    CHECK(pl_pack_layer_route(buf, 0, PL_ROUTES) < 0);
+    uint8_t buf[3];
+    CHECK(pl_pack_voice_route(buf, 0, PL_ROUTE_OWN, 0) == 3);
+    CHECK(buf[0] == 0 && buf[1] == PL_ROUTE_OWN && buf[2] == 0);
+    CHECK(pl_pack_voice_route(buf, 3, PL_ROUTE_POLY, 1) == 3);
+    CHECK(buf[0] == 3 && buf[1] == PL_ROUTE_POLY && buf[2] == 1);
+    CHECK(pl_pack_voice_route(buf, PL_VOICES, 0, 0) < 0);
+    CHECK(pl_pack_voice_route(buf, 0, PL_ROUTES, 0) < 0);
+    CHECK(pl_pack_voice_route(buf, 0, 0, PL_VOICES) < 0);
 
     static uint8_t f[PL_FRAME_MAX];
-    size_t n = pl_encode(PL_LAYER_ROUTE, buf, 2, f);
-    CHECK(n == 6);
+    size_t n = pl_encode(PL_VOICE_ROUTE, buf, 3, f);
+    CHECK(n == 7);
     start();
     feed(f, n);
-    CHECK(frames == 1 && got_type == PL_LAYER_ROUTE && got_len == 2);
-    CHECK(got_pl[0] == 0 && got_pl[1] == 3);
+    CHECK(frames == 1 && got_type == PL_VOICE_ROUTE && got_len == 3);
+    CHECK(got_pl[0] == 3 && got_pl[1] == PL_ROUTE_POLY && got_pl[2] == 1);
 }
 
 TEST(test_seq_lock_hold_pack)
@@ -351,7 +355,7 @@ TEST(test_seq_lock_hold_pack)
 
 TEST(test_scene_data_and_proj_ctl)
 {
-    CHECK(sizeof(pl_scene_data_t) == 227);
+    CHECK(sizeof(pl_scene_data_t) == 242);
     CHECK(sizeof(pl_scene_data_t) <= PL_PAYLOAD_MAX);
     static pl_scene_data_t sd;
     memset(&sd, 0xFF, sizeof sd);
@@ -459,7 +463,7 @@ int main(void)
     RUN(test_grids_step_frame);
     RUN(test_seq_frames);
     RUN(test_mod_frames);
-    RUN(test_layer_route_proto);
+    RUN(test_voice_route_proto);
     RUN(test_seq_lock_hold_pack);
     TEST_MAIN_END();
 }

@@ -32,9 +32,10 @@ TEST(test_kind_synth)
     CHECK(kind(PL_PAGE_SYNTH1, 8) == PL_PICK_GRID);  // RELIEF
     CHECK(kind(PL_PAGE_SYNTH1, 10) == PL_PICK_GRID); // ORBIT
     CHECK(kind(PL_PAGE_SYNTH1, 12) == PL_PICK_NONE); // CENTER
-    synth_type(PL_LAYER_OFF);
+    synth_type(PL_TYPE_OFF);
     CHECK(kind(PL_PAGE_LAYER1, 1) == PL_PICK_GRID);
-    CHECK(kind(PL_PAGE_LAYER1, 2) == PL_PICK_NONE); // выключенный слой пуст
+    CHECK(kind(PL_PAGE_LAYER1, 2) == PL_PICK_NONE); // выключенный голос пуст
+    CHECK(kind(PL_PAGE_SYNTH1, 2) == PL_PICK_NONE); // OFF доступен на любом голосе
 }
 
 TEST(test_kind_other_pages)
@@ -56,12 +57,12 @@ TEST(test_kind_other_pages)
     CHECK(pl_pick_sub(8, 14, raw) == -1 && pl_pick_sub(0, 15, raw) == -1 && pl_pick_sub(PL_PAGE_REVERB, 1, raw) == -1);
     CHECK(pl_pick_grab(0, 5, raw, 1) == 1);
     CHECK(kind(8, 11) == PL_PICK_NONE); // WIDTH
-    for (int e = 1; e <= 6; e++) {
+    for (int e = 1; e <= 8; e++) {
         CHECK(kind(PL_PAGE_REVERB, e) == PL_PICK_NONE);
         CHECK(pl_pick_grab(PL_PAGE_REVERB, e, raw, 0));
         CHECK(pl_pick_grab(PL_PAGE_REVERB, e, raw, 1));
     }
-    CHECK(kind(PL_PAGE_REVERB, 7) == PL_PICK_NONE);
+    CHECK(kind(PL_PAGE_REVERB, 9) == PL_PICK_NONE);
     for (int e = 1; e <= 15; e++) {
         CHECK(kind(9, e) == PL_PICK_GRID); // TONAL: всё списки и шаги
     }
@@ -86,27 +87,29 @@ TEST(test_kind_other_pages)
 TEST(test_synth_types_in_order)
 {
     synth_type(0);
-    CHECK(pl_pick_count(PL_PAGE_SYNTH1, 1, raw) == 27);
-    for (int s = 0; s < 27; s++) {
+    CHECK(PL_PICK_MAX == 30 && PL_TYPES == 30);
+    CHECK(pl_pick_count(PL_PAGE_SYNTH1, 1, raw) == 30);
+    for (int s = 0; s < 30; s++) {
         CHECK(pl_pick_value(PL_PAGE_SYNTH1, 1, raw, s) == s);
         CHECK(pl_pick_slot(PL_PAGE_SYNTH1, 1, raw, s) == s);
     }
-    CHECK(pl_pick_value(PL_PAGE_SYNTH1, 1, raw, 27) == -1);
+    CHECK(pl_pick_value(PL_PAGE_SYNTH1, 1, raw, 30) == -1);
     CHECK(pl_pick_value(PL_PAGE_SYNTH1, 1, raw, -1) == -1);
-    CHECK(pl_pick_slot(PL_PAGE_SYNTH1, 1, raw, PL_LAYER_OFF) == -1); // у синта нет «выкл»
+    CHECK(pl_pick_slot(PL_PAGE_SYNTH1, 1, raw, PL_TYPE_OFF) == 29);
+    CHECK(pl_pick_slot(PL_PAGE_SYNTH1, 1, raw, PL_TYPE_POLY_VA) == 27);
+    CHECK(pl_pick_slot(PL_PAGE_SYNTH1, 1, raw, PL_TYPE_POLY_EP) == 28);
 }
 
-TEST(test_layer_types_skip_petri)
+TEST(test_layer_types_same_as_synth)
 {
     synth_type(0);
-    CHECK(pl_pick_count(PL_PAGE_LAYER1, 1, raw) == 27);
-    CHECK(pl_pick_value(PL_PAGE_LAYER1, 1, raw, 24) == 24);
-    CHECK(pl_pick_value(PL_PAGE_LAYER1, 1, raw, 26) == PL_LAYER_OFF);
-    CHECK(pl_pick_slot(PL_PAGE_LAYER1, 1, raw, PL_TYPE_PETRI) == -1);
-    CHECK(pl_pick_slot(PL_PAGE_LAYER1, 1, raw, PL_LAYER_OFF) == 26);
-    for (int s = 0; s < 27; s++) {
-        CHECK(pl_pick_value(PL_PAGE_LAYER1, 1, raw, s) != PL_TYPE_PETRI);
+    CHECK(pl_pick_count(PL_PAGE_LAYER1, 1, raw) == 30);
+    for (int s = 0; s < 30; s++) {
+        CHECK(pl_pick_value(PL_PAGE_LAYER1, 1, raw, s) == s);
+        CHECK(pl_pick_slot(PL_PAGE_LAYER1, 1, raw, s) == s);
     }
+    CHECK(pl_pick_slot(PL_PAGE_LAYER1, 1, raw, PL_TYPE_PETRI) == 25);
+    CHECK(pl_pick_slot(PL_PAGE_LAYER1, 1, raw, PL_TYPE_OFF) == 29);
 }
 
 TEST(test_list_values)
@@ -160,7 +163,7 @@ TEST(test_grab)
 
 TEST(test_cells_hit_and_fit)
 {
-    static const int NS[] = {2, 3, 4, 5, 8, 12, 15, 17, 25, 26};
+    static const int NS[] = {2, 3, 4, 5, 8, 12, 15, 17, 25, 26, 30};
     for (unsigned k = 0; k < sizeof NS / sizeof NS[0]; k++) {
         int n = NS[k];
         for (int s = 0; s < n; s++) {
@@ -174,11 +177,11 @@ TEST(test_cells_hit_and_fit)
         CHECK(pl_pick_at(n, 240, 10) == -1); // шапка
     }
     int x, y, w, h;
-    pl_pick_rect(26, 0, &x, &y, &w, &h); // типы: прежняя сетка 4x7
-    CHECK(x == 6 && y == 46 && w == 111 && h == 56);
-    pl_pick_rect(26, 25, &x, &y, &w, &h);
-    CHECK(x == 6 + 117 && y == 46 + 6 * 62);
-    CHECK(pl_pick_at(26, 6 + 3 * 117 + 50, 46 + 6 * 62 + 20) == -1); // клетка 27 пустая
+    pl_pick_rect(30, 0, &x, &y, &w, &h); // типы 0..29: сетка 5x6, все клетки заняты
+    CHECK(x == 6 && y == 47 && w == 87 && h == 66);
+    pl_pick_rect(30, 29, &x, &y, &w, &h);
+    CHECK(pl_pick_at(30, x + w / 2, y + h / 2) == 29);
+    CHECK(x + w <= 480 && y + h <= 480);
 }
 
 TEST(test_view_alias)
@@ -207,7 +210,9 @@ TEST(test_dish_link)
     m.raw[PL_PAGE_SYNTH1 + 1][1] = PL_TYPE_PETRI;
     CHECK(pl_view_dish(&m, PL_PAGE_SYNTH1 + 1));
     CHECK(!pl_view_dish(&m, PL_PAGE_SYNTH1));
-    CHECK(!pl_view_dish(&m, PL_PAGE_LAYER1 + 1)); // слой не PETRI, даже если синт PETRI
+    CHECK(!pl_view_dish(&m, PL_PAGE_LAYER1 + 1));
+    m.raw[PL_PAGE_LAYER1 + 1][1] = PL_TYPE_PETRI;
+    CHECK(pl_view_dish(&m, PL_PAGE_LAYER1 + 1)); // PETRI симметричен на всех голосах
     CHECK(!pl_view_dish(&m, 8));
     CHECK(!pl_view_dish(&m, PL_USER_FIRST));
 }
@@ -219,7 +224,7 @@ TEST(test_view_mix)
     pl_model_init(&m);
     m.have = 1;
     int tp, te;
-    CHECK(pl_pick_view(&m, PL_PAGE_MIX_V1, 1, &tp, &te) == PL_PICK_NONE && tp == 0 && te == 3);
+    CHECK(pl_pick_view(&m, PL_PAGE_MIX_V1, 1, &tp, &te) == PL_PICK_NONE && tp == PL_PAGE_BUS && te == 1);
     CHECK(pl_pick_view(&m, PL_PAGE_MIX_V1, 4, &tp, &te) == PL_PICK_GRID && tp == PL_PAGE_SYNTH1 && te == 9);
     CHECK(pl_pick_view(&m, PL_PAGE_MIX_V1, 12, &tp, &te) == PL_PICK_NONE); // пустой слот
 }
@@ -254,7 +259,7 @@ int main(void)
     RUN(test_kind_synth);
     RUN(test_kind_other_pages);
     RUN(test_synth_types_in_order);
-    RUN(test_layer_types_skip_petri);
+    RUN(test_layer_types_same_as_synth);
     RUN(test_list_values);
     RUN(test_tonal_steps_in_scale);
     RUN(test_toggle_next);

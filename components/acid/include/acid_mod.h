@@ -29,23 +29,25 @@ enum {
 enum { ACID_SHAPE_SIN, ACID_SHAPE_TRI, ACID_SHAPE_SAW, ACID_SHAPE_RAMP, ACID_SHAPE_SQR, ACID_SHAPE_SH,
        ACID_SHAPE_DRIFT, ACID_SHAPE_ENV, ACID_SHAPE_DRAW, ACID_SHAPES };
 #define ACID_MOD_SYNCS 9  // FREE, 1/16, 1/8, 1/4, 1/2, 1, 2, 4, 8 тактов
-#define ACID_MOD_TRIGS 14 // FREE и 13 источников
+#define ACID_MOD_TRIGS 16 // FREE и 15 источников
 
-// Запуски: значение ручки TRIG k (1..13) слушает бит k - 1.
+// Запуски: значение ручки TRIG k (1..15) слушает бит k - 1.
 enum {
     ACID_TRIG_NOTE1 = 1 << 0,
     ACID_TRIG_NOTE2 = 1 << 1,
-    ACID_TRIG_ACC1 = 1 << 2,
-    ACID_TRIG_ACC2 = 1 << 3,
-    ACID_TRIG_KICK = 1 << 4,
-    ACID_TRIG_SNARE = 1 << 5,
-    ACID_TRIG_HAT = 1 << 6,
-    ACID_TRIG_CLAP = 1 << 7,
-    ACID_TRIG_PERC = 1 << 8,
-    ACID_TRIG_BEAT = 1 << 9,
-    ACID_TRIG_BAR = 1 << 10,
-    ACID_TRIG_BAR4 = 1 << 11,
-    ACID_TRIG_STEP = 1 << 12,
+    ACID_TRIG_NOTE3 = 1 << 2,
+    ACID_TRIG_NOTE4 = 1 << 3,
+    ACID_TRIG_ACC1 = 1 << 4,
+    ACID_TRIG_ACC2 = 1 << 5,
+    ACID_TRIG_KICK = 1 << 6,
+    ACID_TRIG_SNARE = 1 << 7,
+    ACID_TRIG_HAT = 1 << 8,
+    ACID_TRIG_CLAP = 1 << 9,
+    ACID_TRIG_PERC = 1 << 10,
+    ACID_TRIG_BEAT = 1 << 11,
+    ACID_TRIG_BAR = 1 << 12,
+    ACID_TRIG_BAR4 = 1 << 13,
+    ACID_TRIG_STEP = 1 << 14,
 };
 
 typedef struct {

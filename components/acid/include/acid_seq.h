@@ -102,7 +102,8 @@ int acid_seq_run(acid_seq_t *q, int synth, int on, int beat_running, acid_seq_ev
 int acid_seq_clock(acid_seq_t *q, int beat_step, const acid_tonal_t *tonal, acid_seq_ev_t out[8]);
 void acid_seq_rewind(acid_seq_t *q); // START BSP и смена режима: позиции в начало (run не трогает)
 
-// Blob во flash: магия {'S','Q','1',7}, такты, окна, лады, len, div, locks, песня, run и edit всех синтов, темп.
+// Blob во flash: магия {'S','Q','1',8}, такты, окна, лады, len, div, locks, песня, run и edit всех синтов, темп.
+// Старые версии SQ1 отвергаются.
 #define ACID_SEQ_TRACK_BLOB \
     (ACID_SEQ_PATS * ACID_SEQ_STEPS + 4 * ACID_SEQ_PATS + ACID_SEQ_ROWS * ACID_SEQ_CELLS + ACID_SEQ_ROWS + 2 + ACID_SEQ_PATS * (1 + ACID_SEQ_PAT_LOCKS * 3))
 #define ACID_SEQ_BLOB (4 + ACID_SEQ_SYNTHS * ACID_SEQ_TRACK_BLOB + 1)

@@ -251,6 +251,7 @@ TEST(test_blob_roundtrip)
     run(1);
     static uint8_t blob[ACID_SEQ_BLOB];
     CHECK(acid_seq_export(&q, blob, sizeof blob) == ACID_SEQ_BLOB);
+    CHECK(blob[0] == 'S' && blob[3] == 8);
     acid_seq_t q2;
     acid_seq_init(&q2);
     CHECK(acid_seq_import(&q2, blob, ACID_SEQ_BLOB) == 1);
@@ -310,9 +311,8 @@ TEST(test_blob_v1_imports)
     acid_seq_t q2;
     acid_seq_init(&q2);
     q2.t[0].scale[0] = 4;
-    CHECK(acid_seq_import(&q2, v1, sizeof v1) == 1);
-    CHECK(q2.t[0].pat[0][5] == 7 && q2.bpm == 133);
-    CHECK(q2.t[0].scale[0] == 0);
+    CHECK(acid_seq_import(&q2, v1, sizeof v1) == 0); // старая SQ1 не читается
+    CHECK(q2.bpm == 120 && q2.t[0].scale[0] == 4);
 }
 
 TEST(test_blob_rejects_foreign)
@@ -631,8 +631,7 @@ TEST(test_blob_v3_backward_compat)
     v3_blob[3] = 3;
     acid_seq_t q2;
     acid_seq_init(&q2);
-    CHECK(acid_seq_import(&q2, v3_blob, BLOB_V3_LEN_TEST) == 1);
-    CHECK(q2.t[0].len[0] == 16);
+    CHECK(acid_seq_import(&q2, v3_blob, BLOB_V3_LEN_TEST) == 0);
 }
 
 TEST(test_four_tracks_and_bases)
@@ -783,27 +782,19 @@ TEST(test_v6_migration_and_short_header)
     static uint8_t old[4 + 4 * (128 * 8 + 4 * 8 + 8 * 8 + 8 + 2 + 8 * (1 + 64 * 3)) + 1];
     memset(old, 0, sizeof old);
     memcpy(old, "SQ1\6", 4);
-    uint8_t *p = old + 4;
-    for (int s = 0; s < 4; s++) {
-        memset(p, ACID_SEQ_REST, 128 * 8); p[127] = 3; p += 128 * 8;
-        p += 16;
-        memset(p, 128, 8); p += 16;
-        for (int pat = 0; pat < 8; pat++) {
-            if (!pat) { p[0] = 1; p[1] = 127; p[2] = 2; p[3] = 90; }
-            p += 1 + 64 * 3;
-        }
-        memset(p, 255, 64); p += 64;
-        memset(p, 1, 8); p += 10;
-    }
-    *p = 123;
     setup();
-    CHECK(acid_seq_import(&q, old, sizeof old));
-    CHECK(q.bpm == 123 && q.t[3].len[0] == 128);
-    CHECK(q.t[3].pat[0][127] == 3 && q.t[3].pat[0][128] == ACID_SEQ_REST);
-    CHECK(q.t[3].nlocks[0] == 1);
+    q.bpm = 77;
+    CHECK(!acid_seq_import(&q, old, sizeof old)); // версия 6 отвергается
+    CHECK(q.bpm == 77);
     CHECK(!acid_seq_import(&q, NULL, 0));
-    old[3] = 99;
-    CHECK(!acid_seq_import(&q, old, sizeof old));
+    static uint8_t cur[ACID_SEQ_BLOB];
+    acid_seq_export(&q, cur, sizeof cur);
+    for (int ver = 1; ver <= 7; ver++) {
+        cur[3] = (uint8_t)ver;
+        CHECK(!acid_seq_import(&q, cur, sizeof cur));
+    }
+    cur[3] = 8;
+    CHECK(acid_seq_import(&q, cur, sizeof cur));
 }
 
 int main(void)

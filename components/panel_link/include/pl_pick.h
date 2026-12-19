@@ -10,7 +10,7 @@
 
 enum { PL_PICK_NONE, PL_PICK_GRID, PL_PICK_TOGGLE, PL_PICK_TRIGGER };
 
-#define PL_PICK_MAX 27 // больше значений сеткой не выбирают (типы: 27 у синта, 27 у слоя без PETRI)
+#define PL_PICK_MAX 30 // больше значений сеткой не выбирают (типы: 30 номеров 0..29 с POLY VA/EP и OFF)
 
 int pl_pick_kind(int page, int enc, const uint8_t raw[16]);
 // Своя страница: класс цели у псевдонима (одна цель на весь ход), у макро - NONE. tp, te - куда смотреть значения.

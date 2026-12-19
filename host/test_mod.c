@@ -128,7 +128,7 @@ TEST(test_trigger_resets_phase)
 {
     fresh();
     acid_mod_set(&m, 0, ACID_MOD_SHAPE, ACID_SHAPE_RAMP);
-    acid_mod_set(&m, 0, ACID_MOD_TRIG, 5); // KICK
+    acid_mod_set(&m, 0, ACID_MOD_TRIG, 7); // KICK
     run_n(200, 0);
     CHECK(acid_mod_out(&m, 0) > -0.9f);
     acid_mod_run(&m, ACID_TRIG_SNARE, 0);
@@ -140,7 +140,7 @@ TEST(test_trigger_resets_phase)
         acid_mod_set(&m, 1, ACID_MOD_SHAPE, ACID_SHAPE_RAMP);
         acid_mod_set(&m, 1, ACID_MOD_TRIG, t);
         run_n(200, 0);
-        acid_mod_run(&m, ~(1u << (t - 1)) & 0x1FFF, 0);
+        acid_mod_run(&m, ~(1u << (t - 1)) & 0x7FFF, 0);
         CHECK(acid_mod_out(&m, 1) > -0.9f);
         acid_mod_run(&m, 1u << (t - 1), 0);
         CHECK_NEAR(acid_mod_out(&m, 1), -1.0f, 0.01f);
@@ -151,7 +151,7 @@ TEST(test_probability)
 {
     fresh();
     acid_mod_set(&m, 0, ACID_MOD_SHAPE, ACID_SHAPE_ENV);
-    acid_mod_set(&m, 0, ACID_MOD_TRIG, 5);
+    acid_mod_set(&m, 0, ACID_MOD_TRIG, 7);
     acid_mod_set(&m, 0, ACID_MOD_PROB, 0);
     for (int i = 0; i < 200; i++) {
         acid_mod_run(&m, ACID_TRIG_KICK, 0);
@@ -209,7 +209,7 @@ TEST(test_random_shapes)
 {
     fresh();
     acid_mod_set(&m, 0, ACID_MOD_SHAPE, ACID_SHAPE_SH);
-    acid_mod_set(&m, 0, ACID_MOD_TRIG, 5);
+    acid_mod_set(&m, 0, ACID_MOD_TRIG, 7);
     acid_mod_run(&m, ACID_TRIG_KICK, 0);
     float a = acid_mod_out(&m, 0);
     run_n(500, 0);
@@ -289,8 +289,8 @@ TEST(test_targets_and_offsets)
 {
     fresh();
     CHECK(acid_mod_page_ok(6, 3) && acid_mod_page_ok(0, 15) && acid_mod_page_ok(8, 1) && acid_mod_page_ok(10, 2));
-    CHECK(acid_mod_page_ok(11, 2) && acid_mod_page_ok(12, 2));
-    CHECK(!acid_mod_page_ok(9, 3) && !acid_mod_page_ok(13, 3) && !acid_mod_page_ok(14, 3)); // TONAL, чашка, свои
+    CHECK(acid_mod_page_ok(11, 2) && acid_mod_page_ok(12, 2) && acid_mod_page_ok(ACID_PAGE_BUS, 2));
+    CHECK(!acid_mod_page_ok(9, 3) && !acid_mod_page_ok(13, 3) && acid_mod_page_ok(14, 1)); // TONAL, чашка, BUS
     CHECK(!acid_mod_page_ok(6, 0) && !acid_mod_page_ok(6, 16) && !acid_mod_page_ok(-1, 3));
     CHECK(acid_mod_target(&m, 0, 0, 6, 3) && acid_mod_take_save(&m));
     CHECK(!acid_mod_target(&m, 0, 0, 9, 3) && m.m[0].t[0].page == 6);
@@ -334,7 +334,13 @@ TEST(test_blob)
     CHECK(acid_mod_knob(&b, 2, ACID_MOD_SHAPE) == ACID_SHAPE_ENV && acid_mod_knob(&b, 2, ACID_MOD_RATE) == 99);
     CHECK(b.m[3].t[1].page == 8 && b.m[3].t[1].enc == 4 && b.m[0].t[0].page == ACID_MOD_NONE);
     CHECK(!acid_mod_take_save(&b)); // чтение памяти - не повод писать
+    CHECK(buf[3] == 3); // MD1\x03
     CHECK(!acid_mod_import(&b, buf, sizeof buf - 1));
+    for (int ver = 1; ver <= 2; ver++) {
+        buf[3] = (uint8_t)ver;
+        CHECK(!acid_mod_import(&b, buf, sizeof buf)); // прежние MD1 отвергаются
+    }
+    buf[3] = 3;
     buf[0] ^= 1;
     CHECK(!acid_mod_import(&b, buf, sizeof buf));
     buf[0] ^= 1;
@@ -351,6 +357,37 @@ static void midi_ev(int type, int ch, int d1, int d2)
     acid_synth_midi(&syn, &ev);
 }
 
+// NOTE3/NOTE4 как источники запуска модуляторов: нота V3/V4 запускает огибающую, V1/V2 - нет.
+TEST(test_note3_note4_tracking)
+{
+    static acid_mod_t mm;
+    acid_synth_init(&syn, 48000.0f);
+    acid_synth_set_route(&syn, 2, ACID_ROUTE_OWN, 2);
+    acid_synth_set_route(&syn, 3, ACID_ROUTE_OWN, 3);
+    acid_mod_init(&mm, DT);
+    acid_mod_set(&mm, 0, ACID_MOD_SHAPE, ACID_SHAPE_ENV);
+    acid_mod_set(&mm, 0, ACID_MOD_TRIG, 3); // V3 NOTE (бит 2)
+    acid_mod_set(&mm, 0, ACID_MOD_ATTACK, 0);
+    acid_mod_set(&mm, 0, ACID_MOD_DECAY, 64);
+    acid_mod_set(&mm, 1, ACID_MOD_SHAPE, ACID_SHAPE_ENV);
+    acid_mod_set(&mm, 1, ACID_MOD_TRIG, 4); // V4 NOTE (бит 3)
+    acid_mod_set(&mm, 1, ACID_MOD_ATTACK, 0);
+    acid_mod_set(&mm, 1, ACID_MOD_DECAY, 64);
+    midi_ev(ACID_MIDI_NOTE_ON, 4, 60, 100); // V1 - не тот источник
+    acid_mod_step(&mm, &syn, 0);
+    CHECK(acid_mod_out(&mm, 0) == 0.0f && acid_mod_out(&mm, 1) == 0.0f);
+    midi_ev(ACID_MIDI_NOTE_ON, 6, 62, 100); // V3
+    CHECK(syn.trig & ACID_TRIG_NOTE3);
+    acid_mod_step(&mm, &syn, 0);
+    CHECK(syn.trig == 0);
+    CHECK(acid_mod_out(&mm, 0) > 0.0f && acid_mod_out(&mm, 1) == 0.0f);
+    midi_ev(ACID_MIDI_NOTE_ON, 7, 64, 100); // V4
+    CHECK(syn.trig & ACID_TRIG_NOTE4);
+    acid_mod_step(&mm, &syn, 0);
+    CHECK(syn.trig == 0);
+    CHECK(acid_mod_out(&mm, 1) > 0.0f);
+}
+
 TEST(test_synth_triggers)
 {
     acid_synth_init(&syn, 48000.0f);
@@ -362,6 +399,12 @@ TEST(test_synth_triggers)
     CHECK(acid_synth_take_trig(&syn) == (ACID_TRIG_NOTE1 | ACID_TRIG_ACC1));
     midi_ev(ACID_MIDI_NOTE_ON, 5, 48, 120);
     CHECK(acid_synth_take_trig(&syn) == (ACID_TRIG_NOTE2 | ACID_TRIG_ACC2));
+    acid_synth_set_route(&syn, 2, ACID_ROUTE_OWN, 2);
+    acid_synth_set_route(&syn, 3, ACID_ROUTE_OWN, 3);
+    midi_ev(ACID_MIDI_NOTE_ON, 6, 55, 90); // V3, своя дорожка
+    CHECK(acid_synth_take_trig(&syn) == ACID_TRIG_NOTE3);
+    midi_ev(ACID_MIDI_NOTE_ON, 7, 57, 120); // V4, своя дорожка
+    CHECK(acid_synth_take_trig(&syn) == ACID_TRIG_NOTE4);
     midi_ev(ACID_MIDI_NOTE_ON, 1, 36, 100);
     midi_ev(ACID_MIDI_NOTE_ON, 1, 38, 100);
     midi_ev(ACID_MIDI_NOTE_ON, 1, 39, 100);
@@ -485,11 +528,8 @@ TEST(test_smooth_matches_pick)
     acid_synth_init(&syn, 48000.0f);
     for (int page = 0; page < ACID_PAGES; page++) {
         int is_syn = page == 6 || page == 7 || page == 10 || page == 11;
-        int max_t = is_syn ? (page >= 10 ? ACID_LAYER_OFF : ACID_TYPES - 1) : 0;
+        int max_t = is_syn ? ACID_TYPE_OFF : 0;
         for (int t = 0; t <= max_t; t++) {
-            if (page >= 10 && t == ACID_TYPE_PETRI) {
-                continue;
-            }
             if (is_syn) {
                 acid_synth_set_knob(&syn, page, 1, t);
             }
@@ -514,7 +554,7 @@ TEST(test_chunk_freezes_under_guard)
     fresh();
     acid_mod_set(&m, 0, ACID_MOD_SHAPE, ACID_SHAPE_SAW);
     acid_mod_set(&m, 1, ACID_MOD_SHAPE, ACID_SHAPE_ENV);
-    acid_mod_set(&m, 1, ACID_MOD_TRIG, 5); // KICK
+    acid_mod_set(&m, 1, ACID_MOD_TRIG, 7); // KICK
     acid_mod_target(&m, 0, 0, 0, 2);
     acid_mod_set(&m, 0, ACID_MOD_DEPTH1, 100);
     // Без защиты: кусок без применения двигает фазу, ручку не трогает; с применением - ставит.
@@ -581,6 +621,7 @@ int main(void)
     RUN(test_sync_follows_clock);
     RUN(test_targets_and_offsets);
     RUN(test_blob);
+    RUN(test_note3_note4_tracking);
     RUN(test_synth_triggers);
     RUN(test_synth_overlay_and_blob);
     RUN(test_mod_step_and_type_change);

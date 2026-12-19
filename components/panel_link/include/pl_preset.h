@@ -14,9 +14,9 @@
 uint32_t pl_crc32(const void *data, size_t len);
 
 typedef struct {
-    uint8_t magic[4];        // {'P','T','1',1}
+    uint8_t magic[4];        // {'P','T','1',2}
     uint8_t used;            // 1 - занят
-    uint8_t type;            // 0..25 (PL_TYPE_PETRI = 25)
+    uint8_t type;            // 0..29 (PL_TYPES = 30, включая POLY VA/EP и OFF)
     uint8_t sound[PL_KNOBS]; // ручки страницы голоса [0..15]
     uint8_t glide;           // pitch[1] / pitch[2] для V1/V2
     uint8_t pad;
@@ -33,10 +33,10 @@ typedef struct {
 } pl_proj_lock_t;
 
 typedef struct {
-    uint8_t magic[4]; // {'P','J','1',2}
+    uint8_t magic[4]; // {'P','J','1',5}
     uint8_t used;     // 1 - занят
     uint8_t bpm;
-    uint8_t layer_route[2];
+    pl_voice_route_t route[PL_VOICES];
     uint8_t raw[PL_PAGES][PL_KNOBS];
     uint8_t reverb[PL_REVERB_KNOBS];
     uint8_t pitch[PL_PITCH_KNOBS];
@@ -60,12 +60,8 @@ typedef struct {
 
 int pl_proj_capture(pl_proj_blob_t *out, const pl_model_t *m);
 int pl_proj_valid(const pl_proj_blob_t *b);
-// Проект в нынешнем формате; PJ1\x01..PJ1\x03 поднимаются на месте до PJ1\x04. 1 - годен.
+// Проект в нынешнем формате PJ1\x05; старые версии PJ1 отвергаются. 1 - годен.
 int pl_proj_unpack(pl_proj_blob_t *b);
-// Где у прежних PJ1\x01..PJ1\x03 лежал crc32.
-#define PL_PROJ_V1_CRC_OFF (((offsetof(pl_proj_blob_t, mod_draw) + 3u) / 4u) * 4u)
-#define PL_PROJ_V2_CRC_OFF (((offsetof(pl_proj_blob_t, mod_draw) + sizeof(pl_dseq_dump_t) + 3u) / 4u) * 4u)
-#define PL_PROJ_V3_CRC_OFF (((offsetof(pl_proj_blob_t, wt) + 3u) / 4u) * 4u)
 int pl_proj_apply_model(pl_model_t *m, const pl_proj_blob_t *b);
 void pl_proj_init_model(pl_model_t *m);
 
@@ -83,12 +79,12 @@ int pl_proj_sync_step(pl_proj_sync_t *s, pl_proj_emit_fn emit, void *ctx);
 
 // Наборы ударки K01..K16: страницы 1..5 (KIT, CYM, TOMS, RIM, BELL) плюс посылы MIX, FX и реверба.
 typedef struct {
-    uint8_t magic[4];            // {'K','T','1',1}
+    uint8_t magic[4];            // {'K','T','1',2}
     uint8_t used;                // 1 - занят
     uint8_t pages[5][PL_KNOBS];  // страницы 1..5 (KIT, CYM, TOMS, RIM, BELL)
     uint8_t mix[4];              // MIX enc 5..8 (бочка, хэты, клэп, малый)
     uint8_t fx_send;             // FX enc 5 (посыл ударки в дилэй)
-    uint8_t rv_send;             // REVERB enc 3 (посыл ударки в реверб)
+    uint8_t rv_send;             // REVERB enc 5 (посыл ударки в реверб: V1..V4 занимают 1..4)
     uint8_t pad;
     uint32_t crc32;              // CRC32 по байтам до поля crc32
 } pl_kit_t;

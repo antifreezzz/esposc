@@ -244,7 +244,7 @@ TEST(test_split_type_switch_layer_active)
         acid_synth_set_knob(s, ACID_PAGE_LAYER1, 1, 21);     // layer0: MODAL
         acid_synth_set_knob(s, ACID_PAGE_LAYER1, 13, 127);   // перегруз: 732 мкс
         acid_synth_set_knob(s, ACID_PAGE_LAYER1 + 1, 1, 21); // layer1: MODAL без перегруза, 537 мкс
-        acid_synth_set_route(s, 1, ACID_ROUTE_OWN_TRACK);    // layer0 младше по приоритету Auto-Eco
+        acid_synth_set_route(s, 3, ACID_ROUTE_OWN, 3);    // layer0 (V3) младше по приоритету Auto-Eco
         acid_midi_event_t n4 = {.type = ACID_MIDI_NOTE_ON, .ch = 4, .d1 = 45, .d2 = 110};
         acid_midi_event_t n5 = {.type = ACID_MIDI_NOTE_ON, .ch = 5, .d1 = 52, .d2 = 110};
         acid_midi_event_t n7 = {.type = ACID_MIDI_NOTE_ON, .ch = 7, .d1 = 57, .d2 = 110};
@@ -381,7 +381,11 @@ TEST(test_sched_slot_cost)
     CHECK(acid_sched_slot_cost_us(&v) == 537);
 
     // Выключенный/вне диапазона слот ничего не стоит.
-    v.sel_type = ACID_LAYER_OFF;
+    v.sel_type = ACID_TYPE_POLY_VA;
+    CHECK(acid_sched_slot_cost_us(&v) == 0);
+    v.sel_type = ACID_TYPE_POLY_EP;
+    CHECK(acid_sched_slot_cost_us(&v) == 0);
+    v.sel_type = ACID_TYPE_OFF;
     CHECK(acid_sched_slot_cost_us(&v) == 0);
     v.sel_type = ACID_TYPES;
     CHECK(acid_sched_slot_cost_us(&v) == 0);
@@ -408,8 +412,8 @@ TEST(test_sched_auto_eco)
     sched_slot_set(&s.voice[1], ACID_TYPE_DRAW, 0);
     sched_slot_set(&s.voice[2], MODAL, 1);
     sched_slot_set(&s.voice[3], MODAL, 1);
-    s.layer_route[0] = ACID_ROUTE_LAYER_S1;
-    s.layer_route[1] = ACID_ROUTE_LAYER_S2;
+    s.route[2] = (acid_voice_route_t){ACID_ROUTE_LAYER, 0};
+    s.route[3] = (acid_voice_route_t){ACID_ROUTE_LAYER, 1};
     acid_sched_auto_eco(&s);
     CHECK(s.auto_half[0] == 0 && s.auto_half[1] == 0);
 
@@ -422,8 +426,8 @@ TEST(test_sched_auto_eco)
     sched_slot_set(&s.voice[1], MODAL, 1); // 732
     sched_slot_set(&s.voice[2], MODAL, 1); // 732
     sched_slot_set(&s.voice[3], MODAL, 0); // 537
-    s.layer_route[0] = ACID_ROUTE_LAYER_S1;
-    s.layer_route[1] = ACID_ROUTE_OWN_TRACK;
+    s.route[2] = (acid_voice_route_t){ACID_ROUTE_LAYER, 0};
+    s.route[3] = (acid_voice_route_t){ACID_ROUTE_OWN, 3};
     acid_sched_auto_eco(&s);
     CHECK(s.auto_half[0] == 1 && s.auto_half[1] == 0);
 
@@ -431,8 +435,8 @@ TEST(test_sched_auto_eco)
     sched_slot_set(&s.voice[1], MODAL, 0); // 537
     sched_slot_set(&s.voice[2], MODAL, 1); // 732
     sched_slot_set(&s.voice[3], MODAL, 0); // 537
-    s.layer_route[0] = ACID_ROUTE_OWN_TRACK;
-    s.layer_route[1] = ACID_ROUTE_LAYER_S1;
+    s.route[2] = (acid_voice_route_t){ACID_ROUTE_OWN, 2};
+    s.route[3] = (acid_voice_route_t){ACID_ROUTE_LAYER, 0};
     acid_sched_auto_eco(&s);
     CHECK(s.auto_half[0] == 0 && s.auto_half[1] == 1);
 

@@ -10,78 +10,9 @@
 #include "pl_wave.h"
 #include "pl_wt.h"
 
-static const uint8_t PT_MAGIC[4] = {'P', 'T', '1', 1};
-static const uint8_t PJ_MAGIC[4] = {'P', 'J', '1', 4};
-static const uint8_t PJ_MAGIC_V3[4] = {'P', 'J', '1', 3};
-static const uint8_t PJ_MAGIC_V2[4] = {'P', 'J', '1', 2};
-static const uint8_t PJ_MAGIC_V1[4] = {'P', 'J', '1', 1};
-static const uint8_t LAYER_OFF_OLD = 26; // до типа DRAW «выкл» слоя был 26, теперь 27 (PL_LAYER_OFF)
-static const uint8_t KT_MAGIC[4] = {'K', 'T', '1', 1};
-
-// Старые проекты писали «выкл» слоя как 26: без перевода слой включился бы типом DRAW.
-static void layer_off_fix(uint8_t raw[PL_PAGES][PL_KNOBS])
-{
-    for (int k = 0; k < 2; k++) {
-        uint8_t *t = &raw[PL_PAGE_LAYER1 + k][1];
-        if (*t == LAYER_OFF_OLD) {
-            *t = PL_LAYER_OFF;
-        }
-    }
-}
-
-// Прежний проект без секвенсера ударки: те же поля до crc32 подряд.
-typedef struct {
-    uint8_t magic[4];
-    uint8_t used;
-    uint8_t bpm;
-    uint8_t layer_route[2];
-    uint8_t raw[PL_PAGES][PL_KNOBS];
-    uint8_t reverb[PL_REVERB_KNOBS];
-    uint8_t pitch[PL_PITCH_KNOBS];
-    pl_target_t user0_t[PL_KNOBS][PL_TARGETS];
-    uint8_t user0_val[PL_KNOBS];
-    uint8_t mod_knob[PL_MOD_PAGES][PL_KNOBS];
-    pl_mod_target_t mod_t[PL_MOD_PAGES][PL_MOD_TARGETS];
-    pl_grids_pat_t gpat[PL_GRIDS_USER];
-    pl_seq_dump_t seq[PL_SEQ_SYNTHS];
-    pl_proj_lock_t seq_locks[PL_SEQ_SYNTHS][PL_SEQ_PATS][64];
-    uint8_t seq_nlocks[PL_SEQ_SYNTHS][PL_SEQ_PATS];
-    uint8_t scene_used;
-    uint8_t scene_knob[PL_SCENES][PL_PAGES][PL_KNOBS - 1];
-    uint8_t scene_user0[PL_SCENES][PL_KNOBS - 1];
-    uint32_t crc32;
-} pl_proj_blob_v1_t;
-
-// Прежний проект с секвенсером ударки, но без своих форм MOD1..4.
-typedef struct {
-    uint8_t magic[4];
-    uint8_t used;
-    uint8_t bpm;
-    uint8_t layer_route[2];
-    uint8_t raw[PL_PAGES][PL_KNOBS];
-    uint8_t reverb[PL_REVERB_KNOBS];
-    uint8_t pitch[PL_PITCH_KNOBS];
-    pl_target_t user0_t[PL_KNOBS][PL_TARGETS];
-    uint8_t user0_val[PL_KNOBS];
-    uint8_t mod_knob[PL_MOD_PAGES][PL_KNOBS];
-    pl_mod_target_t mod_t[PL_MOD_PAGES][PL_MOD_TARGETS];
-    pl_grids_pat_t gpat[PL_GRIDS_USER];
-    pl_seq_dump_t seq[PL_SEQ_SYNTHS];
-    pl_proj_lock_t seq_locks[PL_SEQ_SYNTHS][PL_SEQ_PATS][64];
-    uint8_t seq_nlocks[PL_SEQ_SYNTHS][PL_SEQ_PATS];
-    uint8_t scene_used;
-    uint8_t scene_knob[PL_SCENES][PL_PAGES][PL_KNOBS - 1];
-    uint8_t scene_user0[PL_SCENES][PL_KNOBS - 1];
-    pl_dseq_dump_t dseq;
-    uint32_t crc32;
-} pl_proj_blob_v2_t;
-
-_Static_assert(offsetof(pl_proj_blob_v1_t, crc32) == PL_PROJ_V1_CRC_OFF,
-               "v1 crc offset after the last common field");
-_Static_assert(offsetof(pl_proj_blob_v2_t, crc32) == PL_PROJ_V2_CRC_OFF,
-               "v2 crc offset after the dseq field");
-_Static_assert(offsetof(pl_proj_blob_v2_t, dseq) == offsetof(pl_proj_blob_t, mod_draw),
-               "v2 dseq starts where v3 shapes start");
+static const uint8_t PT_MAGIC[4] = {'P', 'T', '1', 2};
+static const uint8_t PJ_MAGIC[4] = {'P', 'J', '1', 5};
+static const uint8_t KT_MAGIC[4] = {'K', 'T', '1', 2};
 
 enum {
     SYNC_IDLE = 0,
@@ -127,7 +58,7 @@ static int voice_page(int voice)
 int pl_patch_capture(pl_patch_t *out, const pl_model_t *m, int voice)
 {
     int sp = voice_page(voice);
-    if (!out || !m || !m->have || sp < 0 || m->raw[sp][1] >= PL_LAYER_OFF) {
+    if (!out || !m || !m->have || sp < 0 || m->raw[sp][1] >= PL_TYPES) {
         return 0;
     }
     memset(out, 0, sizeof *out);
@@ -142,7 +73,7 @@ int pl_patch_capture(pl_patch_t *out, const pl_model_t *m, int voice)
 
 int pl_patch_valid(const pl_patch_t *p)
 {
-    if (!p || memcmp(p->magic, PT_MAGIC, sizeof PT_MAGIC) != 0 || p->used != 1 || p->type >= PL_LAYER_OFF) {
+    if (!p || memcmp(p->magic, PT_MAGIC, sizeof PT_MAGIC) != 0 || p->used != 1 || p->type >= PL_TYPES) {
         return 0;
     }
     return pl_crc32(p, offsetof(pl_patch_t, crc32)) == p->crc32;
@@ -153,7 +84,7 @@ int pl_patch_can_load(const pl_patch_t *p, int voice)
     if (!pl_patch_valid(p) || voice < 0 || voice > 3) {
         return 0;
     }
-    return !(voice >= 2 && p->type == PL_TYPE_PETRI);
+    return 1; // PETRI и все типы 0..29 доступны на всех голосах
 }
 
 int pl_patch_apply_model(pl_model_t *m, const pl_patch_t *p, int voice)
@@ -217,8 +148,10 @@ int pl_proj_capture(pl_proj_blob_t *out, const pl_model_t *m)
     out->used = 1;
     uint8_t bpm = (m->seq_have & 1) ? m->seq[0].bpm : (m->seq_have & 2) ? m->seq[1].bpm : 120;
     out->bpm = (bpm >= 60 && bpm <= 200) ? bpm : 120;
-    out->layer_route[0] = m->layer_route[0];
-    out->layer_route[1] = m->layer_route[1];
+    for (int k = 0; k < PL_VOICES; k++) {
+        out->route[k].mode = m->route[k].mode;
+        out->route[k].target = m->route[k].target;
+    }
     memcpy(out->raw, m->raw, sizeof out->raw);
     for (int e = 0; e < PL_REVERB_KNOBS; e++) {
         out->reverb[e] = m->reverb[e + 1];
@@ -265,54 +198,10 @@ int pl_proj_valid(const pl_proj_blob_t *b)
 
 int pl_proj_unpack(pl_proj_blob_t *b)
 {
-    if (!b) {
-        return 0;
+    if (!b || memcmp(b->magic, PJ_MAGIC, sizeof PJ_MAGIC) != 0) {
+        return 0; // старые версии PJ1 отвергаются
     }
-    if (memcmp(b->magic, PJ_MAGIC, sizeof PJ_MAGIC) == 0) {
-        return pl_proj_valid(b);
-    }
-    int v2 = memcmp(b->magic, PJ_MAGIC_V2, sizeof PJ_MAGIC_V2) == 0;
-    int v1 = memcmp(b->magic, PJ_MAGIC_V1, sizeof PJ_MAGIC_V1) == 0;
-    if (memcmp(b->magic, PJ_MAGIC_V3, sizeof PJ_MAGIC_V3) == 0) { // без wt и с «выкл» слоя 26
-        uint32_t v3_crc;
-        memcpy(&v3_crc, (const uint8_t *)b + PL_PROJ_V3_CRC_OFF, sizeof v3_crc);
-        if (b->used != 1 || b->mod_draw_used > 1 || pl_crc32(b, PL_PROJ_V3_CRC_OFF) != v3_crc) {
-            return 0;
-        }
-        pl_wt_init(b->wt);
-        layer_off_fix(b->raw);
-        memcpy(b->magic, PJ_MAGIC, sizeof PJ_MAGIC);
-        b->crc32 = pl_crc32(b, offsetof(pl_proj_blob_t, crc32));
-        return 1;
-    }
-    if (!v1 && !v2) {
-        return 0;
-    }
-    if (v2) {
-        const pl_proj_blob_v2_t *v = (const pl_proj_blob_v2_t *)b;
-        if (v->used != 1 || pl_crc32(v, offsetof(pl_proj_blob_v2_t, crc32)) != v->crc32) {
-            return 0;
-        }
-        memmove(&b->dseq, &v->dseq, sizeof v->dseq);
-    } else {
-        const pl_proj_blob_v1_t *v = (const pl_proj_blob_v1_t *)b;
-        if (v->used != 1 || pl_crc32(v, offsetof(pl_proj_blob_v1_t, crc32)) != v->crc32) {
-            return 0;
-        }
-        memset(&b->dseq, 0, sizeof b->dseq);
-        for (int p = 0; p < PL_DSEQ_PATS; p++) {
-            b->dseq.len[p] = 16;
-        }
-        memset(b->dseq.cell, PL_SEQ_EMPTY, sizeof b->dseq.cell);
-        memset(b->dseq.rep, 1, sizeof b->dseq.rep);
-    }
-    pl_wave_init(b->mod_draw); // у прежних проектов своих форм не было: пресеты, user-банк выключен
-    b->mod_draw_used = 0;
-    pl_wt_init(b->wt);
-    layer_off_fix(b->raw);
-    memcpy(b->magic, PJ_MAGIC, sizeof PJ_MAGIC);
-    b->crc32 = pl_crc32(b, offsetof(pl_proj_blob_t, crc32));
-    return 1;
+    return pl_proj_valid(b);
 }
 
 void pl_proj_init_model(pl_model_t *m)
@@ -349,8 +238,8 @@ void pl_proj_init_model(pl_model_t *m)
     m->gpat_have = (1 << PL_GRIDS_USER) - 1;
 
     m->raw[PL_PAGE_SYNTH1 + 1][1] = 11;
-    m->raw[PL_PAGE_LAYER1][1] = PL_LAYER_OFF;
-    m->raw[PL_PAGE_LAYER1 + 1][1] = PL_LAYER_OFF;
+    m->raw[PL_PAGE_LAYER1][1] = PL_TYPE_OFF;
+    m->raw[PL_PAGE_LAYER1 + 1][1] = PL_TYPE_OFF;
     for (int k = 0; k < PL_MOD_PAGES; k++) {
         m->mod_knob[k][2] = 64;
         m->mod_knob[k][5] = 127;
@@ -378,8 +267,20 @@ int pl_proj_apply_model(pl_model_t *m, const pl_proj_blob_t *b)
     }
     pl_proj_init_model(m);
     m->have = 1;
-    m->layer_route[0] = b->layer_route[0] < PL_ROUTES ? b->layer_route[0] : 0;
-    m->layer_route[1] = b->layer_route[1] < PL_ROUTES ? b->layer_route[1] : 1;
+    // Два прохода: сначала OWN, затем ведомые, иначе цель выше по номеру ещё не готова принять лидера.
+    for (int pass = 0; pass < 2; pass++) {
+        for (int k = 0; k < PL_VOICES; k++) {
+            int mode = b->route[k].mode, target = b->route[k].target;
+            if (mode >= PL_ROUTES || target >= PL_VOICES || (mode != PL_ROUTE_OWN && target == k)) {
+                mode = PL_ROUTE_OWN;
+                target = k;
+            }
+            if ((pass == 0) != (mode == PL_ROUTE_OWN)) {
+                continue;
+            }
+            pl_model_voice_route(m, k, mode, target);
+        }
+    }
     memcpy(m->raw, b->raw, sizeof m->raw);
     for (int e = 0; e < PL_REVERB_KNOBS; e++) {
         m->reverb[e + 1] = b->reverb[e];
@@ -435,18 +336,27 @@ static int emit_set(pl_proj_emit_fn emit, void *ctx, int page, int enc, int val)
 
 static int step_routes(pl_proj_sync_t *s, pl_proj_emit_fn emit, void *ctx)
 {
-    uint8_t buf[2];
-    int sent = 0;
-    if (pl_pack_layer_route(buf, s->i, s->blob->layer_route[s->i]) == 2) {
-        emit(PL_LAYER_ROUTE, buf, 2, ctx);
-        sent = 1;
+    // Два прохода: сначала OWN (j = 0), потом остальные (j = 1), чтобы цель была готова принять лидера.
+    while (s->j < 2) {
+        while (s->i < PL_VOICES) {
+            int k = s->i++;
+            int own = s->blob->route[k].mode == PL_ROUTE_OWN;
+            if ((s->j == 0) != own) {
+                continue;
+            }
+            uint8_t buf[3];
+            if (pl_pack_voice_route(buf, k, s->blob->route[k].mode, s->blob->route[k].target) == 3) {
+                emit(PL_VOICE_ROUTE, buf, 3, ctx);
+                return 1;
+            }
+        }
+        s->j++;
+        s->i = 0;
     }
-    if (++s->i >= 2) {
-        s->stage = SYNC_CUSTOM;
-        s->i = 1;
-        s->j = 0;
-    }
-    return sent;
+    s->stage = SYNC_CUSTOM;
+    s->i = 1;
+    s->j = 0;
+    return 0;
 }
 
 static int step_custom(pl_proj_sync_t *s, pl_proj_emit_fn emit, void *ctx)
@@ -477,8 +387,9 @@ static int step_custom(pl_proj_sync_t *s, pl_proj_emit_fn emit, void *ctx)
 static int step_raw(pl_proj_sync_t *s, pl_proj_emit_fn emit, void *ctx)
 {
     int sent = 0, p = s->i, e = s->j;
-    int off_layer = (p == PL_PAGE_LAYER1 || p == PL_PAGE_LAYER1 + 1) && s->blob->raw[p][1] == PL_LAYER_OFF && e > 1;
-    if (!off_layer && pl_knob_label(p, e, s->blob->raw[p]) &&
+    int synth_page = p == PL_PAGE_SYNTH1 || p == PL_PAGE_SYNTH1 + 1 || p == PL_PAGE_LAYER1 || p == PL_PAGE_LAYER1 + 1;
+    int off_type = synth_page && s->blob->raw[p][1] == PL_TYPE_OFF && e > 1;
+    if (!off_type && pl_knob_label(p, e, s->blob->raw[p]) &&
         pl_pick_kind(p, e, s->blob->raw[p]) != PL_PICK_TRIGGER) {
         sent = emit_set(emit, ctx, p, e, s->blob->raw[p][e]);
     }
@@ -885,7 +796,7 @@ int pl_kit_capture(pl_kit_t *out, const pl_model_t *m)
         out->mix[e] = m->raw[0][5 + e];
     }
     out->fx_send = m->raw[8][5];
-    out->rv_send = m->reverb[3];
+    out->rv_send = m->reverb[5];
     out->crc32 = pl_crc32(out, offsetof(pl_kit_t, crc32));
     return 1;
 }
@@ -918,8 +829,8 @@ int pl_kit_apply_model(pl_model_t *m, const pl_kit_t *k)
     }
     m->raw[8][5] = k->fx_send;
     m->held[8][5] = 1;
-    m->reverb[3] = k->rv_send;
-    m->reverb_held[3] = 1;
+    m->reverb[5] = k->rv_send;
+    m->reverb_held[5] = 1;
     return 1;
 }
 
@@ -972,7 +883,7 @@ int pl_kit_sync_step(pl_kit_sync_t *s, pl_proj_emit_fn emit, void *ctx)
         } else if (i == 79) {
             sent += emit_set(emit, ctx, 8, 5, s->kit.fx_send);
         } else {
-            sent += emit_set(emit, ctx, PL_PAGE_REVERB, 3, s->kit.rv_send);
+            sent += emit_set(emit, ctx, PL_PAGE_REVERB, 5, s->kit.rv_send);
         }
     }
     if (s->idx >= 81) {

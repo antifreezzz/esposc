@@ -40,7 +40,8 @@ static int feed(int part)
 TEST(petri_synth_by_type)
 {
     static uint8_t raw[PL_PAGES][PL_KNOBS];
-    CHECK(PL_TYPE_PETRI == 25 && PL_TYPE_DRAW == 26 && PL_LAYER_OFF == 27 && PL_PAGE_SYNTH1 == 6);
+    CHECK(PL_TYPE_PETRI == 25 && PL_TYPE_DRAW == 26 && PL_TYPE_POLY_VA == 27 && PL_TYPE_POLY_EP == 28 &&
+          PL_TYPE_OFF == 29 && PL_PAGE_SYNTH1 == 6);
     memset(raw, 0, sizeof raw);
     CHECK(pl_petri_synth(raw) == -1);
     raw[PL_PAGE_SYNTH1 + 1][1] = PL_TYPE_PETRI;
@@ -49,7 +50,12 @@ TEST(petri_synth_by_type)
     CHECK(pl_petri_synth(raw) == 0); // оба - чашку ведёт синт 1
     raw[PL_PAGE_LAYER1][1] = PL_TYPE_PETRI;
     raw[PL_PAGE_SYNTH1][1] = raw[PL_PAGE_SYNTH1 + 1][1] = 0;
-    CHECK(pl_petri_synth(raw) == -1); // слой не считается
+    CHECK(pl_petri_synth(raw) == 2); // V3 теперь тоже PETRI
+    raw[PL_PAGE_LAYER1][1] = 0;
+    raw[PL_PAGE_LAYER1 + 1][1] = PL_TYPE_PETRI;
+    CHECK(pl_petri_synth(raw) == 3);
+    raw[PL_PAGE_LAYER1 + 1][1] = 0;
+    CHECK(pl_petri_synth(raw) == -1);
 }
 
 TEST(split_collect_roundtrip)

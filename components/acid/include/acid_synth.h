@@ -23,42 +23,51 @@
 #include "acid_tonal.h"
 
 #define ACID_SPLIT_MAX 64
-#define ACID_TYPE_PETRI (1 + ACID_PLAITS_MODELS) // 25 - чашка Петри (теперь на любом голосе)
-#define ACID_TYPE_DRAW (2 + ACID_PLAITS_MODELS)  // 26 - свои формы MOD1..4
-#define ACID_TYPES (3 + ACID_PLAITS_MODELS)      // 0 - наш 303, 1..24 - модели Plaits, 25 - чашка, 26 - DRAW
-#define ACID_LAYER_OFF ACID_TYPES                // 27 - тип «выкл» у V3/V4 (у V1/V2 его нет)
+#define ACID_TYPE_PETRI (1 + ACID_PLAITS_MODELS)      // 25 - чашка Петри (на любом голосе)
+#define ACID_TYPE_DRAW (2 + ACID_PLAITS_MODELS)       // 26 - свои формы MOD1..4
+#define ACID_TYPE_POLY_VA (3 + ACID_PLAITS_MODELS)    // 27 - полифонический VA (заглушка до 4b)
+#define ACID_TYPE_POLY_EP (4 + ACID_PLAITS_MODELS)    // 28 - полифонический EP (заглушка до 4c)
+#define ACID_TYPES (5 + ACID_PLAITS_MODELS)           // 29 активных типов 0..28
+#define ACID_TYPE_OFF ACID_TYPES                      // 29 - тип «выкл», доступен на всех V1..V4
+#define ACID_TYPE_COUNT (ACID_TYPES + 1)              // 30 номеров типов 0..29
 #define ACID_KNOBS 16
 #define KNOB_NONE 0xFF
 #define DRIVE_ENC 13 // энкодеры 14-16 страницы синта: перегруз, тон, вой (у 303 и Plaits одни)
-// Страницы ручек внутри: 0-9 штатные, 10-11 слои синтов, 12 Grids, 13 чашка Петри; свои страницы - следом
-// (acid_custom.h). На BSP номера другие: свои 10-15, слои 16-17, чашка 18, у Grids номера нет - перевод только
-// на границе (энкодер 1).
-#define ACID_PAGES 14
+// Страницы ручек внутри: 0-9 штатные, 10-11 слои синтов (V3/V4), 12 Grids, 13 чашка Петри, 14 шины голосов;
+// свои страницы - следом (acid_custom.h). На BSP номера другие: свои 10-15, слои 16-17, чашка 18, у Grids и BUS
+// номера нет - перевод только на границе (энкодер 1).
+#define ACID_PAGES 15
 #define ACID_PAGE_LAYER1 10
 #define ACID_PAGE_GRIDS 12
 #define ACID_PAGE_PETRI 13
-#define ACID_PAGE_REVERB 27 // только панель: номера BSP нет
-#define ACID_PAGE_PITCH 28  // только панель (подэкран GLIDE): шаг слайда синтов 1-2 и строй, номера BSP нет
+#define ACID_PAGE_BUS 14
+#define ACID_PAGE_REVERB 28 // только панель: номера BSP нет
+#define ACID_PAGE_PITCH 29  // только панель (подэкран GLIDE): шаг слайда синтов 1-2 и строй, номера BSP нет
 #define ACID_PITCH_KNOBS 5
 // Ручки 1-2: слайд гладко, лесенкой, полулесенкой или лесенкой с артикуляцией фильтра на ступенях.
 enum { ACID_GLIDE_SMOOTH, ACID_GLIDE_SEMI, ACID_GLIDE_QUARTER, ACID_GLIDE_SEMI_RAMP, ACID_GLIDE_QUARTER_RAMP,
        ACID_GLIDE_SEMI_ART, ACID_GLIDE_QUARTER_ART, ACID_GLIDES };
 
-// Режимы маршрутизации голосов voice[2] (V3) и voice[3] (V4)
+// Режимы маршрутизации нот для любого голоса voice[0..3]:
+// OWN - своя дорожка секвенсера k и MIDI канал 5 + k; LAYER - унисон с target; DUO - чередование с target;
+// POLY - участие в полифонической группе с лидером target (заглушка до 4a).
 enum {
-    ACID_ROUTE_LAYER_S1 = 0, // унисон с voice[0] (дорожка 0 / MIDI к. 5)
-    ACID_ROUTE_LAYER_S2,     // унисон с voice[1] (дорожка 1 / MIDI к. 6)
-    ACID_ROUTE_DUO_S1,       // дуофония (чередование) с voice[0]
-    ACID_ROUTE_DUO_S2,       // дуофония (чередование) с voice[1]
-    ACID_ROUTE_OWN_TRACK,    // своя дорожка секвенсера (2 или 3) и MIDI к. 7 / к. 8
+    ACID_ROUTE_OWN = 0,
+    ACID_ROUTE_LAYER,
+    ACID_ROUTE_DUO,
+    ACID_ROUTE_POLY,
     ACID_ROUTES
 };
+
+typedef struct {
+    uint8_t mode, target; // mode ACID_ROUTE_*, target голос 0..3 (для OWN не используется)
+} acid_voice_route_t;
 
 // Ручка 3: строй от тоники страницы 9 (ROOT). Равномерный - прежняя высота бит в бит.
 enum { ACID_TUNING_EQUAL, ACID_TUNING_JUST, ACID_TUNING_PYTHAG, ACID_TUNING_MEANTONE, ACID_TUNING_RAST,
        ACID_TUNING_BAYATI, ACID_TUNINGS };
-#define ACID_REVERB_KNOBS 6
-#define ACID_PAGE_MOD1 23
+#define ACID_REVERB_KNOBS 8
+#define ACID_PAGE_MOD1 24
 #define ACID_BSP_PETRI 18
 #define ACID_BSP_MOD_FIRST 19
 #define ACID_BSP_USER_FIRST 10
@@ -70,11 +79,12 @@ enum { ACID_TUNING_EQUAL, ACID_TUNING_JUST, ACID_TUNING_PYTHAG, ACID_TUNING_MEAN
 // Пул активных чашек Петри: не больше двух голосов одновременно могут быть PETRI.
 #define ACID_PETRI_ACTIVE 2
 
-// Шина голоса: громкость, панорама и посылы. В 1b-1 заполняется из старых ручек V1..V4.
+// Шина голоса: громкость, панорама и посылы (страница BUS и подэкран REVERB).
 typedef struct {
     float gain, gain_s;
-    float pan_l, pan_r;
-    float delay_send, reverb_send;
+    float pan_l, pan_r, pan_l_s, pan_r_s;
+    float delay_send, delay_s;
+    float reverb_send, reverb_s;
 } acid_voice_bus_t;
 
 // Голос (до 1b-1 назывался слотом): тип синтеза, ручки по типам, стек нот, движок и шина.
@@ -88,7 +98,7 @@ typedef struct {
     int half;          // слой на половинной частоте: считается каждый второй сэмпл
     int hph;           // фаза половинной частоты: 1 - этот сэмпл посчитан
     float hlast;       // последний посчитанный сэмпл слоя
-    uint8_t knob[ACID_TYPES][ACID_KNOBS]; // сырые CC энкодеров по типам, 0xFF - не трогали
+    uint8_t knob[ACID_TYPE_OFF][ACID_KNOBS]; // сырые CC энкодеров по активным типам 0..28, OFF места не занимает
 
     acid_osc_t osc;
     acid_ladder_t flt;
@@ -164,9 +174,6 @@ typedef struct acid_synth {
     // Пул голосов чашки Петри: статический, без malloc; назначен не более чем двум активным PETRI-голосам.
     acid_petri_t petri_pool[ACID_PETRI_ACTIVE];
     float petri_depth[3];           // маршруты: пожиратели -> срез, мутаген -> резонанс, вихрь и прыжок -> огибающая
-    float layer_gain[ACID_SLOTS]; // FX энкодеры 13-14
-    float layer_gain_s[ACID_SLOTS];
-    int layer_half;    // FX энкодер 15 (64 и выше): внутренний режим половинной частоты (для демо)
     uint8_t auto_half[ACID_SLOTS]; // приоритетный Auto-Eco по цене моделей ядра 0
     acid_kick_t kick;
     acid_hat_t hat;
@@ -231,9 +238,9 @@ typedef struct acid_synth {
     acid_seq_t *seq;     // встроенный секвенсер (живёт вне синта), NULL - нет (демо, дрон)
     acid_dseq_t *dseq;   // 8-дорожечный секвенсер ударки (живёт вне синта), NULL - нет
     uint32_t bsp_held[ACID_SEQ_SYNTHS][4]; // ноты, зажатые BSP на синтах 0..3 (бит ноты): общую ноту отпускает последний
-    uint8_t layer_route[ACID_SLOTS];      // режим маршрутизации голосов voice[2] и voice[3]
-    uint8_t duo_rr[ACID_SLOTS];           // счётчик round-robin для DUO S1 / S2
-    int8_t duo_last_voice[ACID_SLOTS];    // последний сработавший голос (0=voice[idx], 1=voice[2], 2=voice[3])
+    acid_voice_route_t route[ACID_VOICES]; // маршрутизация нот каждого голоса (mode, target)
+    uint8_t duo_rr[ACID_VOICES];           // счётчик round-robin для DUO группы лидера
+    int8_t duo_last_voice[ACID_VOICES];    // последний сработавший голос DUO группы (-1 - нет)
     int page; // 0 микс, 1 ударка, 2 ударка 2, 3 томы, 4 рим, 5 ковбелл, 6 синт 1, 7 синт 2, 8 эффекты, 9 тональность
     int drone; // режим дрона: оба синта непрерывно тянут ноту, её высоту ведёт страница 9 TONAL
     uint8_t mod_base[ACID_PAGES][ACID_KNOBS]; // 0xFF - ручка не под модуляцией; иначе её база
@@ -249,23 +256,12 @@ typedef struct acid_synth {
 #define ACID_DRONE_NOTE 36 // базовая нота дрона по умолчанию (C2, 65.41 Гц)
 
 
-// Память ручек для flash: метка, типы и сырые ручки обоих синтов и слоёв, тональность, затем ручки страниц
-// без своих knob[] (микс, ударка, тарелки, перкуссия, эффекты, Grids, чашка).
-#define ACID_SAVED_PAGES 9
-// Размер блока синтов и слоёв при t типах: номер типа + его ручки на каждый слот.
-#define ACID_SYNTH_BLOB_SLOTS(t) (4 + 2 * ACID_SLOTS * (1 + (t) * ACID_KNOBS) + ACID_TONAL_KNOBS)
-// Версии 4..11 (до DRAW): 26 типов, у слоя «выкл» = 26. Размеры этих blob - исторические.
-#define ACID_TYPES_V11 26
-#define ACID_SYNTH_BLOB_V4 ACID_SYNTH_BLOB_SLOTS(ACID_TYPES_V11)
-#define ACID_SYNTH_BLOB_V5 (ACID_SYNTH_BLOB_V4 + ACID_SAVED_PAGES * ACID_KNOBS)
-#define ACID_SYNTH_BLOB_V7 (ACID_SYNTH_BLOB_V5 + 5) // версии 6-7: пять ручек реверба, без ширины
-#define ACID_SYNTH_BLOB_V8 (ACID_SYNTH_BLOB_V5 + ACID_REVERB_KNOBS)
-#define ACID_SYNTH_BLOB_V9 (ACID_SYNTH_BLOB_V8 + 3)
-#define ACID_SYNTH_BLOB_V10 (ACID_SYNTH_BLOB_V8 + ACID_PITCH_KNOBS)
-#define ACID_SYNTH_BLOB_V11 (ACID_SYNTH_BLOB_V10 + ACID_SLOTS)
-// Версия 12: + тип DRAW (27 типов), у слоя «выкл» стало 27.
-#define ACID_SYNTH_BLOB (ACID_SYNTH_BLOB_SLOTS(ACID_TYPES) + ACID_SAVED_PAGES * ACID_KNOBS + ACID_REVERB_KNOBS + \
-                         ACID_PITCH_KNOBS + ACID_SLOTS)
+// Память ручек для flash: метка v13, типы и сырые ручки 4 голосов (29 активных типов; OFF места не занимает),
+// тональность, затем ручки страниц без своих knob[] (микс, ударка, тарелки, перкуссия, эффекты, Grids, чашка, BUS),
+// 8 ручек реверба, 5 ручек подэкрана PITCH и маршруты голосов (mode, target).
+#define ACID_SAVED_PAGES 10
+#define ACID_SYNTH_BLOB (4 + ACID_VOICES * (1 + ACID_TYPE_OFF * ACID_KNOBS) + ACID_TONAL_KNOBS + \
+                         ACID_SAVED_PAGES * ACID_KNOBS + ACID_REVERB_KNOBS + ACID_PITCH_KNOBS + 2 * ACID_VOICES)
 
 
 // Умолчания всех ручек, тишина до первой ноты.
@@ -325,8 +321,9 @@ void acid_synth_render_layer(acid_synth_t *s, int k, float *out, size_t n);
 #include "acid_sched.h"
 float acid_synth_pitch_hz(const acid_synth_t *s);
 float acid_slot_pitch(const acid_voice_t *v); // звучащая высота голоса, log2 Гц (со ступенями слайда)
-void acid_synth_set_route(acid_synth_t *s, int layer_idx, int route);
-int acid_synth_route(const acid_synth_t *s, int layer_idx);
+void acid_synth_set_route(acid_synth_t *s, int voice, int mode, int target);
+int acid_synth_route(const acid_synth_t *s, int voice);
+int acid_synth_route_target(const acid_synth_t *s, int voice);
 
 // 1 и сброс флага, если с прошлого вызова ручка или тип синтеза поменялись (пора записать память во flash).
 int acid_synth_take_save(acid_synth_t *s);
@@ -355,6 +352,8 @@ void acid_synth_set_knob(acid_synth_t *s, int page, int enc, int v);
 void acid_synth_petri(acid_synth_t *s, const acid_petri_frame_t *f);
 // Действующее значение ручки 0..127 (как на экране BSP); нетронутая - умолчание. Вне диапазона - 0.
 int acid_synth_knob(const acid_synth_t *s, int page, int enc);
+// Парная ручка страницы-зеркала шин (MIX/FX <-> BUS): энкодер на парной странице и её номер, -1 - пары нет.
+int acid_synth_bus_pair(int page, int enc, int *mirror_page);
 // Пользовательская база ручки без временного наложения лока шага секвенсера.
 int acid_synth_user_knob(const acid_synth_t *s, int page, int enc);
 // События запусков с прошлого вызова (ACID_TRIG_*) и сброс маски; позиция клока в тиках (24 на четверть).

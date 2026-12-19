@@ -37,6 +37,6 @@ typedef struct {
     int (*render)(void *state, const acid_voice_ctl_t *ctl, float *out, int n);
 } acid_engine_ops_t;
 
-// Реестр типов движков: 0 - 303, 1..24 - модели Plaits, 25 - PETRI, 26 - DRAW.
-// Вне диапазона и ACID_LAYER_OFF (27) возвращают NULL.
+// Реестр типов движков: 0 - 303, 1..24 - модели Plaits, 25 - PETRI, 26 - DRAW,
+// 27 - POLY VA, 28 - POLY EP (заглушки до 4b/4c). Вне диапазона и ACID_TYPE_OFF (29) возвращают NULL.
 const acid_engine_ops_t *acid_engine_get(int type);

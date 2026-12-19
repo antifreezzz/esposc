@@ -5,8 +5,7 @@
 #include "acid_math.h"
 #include "acid_synth.h"
 
-static const uint8_t MAGIC[4] = {'M', 'D', '1', 2};
-static const uint8_t MAGIC_V1[4] = {'M', 'D', '1', 1};
+static const uint8_t MAGIC[4] = {'M', 'D', '1', 3};
 static const uint16_t SYNC_TICKS[ACID_MOD_SYNCS] = {0, 6, 12, 24, 48, 96, 192, 384, 768};
 
 // Ручка 0..127 в секунды: 1 мс .. 10 с, экспонента.
@@ -83,7 +82,8 @@ int acid_mod_knob(const acid_mod_t *m, int k, int enc)
 
 int acid_mod_page_ok(int page, int enc)
 {
-    return enc >= 1 && enc <= 15 && ((page >= 0 && page <= 8) || (page >= 10 && page <= 12));
+    return enc >= 1 && enc <= 15 &&
+           ((page >= 0 && page <= 8) || (page >= 10 && page <= 12) || page == ACID_PAGE_BUS);
 }
 
 int acid_mod_target(acid_mod_t *m, int k, int idx, int page, int enc)
@@ -282,7 +282,7 @@ void acid_mod_export(const acid_mod_t *m, void *buf)
 int acid_mod_import(acid_mod_t *m, const void *buf, size_t len)
 {
     const uint8_t *b = buf;
-    if (len != ACID_MOD_BLOB || (memcmp(b, MAGIC, sizeof MAGIC) != 0 && memcmp(b, MAGIC_V1, sizeof MAGIC_V1) != 0)) {
+    if (len != ACID_MOD_BLOB || memcmp(b, MAGIC, sizeof MAGIC) != 0) {
         return 0;
     }
     const uint8_t *p = b + sizeof MAGIC;

@@ -146,7 +146,7 @@ TEST(type_switch_to_petri_keeps_chord)
 TEST(petri_on_v3_v4_symmetric)
 {
     live();
-    acid_synth_set_route(&s, 0, ACID_ROUTE_OWN_TRACK);
+    acid_synth_set_route(&s, 2, ACID_ROUTE_OWN, 2);
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1, 1, PETRI);
     rms(960);
     CHECK(s.voice[2].type == PETRI);
@@ -167,7 +167,7 @@ TEST(petri_on_v3_v4_symmetric)
     rms(4800);
 
     live();
-    acid_synth_set_route(&s, 1, ACID_ROUTE_OWN_TRACK);
+    acid_synth_set_route(&s, 3, ACID_ROUTE_OWN, 3);
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1 + 1, 1, PETRI);
     rms(960);
     CHECK(s.voice[3].type == PETRI);
@@ -201,12 +201,12 @@ TEST(petri_limit_two_voices)
 
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1, 1, PETRI);
     rms(960);
-    CHECK(s.voice[2].type == ACID_LAYER_OFF);
-    CHECK(s.voice[2].sel_type == ACID_LAYER_OFF && s.voice[2].next_type == ACID_LAYER_OFF);
+    CHECK(s.voice[2].type == ACID_TYPE_OFF);
+    CHECK(s.voice[2].sel_type == ACID_TYPE_OFF && s.voice[2].next_type == ACID_TYPE_OFF);
     CHECK(s.voice[2].pet == NULL);
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1 + 1, 1, PETRI);
     rms(960);
-    CHECK(s.voice[3].type == ACID_LAYER_OFF && s.voice[3].sel_type == ACID_LAYER_OFF && s.voice[3].pet == NULL);
+    CHECK(s.voice[3].type == ACID_TYPE_OFF && s.voice[3].sel_type == ACID_TYPE_OFF && s.voice[3].pet == NULL);
 
     // V1 уходит с PETRI: слот пула свободен, V3 принимает PETRI.
     acid_synth_set_knob(&s, 6, 1, 0);
@@ -218,7 +218,7 @@ TEST(petri_limit_two_voices)
     CHECK(s.voice[2].pet != s.voice[1].pet);
     acid_synth_set_knob(&s, ACID_PAGE_LAYER1 + 1, 1, PETRI);
     rms(960);
-    CHECK(s.voice[3].type == ACID_LAYER_OFF && s.voice[3].pet == NULL);
+    CHECK(s.voice[3].type == ACID_TYPE_OFF && s.voice[3].pet == NULL);
 
     // V2 уходит: V4 принимает PETRI; у двух голосов разные экземпляры пула.
     acid_synth_set_knob(&s, 7, 1, 3);
@@ -239,12 +239,13 @@ TEST(petri_limit_two_voices)
     CHECK(s.voice[0].pet != s.voice[3].pet);
 }
 
-TEST(layer_off_is_26)
+TEST(type_off_is_29)
 {
-    CHECK(ACID_LAYER_OFF == 27);
-    CHECK(ACID_TYPE_PETRI == 25);
+    CHECK(ACID_TYPE_OFF == 29 && ACID_TYPE_PETRI == 25);
+    CHECK(ACID_TYPE_POLY_VA == 27 && ACID_TYPE_POLY_EP == 28);
     live();
-    CHECK(acid_synth_knob(&s, ACID_PAGE_LAYER1, 1) == 27);
+    CHECK(acid_synth_knob(&s, ACID_PAGE_LAYER1, 1) == ACID_TYPE_OFF);
+    CHECK(acid_synth_knob(&s, ACID_PAGE_LAYER1 + 1, 1) == ACID_TYPE_OFF);
 }
 
 TEST(petri_knob_lists)
@@ -310,11 +311,7 @@ TEST(blob_v3_imports)
     for (int ver = 2; ver <= 3; ver++) {
         old_blob(blob, &len, ver);
         acid_synth_init(&b, SR);
-        CHECK(acid_synth_import(&b, blob, len) == 1);
-        CHECK(acid_synth_knob(&b, 6, 1) == 11);
-        CHECK(acid_synth_knob(&b, 6, 2) == 99);
-        CHECK(acid_synth_knob(&b, 7, 1) == 3);
-        CHECK(acid_synth_knob(&b, ACID_PAGE_LAYER1, 1) == ACID_LAYER_OFF);
+        CHECK(acid_synth_import(&b, blob, len) == 0); // старые версии не читаются
     }
 }
 
@@ -358,14 +355,14 @@ TEST(petri_v3_half_keeps_pitch)
     float half0_220 = 0.0f;
     for (int half = 0; half <= 1; half++) {
         live();
-        acid_synth_set_route(&s, 0, ACID_ROUTE_OWN_TRACK);
+        acid_synth_set_route(&s, 2, ACID_ROUTE_OWN, 2);
         acid_synth_set_knob(&s, ACID_PAGE_LAYER1, 1, PETRI);
         rms(960);
         CHECK(s.voice[2].type == PETRI && s.voice[2].pet != NULL);
         acid_synth_petri(&s, &pf);
         send(&s, ACID_MIDI_NOTE_ON, 6, 57, 100); // A3 = 220 Гц
         if (half) {
-            acid_synth_set_knob(&s, 8, 14, 127); // FX 15: половинная частота слоя
+            s.auto_half[0] = 1; // половинная частота V3
         }
         rms(9600); // кроссфейд таблицы и атака
         CHECK(s.voice[2].half == half);
@@ -395,7 +392,7 @@ int main(void)
     RUN(type_switch_to_petri_keeps_chord);
     RUN(petri_on_v3_v4_symmetric);
     RUN(petri_limit_two_voices);
-    RUN(layer_off_is_26);
+    RUN(type_off_is_29);
     RUN(petri_knob_lists);
     RUN(petri_route_moves_cutoff);
     RUN(blob_v3_imports);

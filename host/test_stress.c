@@ -39,7 +39,7 @@ TEST(test_stress_worst_case)
         int ok = s.voice[0].type == MODAL && s.voice[1].type == MODAL;
         ok &= acid_crush_active(&s.crush) && acid_delay_active(&s.delay) && acid_pump_active(&s.pump);
         ok &= s.stutter.knob > 0 && s.djf.mode != 0 && s.drive > 2.9f;
-        ok &= s.send1 > 0.0f && s.send2 > 0.0f && s.send_drums > 0.0f;
+        ok &= s.voice[0].bus.delay_send > 0.0f && s.voice[1].bus.delay_send > 0.0f && s.send_drums > 0.0f;
         ok &= s.cym_tune[0] == 76 && s.cym_tune[1] == 76;
         for (int j = 0; j < 2; j++) { // перегруз синтов на максимуме с воем
             ok &= s.voice[j].drv.drive == 127 && s.voice[j].drv.howl > 0;
@@ -96,7 +96,7 @@ TEST(test_stress_layers_song)
         int ok = s.voice[0].type == MODAL && s.voice[1].type == MODAL;
         for (int j = 0; j < 2; j++) {
             ok &= s.voice[ACID_SLOTS + j].type == MODAL && s.voice[ACID_SLOTS + j].drv.drive == 127 &&
-                  s.layer_gain[j] > 0.7f;
+                  s.voice[ACID_SLOTS + j].bus.gain > 0.7f;
         }
         held += ok;
     }

@@ -267,11 +267,11 @@ void link_grids_pat(int slot, const pl_grids_pat_t *pat)
     send(PL_GRIDS_PAT, &fr, sizeof fr);
 }
 
-void link_layer_route(int layer_idx, int route)
+void link_voice_route(int voice, int mode, int target)
 {
-    uint8_t buf[2];
-    if (pl_pack_layer_route(buf, layer_idx, route) == 2) {
-        send(PL_LAYER_ROUTE, buf, 2);
+    uint8_t buf[3];
+    if (pl_pack_voice_route(buf, voice, mode, target) == 3) {
+        send(PL_VOICE_ROUTE, buf, 3);
     }
 }
 

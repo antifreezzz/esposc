@@ -537,8 +537,9 @@ TEST(test_live_glide_knob)
 TEST(test_live_mix_page)
 {
     live();
-    CHECK_NEAR(s.voice[0].gain, 0.9f, 1e-6f); // синты на 10% тише прежнего (просьба пользователя)
-    CHECK_NEAR(s.voice[1].gain, 0.9f, 1e-6f);
+    CHECK_NEAR(s.voice[0].bus.gain, 0.9f, 1e-6f); // шины на 10% тише прежнего (просьба пользователя)
+    CHECK_NEAR(s.voice[1].bus.gain, 0.9f, 1e-6f);
+    CHECK_NEAR(s.voice[0].gain, 1.0f, 1e-6f);
     page(0);
     float cut = s.voice[0].cut_base;
     cc(ENC[2], 0); // мастер в ноль
@@ -549,9 +550,9 @@ TEST(test_live_mix_page)
     cc(ENC[3], 127);
     CHECK_NEAR(s.drive, 3.0f, 1e-3f);
     cc(ENC[4], 0);
-    CHECK_NEAR(s.voice[0].gain, 0.0f, 1e-6f);
+    CHECK_NEAR(s.voice[0].bus.gain, 0.0f, 1e-6f);
     cc(ENC[5], 127);
-    CHECK_NEAR(s.voice[1].gain, 1.35f, 1e-6f);
+    CHECK_NEAR(s.voice[1].bus.gain, 1.35f, 1e-6f);
     cc(ENC[9], 0);
     CHECK_NEAR(s.snare_gain, 0.0f, 1e-6f);
 }

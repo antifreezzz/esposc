@@ -65,7 +65,7 @@ typedef struct {
     uint8_t wt[PL_WT_CELLS][PL_WT_POINTS];          // 2D-вейвтейбл 4x4 для типа синта DRAW
     uint16_t wt_have;                               // бит ячейки 0..15: пришла с синта
     uint32_t wt_rev;                                // счётчик правок вейвтейбла для перерисовки UI
-    uint8_t layer_route[2];
+    pl_voice_route_t route[PL_VOICES];              // маршруты нот V1..V4 (mode, target)
     pl_sys_info_t sys_info;
     int have_sys_info;
     pl_rec_state_t rec;
@@ -85,11 +85,11 @@ void pl_model_page_sent(pl_model_t *m, uint32_t ms);
 // Выход модуляторов старше PL_MOD_STALE_MS (синт их остановил: демо) обнуляется: точки действующих значений
 // встают на базу. Звать каждый опрос связи.
 void pl_model_mod_expire(pl_model_t *m, uint32_t ms);
-// Сырые значения страницы 0..13, модулятора 23..26 или реверберации 27 (ручки с энкодера 0), NULL - массива нет.
+// Сырые значения страницы 0..14, модулятора 24..27 или реверберации 28 (ручки с энкодера 0), NULL - массива нет.
 const uint8_t *pl_model_raw(const pl_model_t *m, int page);
 // Своя правка: показать сразу, не дожидаясь эха; синт пометит её «ждёт BSP».
 // 1 - правка принята и её надо слать синту; 0 - снимка ещё нет (значения не настоящие) или не ручка.
-// page 14..19 - своя страница (нужен её кадр определений); 23..26 - модулятор (нужен PL_MOD); 27 - реверберация.
+// page 15..20 - своя страница (нужен её кадр определений); 24..27 - модулятор (нужен PL_MOD); 28 - реверберация.
 int pl_model_local_set(pl_model_t *m, int page, int enc, int v);
 
 // Правки секвенсера с панели: сразу в модели. 1 - принято, слать синту; 0 - дампа синта ещё нет или вне диапазона.
@@ -106,7 +106,9 @@ int pl_model_seq_lock(pl_model_t *m, int synth, int pat, int step, int enc, int 
 // Свои рисунки Grids: правка своей копии сразу, не дожидаясь синта. 0 - рисунок ещё не пришёл или вне границ.
 int pl_model_grids_cell(pl_model_t *m, int slot, int part, int step, int lv);
 int pl_model_grids_pat(pl_model_t *m, int slot, const pl_grids_pat_t *pat);
-int pl_model_layer_route(pl_model_t *m, int layer_idx, int route);
+// Маршрут голоса voice (0..3): mode PL_ROUTE_*, target 0..3. LAYER/DUO/POLY требуют target != voice
+// и target в OWN; уход голоса из OWN переводит зависимые в OWN. 1 - принято, 0 - отвергнуто.
+int pl_model_voice_route(pl_model_t *m, int voice, int mode, int target);
 // Своя форма модулятора: правка своей копии сразу, не дожидаясь синта. 0 - снимка ещё нет или вне границ.
 int pl_model_wave_set(pl_model_t *m, int mod, const uint8_t pt[PL_WAVE_POINTS], int used);
 // Одна точка формы: правка пользователя. 0 - снимка нет или вне границ.

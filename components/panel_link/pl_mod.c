@@ -5,10 +5,11 @@
 #include "pl_labels.h"
 #include "pl_pick.h"
 
-// Страницы синта, слои и Grids: то же, что acid_mod_page_ok.
+// Страницы синта, слои, Grids и BUS: то же, что acid_mod_page_ok.
 static int page_ok(int page, int enc)
 {
-    return enc >= 1 && enc <= 15 && ((page >= 0 && page <= 8) || (page >= 10 && page <= 12));
+    return enc >= 1 && enc <= 15 &&
+           ((page >= 0 && page <= 8) || (page >= 10 && page <= 12) || page == PL_PAGE_BUS);
 }
 
 int pl_mod_can_target(const pl_model_t *m, int page, int enc)
