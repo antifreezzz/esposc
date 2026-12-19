@@ -1,5 +1,6 @@
 #include "acid_synth.h"
 #include "acid_prof.h"
+#include "acid_vfilt.h"
 
 #ifdef ACID_PROFILE
 uint32_t acid_prof[ACID_PROF_N];
@@ -61,9 +62,7 @@ static const uint8_t PAN_DEFAULT[ACID_PANS] = {64, 64, 80, 48, 64};
 #define AMP_SLEEP 1e-5f // 303 без гейта тише -100 дБ: голос не считаем
 #define SEQ2_TYPE 11     // синт 2 по умолчанию: FM 2-op (модель Plaits 10)
 #define PLAITS_ACCENT 0.4f // обычная нота Plaits тише акцентной на столько
-#define KNOB_NONE 0xFF
 #define RES_KNEE 112   // резонанс 303 выше - свист: самовозбуждение до ACID_LADDER_RES_MAX
-#define DRIVE_ENC 13   // энкодеры 14-16 страницы синта: перегруз, тон, вой (у 303 и Plaits одни)
 #define DRIVE_TONE 64  // тон и вой, пока их не трогали
 #define TYPE_ENC 1       // энкодер 2 на странице синта
 // 2: + ручки слоя тональности, 3: + слои синтов, 4: + PETRI, 5: + страницы микса, ударки, эффектов, Grids, чашки,
@@ -124,51 +123,10 @@ static const uint8_t RAW_PETRI[ACID_KNOBS] = {0, 0, 57, 79, 64, 74, 38, 86, 0, 0
 // DRAW: сгиб 0 (чистая форма), угол (0,0) X=0 Y=0, спад 0.3, LPG 0.5 - как у Plaits.
 static const uint8_t RAW_DRAW[ACID_KNOBS] = {0, 0, 0, 0, 0, 38, 64, 67, 64, 64, 64, 64, 68, 0, 64, 0};
 
-#define ACID_CORE0_ECO_US 1650 // 3 * 550 мкс на блок 96 сэмплов: порог качества голосов ядра 0
-#define DRIVE_COST_US 195      // перегруз слота за блок 96 сэмплов
-#define PETRI_COST_US 350      // чашка Петри за блок 96 сэмплов
-#define DRAW_COST_US 180       // DRAW за блок 96 сэмплов: четыре читки таблицы против восьми у WAVETABLE (311)
-
-// Измеренная стоимость типов синтеза на ESP32-S3 (мкс на блок 96 сэмплов): 303 и 24 модели Plaits.
-static const uint16_t PLAITS_COST_US[24] = {334, 245, 326, 316, 319, 392, 292, 149, 178, 179, 214, 266,
-                                            314, 311, 297, 111, 239, 174, 325, 344, 537, 213, 211, 132};
-
-static int slot_cost_us(const acid_slot_t *v)
-{
-    int t = v->sel_type;
-    if (t < 0 || t >= ACID_TYPES) {
-        return 0;
-    }
-    int c = t == 0 ? 146 : t == ACID_TYPE_PETRI ? PETRI_COST_US : t == ACID_TYPE_DRAW ? DRAW_COST_US
-                                                                                    : PLAITS_COST_US[t - 1];
-    int drv = (t == v->type) ? (v->drv.drive > 0) : (v->knob[t][DRIVE_ENC] != KNOB_NONE && v->knob[t][DRIVE_ENC] > 0);
-    return c + (drv ? DRIVE_COST_US : 0);
-}
-
-// Приоритет защиты качества V3/V4: своя дорожка > DUO > слой, при равной роли V3 выше V4.
-static int layer_prio(const acid_synth_t *s, int k)
-{
-    int r = s->layer_route[k];
-    int role = r == ACID_ROUTE_OWN_TRACK ? 4 : (r == ACID_ROUTE_DUO_S1 || r == ACID_ROUTE_DUO_S2) ? 2 : 0;
-    return role + (k == 0 ? 1 : 0);
-}
-
+// Auto-Eco вынесен в acid_sched.c; рендер зовёт ту же логику из фазы событий.
 static void update_auto_eco(acid_synth_t *s)
 {
-    int c2 = slot_cost_us(&s->slot[1]);
-    int c[ACID_SLOTS] = {slot_cost_us(&s->layer[0]), slot_cost_us(&s->layer[1])};
-    int lo = layer_prio(s, 0) <= layer_prio(s, 1) ? 0 : 1, hi = 1 - lo;
-    uint8_t h[ACID_SLOTS] = {0, 0};
-    int sum = c2 + c[0] + c[1];
-    if (sum > ACID_CORE0_ECO_US && c[lo] > 0) {
-        h[lo] = 1;
-        sum -= c[lo] / 2;
-    }
-    if (sum > ACID_CORE0_ECO_US && c[hi] > 0) {
-        h[hi] = 1;
-    }
-    s->auto_half[0] = h[0];
-    s->auto_half[1] = h[1];
+    acid_sched_auto_eco(s);
 }
 
 static void type_defaults(acid_synth_t *s, acid_slot_t *v);
@@ -201,10 +159,10 @@ static void slot_init(acid_slot_t *v, float sr, int type)
     v->idle = IDLE_BLOCKS;
     v->osc = (acid_osc_t){0};
     v->ctl_log2 = NAN; // первый пересчёт считает частоту
-    acid_ladder_reset(&v->flt);
+    acid_vfilt_ladder_reset(&v->flt);
     acid_drive_init(&v->drv, sr);
-    acid_decay_init(&v->fenv, FENV_NORMAL_S, sr);
-    acid_amp_init(&v->amp, 0.003f, 0.01f, sr);
+    acid_vfilt_decay_init(&v->fenv, FENV_NORMAL_S, sr);
+    acid_vfilt_amp_init(&v->amp, 0.003f, 0.01f, sr);
     v->gstep = v->ginv = 0.0f;
     v->gstep_inc = v->gphase = 0.0f;
     v->glide_s = GLIDE_S;
@@ -473,7 +431,7 @@ static int duck_first_idx(const acid_synth_t *s)
     if (!l1) {
         return 0;
     }
-    return layer_prio(s, 0) <= layer_prio(s, 1) ? 0 : 1;
+    return acid_sched_layer_prio(s, 0) <= acid_sched_layer_prio(s, 1) ? 0 : 1;
 }
 
 void acid_synth_set_load(acid_synth_t *s, float load)
@@ -593,8 +551,8 @@ static void voice_note(acid_synth_t *s, acid_slot_t *v, int note, int accent, in
     v->seq_inc = v->seq_step_inc = 0.0f;
     v->pitch_log2 = v->target_log2;
     v->retrig = 1;
-    acid_decay_set(&v->fenv, accent ? v->decay_s * FENV_ACCENT_RATIO : v->decay_s, s->sr);
-    acid_decay_trigger(&v->fenv, 1.0f);
+    acid_vfilt_decay_set(&v->fenv, accent ? v->decay_s * FENV_ACCENT_RATIO : v->decay_s, s->sr);
+    acid_vfilt_decay_trigger(&v->fenv, 1.0f);
     float env = accent ? v->env_hz * (FENV_ACCENT_HZ / FENV_NORMAL_HZ) : v->env_hz;
     v->fenv_amount = env;
 }
@@ -692,7 +650,7 @@ static void note_on(acid_synth_t *s, acid_slot_t *v, int note, int vel)
     if (v->type == ACID_TYPE_PETRI && v->pet) {
         // Парафония: у каждой ноты свой голос, огибающая фильтра бьёт на каждой (слайда нет).
         acid_petri_note_on(v->pet, note, note_hz(s, slot_note(s, v, note)), vel);
-        acid_decay_trigger(&v->fenv, 1.0f);
+        acid_vfilt_decay_trigger(&v->fenv, 1.0f);
     }
     v->ctrl_left = 0; // новая нота: пересчитать сразу
 }
@@ -928,7 +886,7 @@ static void knob_303(acid_synth_t *s, acid_slot_t *sl, int slot, int v)
     case 2: sl->cut_base = expo(v, 60.0f, 3000.0f); break;
     case 3:
         sl->res = res_knob(v);
-        acid_ladder_prep(&sl->lc, sl->g, sl->res); // резонанс - сразу, как раньше на каждом сэмпле
+        acid_vfilt_ladder_prep(&sl->lc, sl->g, sl->res); // резонанс - сразу, как раньше на каждом сэмпле
         break;
     case 4: sl->env_hz = lin(v, 0.0f, 6000.0f); break;
     case 5: sl->decay_s = expo(v, 0.05f, 1.5f); break;
@@ -981,7 +939,7 @@ static void knob_petri(acid_synth_t *s, acid_slot_t *sl, int slot, int v)
     default: break;
     }
     if (slot == 5) {
-        acid_decay_set(&sl->fenv, sl->decay_s, s->sr);
+        acid_vfilt_decay_set(&sl->fenv, sl->decay_s, s->sr);
     }
     sl->ctrl_left = 0;
 }
@@ -1021,7 +979,7 @@ static void type_defaults(acid_synth_t *s, acid_slot_t *v)
         v->decay_s = FENV_NORMAL_S;
         v->accent_amt = ACCENT_GAIN;
         v->res = RES;
-        acid_ladder_prep(&v->lc, v->g, v->res);
+        acid_vfilt_ladder_prep(&v->lc, v->g, v->res);
         v->wave = 0;
     } else if (v->type == ACID_TYPE_PETRI) {
         for (int i = TYPE_ENC + 1; i < DRIVE_ENC; i++) {
@@ -2201,7 +2159,7 @@ static float control_update(acid_synth_t *s, acid_slot_t *v)
     }
 
     float cutoff = v->cut_base + v->fenv_amount * v->fenv.value;
-    return acid_ladder_coef(cutoff, slot_sr(s, v));
+    return acid_vfilt_ladder_coef(cutoff, slot_sr(s, v));
 }
 
 // Время слота: отложенное отпускание короткой ноты.
@@ -2379,14 +2337,14 @@ static inline __attribute__((always_inline)) int voice_sample(acid_synth_t *s, a
                                                              float *amp_out)
 {
     if (slot_glide_advance(v, &gate)) {
-        acid_decay_trigger(&v->fenv, 1.0f);
+        acid_vfilt_decay_trigger(&v->fenv, 1.0f);
     }
     if (v->rtg_gate_left > 0) {
         v->rtg_gate_left--;
     } else if (v->rtg_gate_left == 0) {
         gate = 0;
     }
-    acid_amp_gate(&v->amp, gate);
+    acid_vfilt_amp_gate(&v->amp, gate);
     if (!gate && v->amp.value < AMP_SLEEP) {
         v->amp.value = 0.0f; // спит: осциллятор и фильтр стоят, с новой нотой продолжат с того же места
         v->gain_s = v->gain;
@@ -2394,7 +2352,7 @@ static inline __attribute__((always_inline)) int voice_sample(acid_synth_t *s, a
     }
     if (v->ctrl_left == 0) {
         v->g = control_update(s, v);
-        acid_ladder_prep(&v->lc, v->g, v->res);
+        acid_vfilt_ladder_prep(&v->lc, v->g, v->res);
         v->ctrl_left = CTRL_BLOCK;
     }
     v->ctrl_left--;
@@ -2402,13 +2360,13 @@ static inline __attribute__((always_inline)) int voice_sample(acid_synth_t *s, a
     float x = v->wave ? acid_osc_square(&v->osc) : acid_osc_saw(&v->osc);
     float amp;
     if (v->half) {
-        acid_decay_next2(&v->fenv);
-        amp = acid_amp_next2(&v->amp);
+        acid_vfilt_decay_next2(&v->fenv);
+        amp = acid_vfilt_amp_next2(&v->amp);
     } else {
-        acid_decay_next(&v->fenv);
-        amp = acid_amp_next(&v->amp);
+        acid_vfilt_decay_next(&v->fenv);
+        amp = acid_vfilt_amp_next(&v->amp);
     }
-    float y = acid_ladder_tick(&v->flt, x, &v->lc);
+    float y = acid_vfilt_ladder_tick(&v->flt, x, &v->lc);
     amp *= v->accent_gain;
     *y_out = y;
     *amp_out = amp;
@@ -2441,7 +2399,7 @@ static void petri_ctrl(acid_synth_t *s, acid_slot_t *v)
         v->pet_mod[i] += (acid_petri_mod(p, i) - v->pet_mod[i]) * PETRI_MOD_K;
     }
     if (acid_petri_jumped(p)) {
-        acid_decay_trigger(&v->fenv, 1.0f); // прыжок сеятеля бьёт огибающую
+        acid_vfilt_decay_trigger(&v->fenv, 1.0f); // прыжок сеятеля бьёт огибающую
     }
     const float *d = s->petri_depth, *m = v->pet_mod;
     float env = v->pet_env + d[2] * (m[2] + m[4]); // вихрь рядом и прыжок
@@ -2451,8 +2409,8 @@ static void petri_ctrl(acid_synth_t *s, acid_slot_t *v)
     float oct = v->pet_cut_oct + env * v->fenv.value * 6.0f + d[0] * m[0] * 4.0f;
     float hz = acid_exp2(oct);
     hz = hz > 0.42f * s->sr ? 0.42f * s->sr : hz;
-    v->g = acid_ladder_coef(hz, s->sr);
-    acid_ladder_prep(&v->lc, v->g, res);
+    v->g = acid_vfilt_ladder_coef(hz, s->sr);
+    acid_vfilt_ladder_prep(&v->lc, v->g, res);
 }
 
 // Один сэмпл PETRI до громкости слота и перегруза: общий для petri_next и кускового пути.
@@ -2467,8 +2425,8 @@ static inline __attribute__((always_inline)) int petri_sample(acid_synth_t *s, a
         v->ctrl_left = CTRL_BLOCK;
     }
     v->ctrl_left--;
-    acid_decay_next(&v->fenv);
-    *y_out = acid_ladder_tick(&v->flt, acid_petri_osc(v->pet), &v->lc);
+    acid_vfilt_decay_next(&v->fenv);
+    *y_out = acid_vfilt_ladder_tick(&v->flt, acid_petri_osc(v->pet), &v->lc);
     return 1;
 }
 
@@ -2822,40 +2780,6 @@ void acid_synth_render_drums(acid_synth_t *s, acid_synth_src_t *src, size_t n)
     acid_clap_run(&s->clap, s->clap_gain * s->clap_vel, src->clap, (int)n);
     acid_snare_run(&s->snare, s->snare_gain * s->snare_vel, src->snare, (int)n);
     ACID_PROF_ADD(ACID_PROF_DRUMS, t);
-}
-
-// Раскладка по ядрам: перебираем, что снять с нагруженного ядра, и берём вариант с меньшим худшим ядром.
-// Буферы ударки (512 Б на кусок) читает смесь на ядре 1: если ударку унести на ядро 0, эти строки кэша
-// едут между ядрами каждый кусок, и это дороже самой ударки (замер: stress +61 мкс на блок). Слои, наоборот,
-// на ядре 1 только выигрывают: их буфер читает то же ядро.
-#define ACID_SPLIT_MARGIN 12    // мкс за кусок: смена раскладки должна выигрывать заметно
-#define ACID_SPLIT_DRUM_MOVE 50 // мкс за кусок: перенос буферов ударки на другое ядро
-
-acid_split_t acid_split_choose(const acid_split_cost_t *c)
-{
-    const acid_split_t base = {0, 0, 0};
-    // Ядро 0 просыпается только после фазы событий на ядре 1, поэтому в его время входит и ev.
-    int c1_base = c->ev + c->v1 + c->fx + c->drums;
-    int c0_base = c->ev + c->side + c->rev + c->slot1 + c->layer0 + c->layer1;
-    int base_max = c1_base > c0_base ? c1_base : c0_base;
-    acid_split_t best = base;
-    int best_max = 0;
-    int have = 0;
-    for (int v = 1; v < 8; v++) {
-        acid_split_t p = {(int8_t)(v & 1), (int8_t)((v >> 1) & 1), (int8_t)((v >> 2) & 1)};
-        int c1 = c->ev + c->v1 + c->fx + (p.drums_c0 ? ACID_SPLIT_DRUM_MOVE : c->drums) +
-                 (p.layer0_c1 ? c->layer0 : 0) + (p.layer1_c1 ? c->layer1 : 0);
-        int c0 = c->ev + c->side + c->rev + c->slot1 + (p.layer0_c1 ? 0 : c->layer0) +
-                 (p.layer1_c1 ? 0 : c->layer1) + (p.drums_c0 ? c->drums : 0);
-        int m = c0 > c1 ? c0 : c1;
-        if (!have || m < best_max) {
-            best_max = m;
-            best = p;
-            have = 1;
-        }
-    }
-    // Смена владельца участка должна выигрывать заметно, иначе остаёмся на базовой раскладке.
-    return best_max + ACID_SPLIT_MARGIN <= base_max ? best : base;
 }
 
 void acid_synth_render_reverb(acid_synth_t *s, const float *send, float *wl, float *wr, size_t n)

@@ -28,6 +28,8 @@
 #define ACID_TYPES (3 + ACID_PLAITS_MODELS)      // 0 - наш 303, 1..24 - модели Plaits, 25 - чашка, 26 - DRAW
 #define ACID_LAYER_OFF ACID_TYPES                // 27 - тип слоя «выкл» (у синтов его нет)
 #define ACID_KNOBS 16
+#define KNOB_NONE 0xFF
+#define DRIVE_ENC 13 // энкодеры 14-16 страницы синта: перегруз, тон, вой (у 303 и Plaits одни)
 // Страницы ручек внутри: 0-9 штатные, 10-11 слои синтов, 12 Grids, 13 чашка Петри; свои страницы - следом
 // (acid_custom.h). На BSP номера другие: свои 10-15, слои 16-17, чашка 18, у Grids номера нет - перевод только
 // на границе (энкодер 1).
@@ -308,22 +310,7 @@ void acid_synth_render_reverb(acid_synth_t *s, const float *send, float *wl, flo
 // Слой синта k отдельно, уже с громкостью (k = 0: слой синта 1 на ядре 0 рядом с синтом 2).
 void acid_synth_render_layer(acid_synth_t *s, int k, float *out, size_t n);
 
-// Раскладка работы двух ядер на кусок: ударка куска может считаться на ядре 0 (до первого барьера),
-// слой синта - на ядре 1 (после эффектов, на кусок вперёд). На звук не влияет: владелец участка
-// меняется только между кусками, барьеры те же.
-typedef struct {
-    int8_t drums_c0;  // 1 - ударка куска на ядре 0
-    int8_t layer0_c1; // 1 - слой синта 1 на ядре 1
-    int8_t layer1_c1; // 1 - слой синта 2 на ядре 1
-} acid_split_t;
-// Измеренная цена участков за кусок, мкс. Нули - участок молчит.
-typedef struct {
-    int side, rev, slot1, layer0, layer1; // что считает ядро 0
-    int ev, v1, fx, drums;                // что считает ядро 1
-} acid_split_cost_t;
-// Раскладка с наименьшим худшим ядром. При равных ценах остаётся базовая (всё на своих местах),
-// чтобы владение участками не дёргалось каждый блок.
-acid_split_t acid_split_choose(const acid_split_cost_t *c);
+#include "acid_sched.h"
 float acid_synth_pitch_hz(const acid_synth_t *s);
 float acid_slot_pitch(const acid_slot_t *v); // звучащая высота голоса, log2 Гц (со ступенями слайда) // высота слота 0
 void acid_synth_set_route(acid_synth_t *s, int layer_idx, int route);

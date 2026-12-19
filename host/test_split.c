@@ -340,8 +340,114 @@ TEST(test_split_choose)
     CHECK(p.drums_c0 == 0 && p.layer0_c1 == 0 && p.layer1_c1 == 0);
 }
 
+// Цена слота планировщика: таблица моделей, 303/PETRI/DRAW и надбавка за активный перегруз.
+TEST(test_sched_slot_cost)
+{
+    acid_slot_t v;
+    memset(&v, 0, sizeof v);
+    memset(v.knob, KNOB_NONE, sizeof v.knob);
+    CHECK(ACID_CORE0_ECO_US == 1650);
+    CHECK(DRIVE_COST_US == 195);
+    CHECK(PETRI_COST_US == 350);
+    CHECK(DRAW_COST_US == 180);
+    CHECK(PLAITS_COST_US[0] == 334 && PLAITS_COST_US[20] == 537 && PLAITS_COST_US[23] == 132);
+
+    v.type = v.sel_type = 0;
+    CHECK(acid_sched_slot_cost_us(&v) == ACID_303_COST_US);
+    CHECK(acid_sched_slot_cost_us(&v) == 146);
+    v.type = v.sel_type = ACID_TYPE_PETRI;
+    CHECK(acid_sched_slot_cost_us(&v) == PETRI_COST_US);
+    v.type = v.sel_type = ACID_TYPE_DRAW;
+    CHECK(acid_sched_slot_cost_us(&v) == DRAW_COST_US);
+    int table_ok = 1;
+    for (int m = 0; m < 24; m++) {
+        v.type = v.sel_type = 1 + m;
+        table_ok &= acid_sched_slot_cost_us(&v) == (int)PLAITS_COST_US[m];
+    }
+    CHECK(table_ok);
+
+    // Перегруз звучащего типа и выбранного-не-звучащего.
+    v.type = v.sel_type = 0;
+    v.drv.drive = 1;
+    CHECK(acid_sched_slot_cost_us(&v) == 146 + DRIVE_COST_US);
+    v.drv.drive = 0;
+    v.type = 0;
+    v.sel_type = 21; // модель 20 (MODAL), 537
+    v.knob[21][DRIVE_ENC] = 100;
+    CHECK(acid_sched_slot_cost_us(&v) == 537 + DRIVE_COST_US);
+    v.knob[21][DRIVE_ENC] = 0;
+    CHECK(acid_sched_slot_cost_us(&v) == 537);
+    v.knob[21][DRIVE_ENC] = KNOB_NONE;
+    CHECK(acid_sched_slot_cost_us(&v) == 537);
+
+    // Выключенный/вне диапазона слот ничего не стоит.
+    v.sel_type = ACID_LAYER_OFF;
+    CHECK(acid_sched_slot_cost_us(&v) == 0);
+    v.sel_type = ACID_TYPES;
+    CHECK(acid_sched_slot_cost_us(&v) == 0);
+    v.sel_type = -1;
+    CHECK(acid_sched_slot_cost_us(&v) == 0);
+}
+
+static void sched_slot_set(acid_slot_t *v, int type, int drive)
+{
+    memset(v, 0, sizeof *v);
+    memset(v->knob, KNOB_NONE, sizeof v->knob);
+    v->type = v->sel_type = type;
+    v->drv.drive = drive ? 1 : 0;
+}
+
+// Auto-Eco: порог, приоритет ролей LAYER/DUO/OWN и понижение обоих слоёв на перегрузе.
+TEST(test_sched_auto_eco)
+{
+    static acid_synth_t s;
+    memset(&s, 0, sizeof s);
+    const int MODAL = 21; // модель 20, 537 мкс
+
+    // 180 + 732 + 732 = 1644 <= 1650: оба слоя остаются на 48 кГц.
+    sched_slot_set(&s.slot[1], ACID_TYPE_DRAW, 0);
+    sched_slot_set(&s.layer[0], MODAL, 1);
+    sched_slot_set(&s.layer[1], MODAL, 1);
+    s.layer_route[0] = ACID_ROUTE_LAYER_S1;
+    s.layer_route[1] = ACID_ROUTE_LAYER_S2;
+    acid_sched_auto_eco(&s);
+    CHECK(s.auto_half[0] == 0 && s.auto_half[1] == 0);
+
+    // 350 + 732 + 732 = 1814 > 1650: младший слой (V4) уходит первым, после деления цены сумма ниже порога.
+    sched_slot_set(&s.slot[1], ACID_TYPE_PETRI, 0);
+    acid_sched_auto_eco(&s);
+    CHECK(s.auto_half[0] == 0 && s.auto_half[1] == 1);
+
+    // V3 в LAYER, V4 в OWN TRACK: V3 уступает раньше, хотя он дороже.
+    sched_slot_set(&s.slot[1], MODAL, 1); // 732
+    sched_slot_set(&s.layer[0], MODAL, 1); // 732
+    sched_slot_set(&s.layer[1], MODAL, 0); // 537
+    s.layer_route[0] = ACID_ROUTE_LAYER_S1;
+    s.layer_route[1] = ACID_ROUTE_OWN_TRACK;
+    acid_sched_auto_eco(&s);
+    CHECK(s.auto_half[0] == 1 && s.auto_half[1] == 0);
+
+    // Обратный порядок ролей: V3 в OWN TRACK, V4 в LAYER - уступает V4.
+    sched_slot_set(&s.slot[1], MODAL, 0); // 537
+    sched_slot_set(&s.layer[0], MODAL, 1); // 732
+    sched_slot_set(&s.layer[1], MODAL, 0); // 537
+    s.layer_route[0] = ACID_ROUTE_OWN_TRACK;
+    s.layer_route[1] = ACID_ROUTE_LAYER_S1;
+    acid_sched_auto_eco(&s);
+    CHECK(s.auto_half[0] == 0 && s.auto_half[1] == 1);
+
+    // Экстремальная нагрузка: 732 + 732 + 732 = 2196, после половины младшего 1830 > 1650 - оба слоя.
+    sched_slot_set(&s.slot[1], MODAL, 1);
+    sched_slot_set(&s.layer[0], MODAL, 1);
+    sched_slot_set(&s.layer[1], MODAL, 1);
+    acid_sched_auto_eco(&s);
+    CHECK(s.auto_half[0] == 1 && s.auto_half[1] == 1);
+}
+
 int main(void)
 {
+    RUN(test_sched_slot_cost);
+    RUN(test_sched_auto_eco);
     RUN(test_split_demo_bit_exact);
     RUN(test_split_stress_bit_exact);
     RUN(test_split_layout_demo_bit_exact);
