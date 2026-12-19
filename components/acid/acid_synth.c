@@ -187,6 +187,11 @@ static void slot_init(acid_voice_t *v, float sr, int type)
     acid_drive_init(&v->drv, sr);
     acid_vfilt_decay_init(&v->fenv, FENV_NORMAL_S, sr);
     acid_vfilt_amp_init(&v->amp, 0.003f, 0.01f, sr);
+    acid_wt_engine_init(&v->wt);
+    acid_vfilt_init(&v->wvf, ACID_VFILT_BYPASS);
+    acid_vfilt_amp_init(&v->wvf.amp, 0.002f, 0.01f, sr);
+    acid_vfilt_decay_init(&v->wvf.decay, 0.013f, sr);
+    v->wt_f0 = 0.0f;
     v->gstep = v->ginv = 0.0f;
     v->gstep_inc = v->gphase = 0.0f;
     v->glide_s = GLIDE_S;
@@ -757,6 +762,34 @@ static void knob_plaits(acid_synth_t *s, acid_voice_t *sl, int slot, int v)
     }
 }
 
+// DRAW: спад огибающей (DECAY) переводим в коэффициенты VCA и внутренней огибающей X/Y/P ENV.
+// Коэффициенты считаются под полную частоту s->sr; на 24 кГц шаг идёт через next2.
+static void draw_configure(acid_synth_t *s, acid_voice_t *v)
+{
+    float d = v->pp.decay;
+    if (d < 0.0f) {
+        d = 0.0f;
+    } else if (d > 1.0f) {
+        d = 1.0f;
+    }
+    float tau_env = 0.0025f * acid_exp2_acc(d * 8.0f);
+    float tau_rel = 0.005f * acid_exp2_acc(d * 6.0f);
+    acid_vfilt_decay_set(&v->wvf.decay, tau_env, s->sr);
+    v->wvf.amp.att = expf(-1.0f / (0.002f * s->sr));
+    v->wvf.amp.rel = expf(-1.0f / (tau_rel * s->sr));
+}
+
+// Ручки DRAW: раскладка как у Plaits (FOLD, WAVE X, WAVE Y, DECAY, LPG, GLIDE, TRANS, X ENV, Y ENV,
+// P ENV, ACCENT). Спад и цвет LPG сразу пересчитывают свои коэффициенты.
+static void knob_draw(acid_synth_t *s, acid_voice_t *sl, int slot, int val)
+{
+    knob_plaits(s, sl, slot, val);
+    if (slot == 5) {
+        draw_configure(s, sl);
+    }
+    sl->ctrl_left = 0;
+}
+
 // Ручки PETRI на синте: фильтр и огибающие. Режим, контраст, орбита и центр считает панель (снимает таблицу).
 static void knob_petri(acid_synth_t *s, acid_voice_t *sl, int slot, int v)
 {
@@ -808,6 +841,8 @@ static void knob_apply(acid_synth_t *s, acid_voice_t *v, int slot, int val)
         }
     } else if (is_poly_stub(v->type)) {
         // Движки POLY VA/EP появятся на этапах 4b/4c; ручки только копятся в knob[].
+    } else if (v->type == ACID_TYPE_DRAW) {
+        knob_draw(s, v, slot, val);
     } else {
         knob_plaits(s, v, slot, val);
     }
@@ -837,14 +872,31 @@ static void type_defaults(acid_synth_t *s, acid_voice_t *v)
         memset(v->pet_mod, 0, sizeof v->pet_mod);
     } else if (is_poly_stub(v->type)) {
         // Заглушки POLY VA/EP до этапов 4b/4c: движок молчит, ручки применяются при их реализации.
+    } else if (v->type == ACID_TYPE_DRAW) {
+        acid_plaits_params_t *p = &v->pp;
+        p->model = 0; // нативный DRAW не ходит в модели Plaits
+        p->sustained = s->drone;
+        p->harmonics = 0.0f; // сгиб: 0 - чистая форма
+        p->timbre = 0.0f;    // ось X: 0 - левый край
+        p->morph = 0.0f;     // ось Y: 0 - верхний край
+        p->decay = 0.3f;
+        p->lpg_colour = 0.5f;
+        p->timbre_env = p->morph_env = p->fm_env = 0.0f;
+        v->p_accent = PLAITS_ACCENT;
+        acid_wt_engine_reset(&v->wt);
+        acid_vfilt_reset(&v->wvf);
+        v->wvf.mode = ACID_VFILT_BYPASS;
+        v->wvf.amp.gate = 0;
+        draw_configure(s, v);
+        v->ctl_log2 = NAN;
+        v->ctrl_left = 0;
     } else {
         acid_plaits_params_t *p = &v->pp;
-        int draw = v->type == ACID_TYPE_DRAW;
-        p->model = draw ? ACID_PLAITS_MODELS : v->type - 1; // DRAW - движок сразу за моделями Plaits
+        p->model = v->type - 1;
         p->sustained = s->drone;
-        p->harmonics = draw ? 0.0f : 0.5f; // у DRAW это сгиб: 0 - чистая форма
-        p->timbre = draw ? 0.0f : 0.5f;    // у DRAW это ось X: 0 - левый край
-        p->morph = draw ? 0.0f : 0.5f;     // у DRAW это ось Y: 0 - верхний край
+        p->harmonics = 0.5f;
+        p->timbre = 0.5f;
+        p->morph = 0.5f;
         p->decay = 0.3f; // хвост ~0.1 с: под секвенсор
         p->lpg_colour = 0.5f;
         p->timbre_env = p->morph_env = p->fm_env = 0.0f;

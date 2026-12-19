@@ -17,6 +17,7 @@
 #define VFILT_SLEEP 1e-4f // порог тишины состояния ladder (амплитуда ~ -80 дБ): троекратное правило сна
 #define TAIL_SLEEP 1e-7f // порог спада VCA-хвоста 303: ниже него вход перегруза точный ноль
 #define PETRI_GAIN 1.0f    // уровень PETRI относительно 303 (подобрать на слух)
+#define DRAW_GAIN 0.6f     // уровень DRAW: как out_gain 0.6 прежнего движка Plaits
 #define PETRI_MOD_K 0.022f // сглаживание модуляций за CTRL_BLOCK: ~15 мс
 #define MIX_CHUNK ACID_SPLIT_MAX // кусок буфера слота 1 в общем рендере
 
@@ -513,6 +514,161 @@ static inline __attribute__((always_inline)) float petri_next(acid_synth_t *s, a
     return y * (PETRI_GAIN * g);
 }
 
+// Модуляция ручки огибающей как в Plaits: слабый ход давится, ноль остаётся нулём.
+static inline float draw_amt(float amount)
+{
+    float m = fabsf(amount) - 0.05f;
+    if (m < 0.05f) {
+        m = 0.05f;
+    }
+    return amount * m * 1.05f;
+}
+
+// Модуляция X/Y огибающей с ограничением в 0..1.
+static inline float draw_mod(float base, float amount, float env)
+{
+    float v = base + draw_amt(amount) * env;
+    return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v;
+}
+
+// Управляющая частота DRAW раз в CTRL_BLOCK: высота с P ENV, частота для slot_sr (48 или 24 кГц),
+// срез SVF по цвету LPG. При полностью открытом фильтре - байпас без работы.
+static void draw_ctrl(acid_synth_t *s, acid_voice_t *v)
+{
+    float env = v->wvf.decay.value;
+    float p_oct;
+    if (v->pp.sustained) {
+        p_oct = draw_amt(v->pp.fm_env) * (1.0f / 12.0f);
+    } else {
+        p_oct = draw_amt(v->pp.fm_env) * (env * env * 4.0f);
+    }
+    float hz = acid_exp2_acc(acid_voice_pitch_out(v) + p_oct);
+    v->ctl_hz = hz;
+    if (acid_drive_on(&v->drv)) {
+        acid_drive_pitch(&v->drv, hz);
+    }
+    float sr = acid_voice_slot_sr(s, v);
+    v->wt_f0 = hz * acid_rcp(sr);
+
+    float lpg = v->pp.lpg_colour;
+    if (lpg < 0.0f) {
+        lpg = 0.0f;
+    } else if (lpg > 1.0f) {
+        lpg = 1.0f;
+    }
+    float cutoff = 500.0f * acid_exp2_acc(lpg * 6.5f);
+    if (cutoff >= 0.45f * sr) {
+        if (v->wvf.mode != ACID_VFILT_BYPASS) {
+            v->wvf.svf.ic1 = 0.0f;
+            v->wvf.svf.ic2 = 0.0f;
+        }
+        v->wvf.mode = ACID_VFILT_BYPASS;
+    } else {
+        acid_vfilt_prep_svf(&v->wvf, acid_vfilt_svf_g(cutoff, sr), 0.7f);
+        v->wvf.mode = ACID_VFILT_SVF_LP;
+    }
+}
+
+static inline int draw_filter_quiet(const acid_voice_t *v)
+{
+    return acid_vfilt_quiet(&v->wvf, VFILT_SLEEP);
+}
+
+// Один сэмпл DRAW до громкости голоса и перегруза: осциллятор, VCA, SVF LP (или байпас).
+static inline __attribute__((always_inline)) int draw_sample(acid_synth_t *s, acid_voice_t *v, int gate, float *y_out)
+{
+    if (slot_glide_advance(v, &gate)) {
+        acid_vfilt_decay_trigger(&v->wvf.decay, 1.0f);
+    }
+    if (v->retrig) {
+        v->retrig = 0;
+        acid_vfilt_decay_trigger(&v->wvf.decay, 1.0f);
+    }
+    if (v->rtg_gate_left > 0) {
+        v->rtg_gate_left--;
+    } else if (v->rtg_gate_left == 0) {
+        gate = 0;
+    }
+    acid_vfilt_amp_gate(&v->wvf.amp, gate);
+    if (!gate && v->wvf.amp.value < AMP_SLEEP) {
+        v->wvf.amp.value = 0.0f;
+        v->wvf.decay.value = 0.0f;
+        return 0; // движок молчит: фильтр и перегруз доживают нулевым входом
+    }
+    if (v->ctrl_left == 0) {
+        draw_ctrl(s, v);
+        v->ctrl_left = CTRL_BLOCK;
+    }
+    v->ctrl_left--;
+    float amp;
+    if (v->half) {
+        acid_vfilt_decay_next2(&v->wvf.decay);
+        amp = acid_vfilt_amp_next2(&v->wvf.amp);
+    } else {
+        acid_vfilt_decay_next(&v->wvf.decay);
+        amp = acid_vfilt_amp_next(&v->wvf.amp);
+    }
+    float env_xy = v->pp.sustained ? 0.0f : v->wvf.decay.value;
+    float timbre = draw_mod(v->pp.timbre, v->pp.timbre_env, env_xy);
+    float morph = draw_mod(v->pp.morph, v->pp.morph_env, env_xy);
+    float osc;
+    acid_wt_engine_tick(&v->wt, v->wt_f0, timbre, morph, v->pp.harmonics, &osc);
+    float y = osc * amp;
+    if (!v->accented) {
+        y *= 1.0f - v->p_accent;
+    }
+    if (v->wvf.mode == ACID_VFILT_SVF_LP) {
+        y = acid_vfilt_svf_tick_lp(&v->wvf, y);
+    } else if (v->wvf.mode == ACID_VFILT_SVF_BP) {
+        y = acid_vfilt_svf_tick_bp(&v->wvf, y);
+    } else if (v->wvf.mode == ACID_VFILT_SVF_HP) {
+        y = acid_vfilt_svf_tick_hp(&v->wvf, y);
+    }
+    *y_out = y;
+    return 1;
+}
+
+// Хвост SVF DRAW после остановки движка: нулевой вход, состояние доживает.
+static float draw_filter_tail(acid_voice_t *v)
+{
+    if (v->wvf.mode == ACID_VFILT_SVF_LP) {
+        return acid_vfilt_svf_tick_lp(&v->wvf, 0.0f);
+    }
+    if (v->wvf.mode == ACID_VFILT_SVF_BP) {
+        return acid_vfilt_svf_tick_bp(&v->wvf, 0.0f);
+    }
+    if (v->wvf.mode == ACID_VFILT_SVF_HP) {
+        return acid_vfilt_svf_tick_hp(&v->wvf, 0.0f);
+    }
+    return 0.0f;
+}
+
+// Сэмпл голоса DRAW с громкостью голоса: осциллятор -> VCA -> SVF -> перегруз.
+static inline __attribute__((always_inline)) float draw_next(acid_synth_t *s, acid_voice_t *v, int gate)
+{
+    float y;
+    if (!draw_sample(s, v, gate, &y)) {
+        if (draw_filter_quiet(v)) {
+            y = 0.0f;
+            if (voice_drive_asleep(v)) {
+                v->gain_s = v->gain;
+                return 0.0f; // все три условия: движок, фильтр и перегруз спят
+            }
+        } else {
+            y = draw_filter_tail(v);
+        }
+    }
+    float g = v->gain_s;
+    if (g != v->gain) {
+        g = smooth_step(g, v->gain, v->half ? 2.0f * v->gain_coef : v->gain_coef);
+        v->gain_s = g;
+    }
+    if (acid_drive_on(&v->drv)) {
+        return acid_drive_run(&v->drv, y * DRAW_GAIN) * g;
+    }
+    return y * (DRAW_GAIN * g);
+}
+
 // Громкость смены типа: уход, приход. Уход до нуля только ставит switch_pending: смена типа идёт в фазе событий.
 static float fade_step(acid_voice_t *v)
 {
@@ -544,6 +700,8 @@ static float slot_next(acid_synth_t *s, acid_voice_t *v, int gate)
         y = 0.0f; // OFF и заглушки POLY VA/EP молчат до реализации
     } else if (v->type == ACID_TYPE_PETRI) {
         y = v->pet ? petri_next(s, v) : 0.0f;
+    } else if (v->type == ACID_TYPE_DRAW) {
+        y = draw_next(s, v, gate);
     } else {
         y = plaits_next(v, gate);
     }
@@ -702,6 +860,70 @@ static void petri_run(acid_synth_t *s, acid_voice_t *v, float *out, int n)
     }
 }
 
+// Кусок DRAW: подкуски до границы draw_ctrl (CTRL_BLOCK), перегруз куском по активным сэмплам.
+// После остановки движка SVF и перегруз досчитываются нулевым входом до полной тишины.
+static void draw_run(acid_synth_t *s, acid_voice_t *v, int gate, float *out, int n)
+{
+    int single = v->drv.drive == 0 && v->drv.wet > 0.0f;
+    int on = acid_drive_on(&v->drv);
+    float gs[CTRL_BLOCK];
+    int done = 0;
+    while (done < n) {
+        int sub = v->ctrl_left > 0 ? v->ctrl_left : CTRL_BLOCK;
+        if (sub > n - done) {
+            sub = n - done;
+        }
+        int run_start = -1, run_len = 0;
+        for (int i = 0; i < sub; i++) {
+            float y;
+            int engine_on = draw_sample(s, v, gate, &y);
+            if (!engine_on) {
+                if (run_len > 0) {
+                    drive_flush_run(&v->drv, out, gs, done + run_start, run_len);
+                    run_start = -1;
+                    run_len = 0;
+                }
+                int filt_on = 0;
+                if (!draw_filter_quiet(v)) {
+                    y = draw_filter_tail(v);
+                    filt_on = 1;
+                } else {
+                    y = 0.0f;
+                }
+                if (!filt_on && voice_drive_asleep(v)) {
+                    v->gain_s = v->gain;
+                    out[done + i] = 0.0f;
+                    continue;
+                }
+            }
+            float g = v->gain_s;
+            if (g != v->gain) {
+                g = smooth_step(g, v->gain, v->half ? 2.0f * v->gain_coef : v->gain_coef);
+                v->gain_s = g;
+            }
+            int drive_on = single ? acid_drive_on(&v->drv) : on;
+            if (drive_on) {
+                if (run_len == 0) {
+                    run_start = i;
+                }
+                out[done + i] = y * DRAW_GAIN;
+                gs[run_len++] = g;
+                if (single) {
+                    drive_flush_run(&v->drv, out, gs, done + run_start, run_len);
+                    run_start = -1;
+                    run_len = 0;
+                }
+            } else {
+                out[done + i] = y * (DRAW_GAIN * g);
+            }
+        }
+        if (run_len > 0) {
+            drive_flush_run(&v->drv, out, gs, done + run_start, run_len);
+        }
+        done += sub;
+    }
+}
+
 // n сэмплов слота со временем слота: то же, что на каждом сэмпле slot_tick и slot_next, но разбор типа - раз на
 // кусок, а не на сэмпл (на плате обвязка сэмпла стоила слоту ~45 мкс на блок 2 мс). Гейт внутри куска не
 // меняется: ноты приходят между кусками, а отложенное отпускание и смена типа идут по сэмплу.
@@ -728,6 +950,8 @@ static void slot_run(acid_synth_t *s, acid_voice_t *v, float *out, int n)
             memset(out, 0, (size_t)m * sizeof *out);
         } else if (v->type == ACID_TYPE_PETRI) {
             petri_run(s, v, out, m);
+        } else if (v->type == ACID_TYPE_DRAW) {
+            draw_run(s, v, gate, out, m);
         } else {
             plaits_run(v, gate, out, m);
         }

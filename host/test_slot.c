@@ -662,7 +662,7 @@ TEST(test_engine_registry)
     CHECK(e != NULL);
     CHECK(e->name != NULL && e->name[0] != '\0');
     CHECK(e->is_poly == 0);
-    CHECK(e->uses_vfilt == 0);
+    CHECK(e->uses_vfilt == 1);
     CHECK(e->cost_us_48k == DRAW_COST_US);
 
     static const int STUB[2] = {ACID_TYPE_POLY_VA, ACID_TYPE_POLY_EP};

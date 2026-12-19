@@ -1,15 +1,14 @@
-// 2D-вейвтейбл DRAW (тип 26): хранилище acid_wt, 16 интегрированных волн 4x4, движок Plaits 24
-// (билинейный морфинг X/Y + реальный wavefolder), тип в синте и чтение старых blob.
+// 2D-вейвтейбл DRAW (тип 26): хранилище acid_wt, 16 интегрированных волн 4x4, нативный C-движок
+// (билинейный морфинг X/Y + реальный wavefolder), тип в синте на всех 4 голосах, 24 кГц и чтение blob.
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "acid.h"
-#include "acid_plaits.h"
 #include "acid_wt.h"
+#include "acid_wt_engine.h"
 #include "test.h"
 
-#define BLK ACID_PLAITS_BLOCK
 #define SR 48000.0f
 #define SYN1 6 // страница синта 1 (внутри acid_synth.c - PAGE_SYNTH1)
 
@@ -83,10 +82,57 @@ static double hz_(const float *x, int n)
     return (double)SR / ((double)lag + off);
 }
 
-static void plaits_render_(acid_plaits_t *p, const acid_plaits_params_t *pp, float *out, int n)
+// Амплитуда частоты по Гёрцелю.
+static double goertzel_amp_(const float *x, int n, double hz)
 {
-    for (int i = 0; i + BLK <= n; i += BLK) {
-        acid_plaits_render(p, pp, out + i, BLK);
+    double w = 2.0 * 3.14159265358979323846 * hz / (double)SR;
+    double c = 2.0 * cos(w), s1 = 0.0, s2 = 0.0;
+    for (int i = 0; i < n; i++) {
+        double s0 = (double)x[i] + c * s1 - s2;
+        s2 = s1;
+        s1 = s0;
+    }
+    double p = s1 * s1 + s2 * s2 - c * s1 * s2;
+    return p > 0.0 ? 2.0 * sqrt(p) / (double)n : 0.0;
+}
+
+static void reset_wt_tables_(void)
+{
+    acid_wt_init(&wt_);
+    acid_wt_osc_build(&wt_, tables_);
+    acid_wt_engine_set_tables(tables_);
+}
+
+static void native_render_(acid_wt_engine_t *e, float note, float sr, float timbre, float morph, float harmonics,
+                           float *out, int n)
+{
+    float hz = 440.0f * powf(2.0f, (note - 69.0f) / 12.0f);
+    acid_wt_engine_render_hz(e, hz, sr, timbre, morph, harmonics, out, n);
+}
+
+static void synth_settle_(acid_synth_t *s)
+{
+    static float l[1024], r[1024];
+    for (int i = 0; i < 6; i++) {
+        acid_synth_render_lr(s, l, r, 1024);
+    }
+}
+
+static void render_layer_chunks_(acid_synth_t *s, int k, float *out, int n)
+{
+    for (int off = 0; off < n; off += 64) {
+        int m = n - off < 64 ? n - off : 64;
+        acid_synth_flush_switches(s);
+        acid_synth_render_layer(s, k, out + off, (size_t)m);
+    }
+}
+
+static void settle_layer_(acid_synth_t *s, int k)
+{
+    static float tmp[64];
+    for (int i = 0; i < 200; i++) {
+        acid_synth_flush_switches(s);
+        acid_synth_render_layer(s, k, tmp, 64);
     }
 }
 
@@ -136,18 +182,11 @@ TEST(test_wt_blob_and_tables)
 
 TEST(test_draw_osc_2d_morph_and_fold)
 {
-    acid_wt_init(&wt_);
-    acid_wt_osc_build(&wt_, tables_); // углы: SIN, TRI, SAW, SQR
-    acid_plaits_set_draw_data(tables_);
-
-    acid_plaits_t *p = acid_plaits_create();
-    acid_plaits_init(p);
+    reset_wt_tables_(); // углы: SIN, TRI, SAW, SQR
+    acid_wt_engine_t e;
+    acid_wt_engine_init(&e);
     // Угол (0,0) = SIN, FOLD = 0.
-    acid_plaits_params_t pp = {
-        .model = ACID_PLAITS_MODELS, .note = 45.0f, .harmonics = 0.0f, .timbre = 0.0f, .morph = 0.0f,
-        .decay = 0.5f, .lpg_colour = 0.5f, .level = 1.0f, .trigger = 1,
-    };
-    plaits_render_(p, &pp, buf_, 48000);
+    native_render_(&e, 45.0f, SR, 0.0f, 0.0f, 0.0f, buf_, 48000);
     CHECK(finite_(buf_, 48000));
     CHECK(rms_(buf_ + 4800, 48000 - 4800) > 0.01f);
     double hz = hz_(buf_ + 4800, 48000 - 4800);
@@ -157,37 +196,32 @@ TEST(test_draw_osc_2d_morph_and_fold)
         printf("    DRAW %.2f Гц, ждали %.2f (%+.1f центов)\n", hz, want, cents);
     }
     CHECK(fabs(cents) < 5.0);
-
-    // Сравним углы (0,0) и (1,1) (SIN vs SQR) — разный выход.
     memcpy(buf_a_, buf_ + 12000, sizeof buf_a_);
-    pp.timbre = 1.0f;
-    pp.morph = 1.0f;
-    plaits_render_(p, &pp, buf_, 36000);
-    CHECK(finite_(buf_, 36000));
-    CHECK(rms_(buf_ + 12000, 24000) > 0.01f);
+
+    // Угол (1,1) (между SIN и TRI/SQR) - звук другой.
+    acid_wt_engine_init(&e);
+    native_render_(&e, 45.0f, SR, 1.0f, 1.0f, 0.0f, buf_, 24000);
+    CHECK(finite_(buf_, 24000));
+    CHECK(rms_(buf_ + 4800, 24000 - 4800) > 0.01f);
     double diff = 0.0;
     for (int i = 0; i < 24000; i++) {
-        double d = buf_a_[i] - buf_[12000 + i];
+        double d = buf_a_[i] - buf_[i];
         diff += d * d;
     }
     CHECK(sqrt(diff / 24000.0) > 0.05);
 
-    // Центр (0.5, 0.5) — конечный и звучит.
-    pp.timbre = 0.5f;
-    pp.morph = 0.5f;
-    plaits_render_(p, &pp, buf_, 24000);
+    // Центр (0.5, 0.5) - конечный и звучит.
+    acid_wt_engine_init(&e);
+    native_render_(&e, 45.0f, SR, 0.5f, 0.5f, 0.0f, buf_, 24000);
     CHECK(finite_(buf_, 24000));
     CHECK(rms_(buf_ + 4800, 24000 - 4800) > 0.01f);
 
     // Настоящий wavefolder: на чистом синусе (0,0) при FOLD=1 число переходов через ноль вырастает.
-    pp.timbre = 0.0f;
-    pp.morph = 0.0f;
-    pp.harmonics = 0.0f;
-    plaits_render_(p, &pp, buf_a_, 24000);
+    acid_wt_engine_init(&e);
+    native_render_(&e, 45.0f, SR, 0.0f, 0.0f, 0.0f, buf_a_, 24000);
     int zc_clean = zero_crossings_(buf_a_ + 4800, 24000 - 4800);
-
-    pp.harmonics = 1.0f;
-    plaits_render_(p, &pp, buf_b_, 24000);
+    acid_wt_engine_init(&e);
+    native_render_(&e, 45.0f, SR, 0.0f, 0.0f, 1.0f, buf_b_, 24000);
     CHECK(finite_(buf_b_, 24000));
     CHECK(rms_(buf_b_ + 4800, 24000 - 4800) > 0.01f);
     int zc_fold = zero_crossings_(buf_b_ + 4800, 24000 - 4800);
@@ -195,35 +229,27 @@ TEST(test_draw_osc_2d_morph_and_fold)
         printf("    wavefolder слабо гнёт: zc clean=%d, fold=%d\n", zc_clean, zc_fold);
     }
     CHECK(zc_fold > zc_clean * 2);
-
-    acid_plaits_set_draw_data(NULL);
-    acid_plaits_init(p);
 }
 
 TEST(test_draw_osc_engine_without_tables_still_plays)
 {
-    acid_plaits_set_draw_data(NULL);
-    acid_plaits_t *p = acid_plaits_create();
-    acid_plaits_init(p);
-    acid_plaits_params_t pp = {
-        .model = ACID_PLAITS_MODELS, .note = 45.0f, .harmonics = 0.0f, .timbre = 0.0f, .morph = 0.0f,
-        .decay = 0.5f, .lpg_colour = 0.5f, .level = 1.0f, .trigger = 1,
-    };
-    plaits_render_(p, &pp, buf_, 24000);
+    acid_wt_engine_set_tables(NULL);
+    acid_wt_engine_t e;
+    acid_wt_engine_init(&e);
+    native_render_(&e, 45.0f, SR, 0.0f, 0.0f, 0.0f, buf_, 24000);
     CHECK(finite_(buf_, 24000));
     CHECK(rms_(buf_ + 4800, 24000 - 4800) > 0.005f);
 }
 
 TEST(test_draw_type_in_synth)
 {
-    acid_wt_init(&wt_);
-    acid_wt_osc_build(&wt_, tables_);
-    acid_plaits_set_draw_data(tables_);
-
+    reset_wt_tables_();
     acid_synth_t *s = &s_;
     acid_synth_init(s, SR);
     acid_synth_set_knob(s, SYN1, 1, ACID_TYPE_DRAW);
     CHECK(acid_synth_knob(s, SYN1, 1) == ACID_TYPE_DRAW);
+    synth_settle_(s);
+    CHECK(s->voice[0].type == ACID_TYPE_DRAW);
 
     acid_midi_event_t on = {ACID_MIDI_NOTE_ON, 4, 45, 100};
     acid_synth_midi(s, &on);
@@ -240,8 +266,6 @@ TEST(test_draw_type_in_synth)
     CHECK(acid_synth_knob(s, ACID_PAGE_LAYER1, 1) == ACID_TYPE_DRAW);
     acid_synth_set_knob(s, ACID_PAGE_LAYER1, 1, ACID_TYPE_OFF);
     CHECK(acid_synth_knob(s, ACID_PAGE_LAYER1, 1) == ACID_TYPE_OFF);
-
-    acid_plaits_set_draw_data(NULL);
 }
 
 TEST(test_blob_old_versions_rejected)
@@ -292,9 +316,7 @@ static float max_diff_lr_(const float *l, const float *r, int n, float pl, float
 
 static void setup_draw_drone_(int slot_page, int held_mode)
 {
-    acid_wt_init(&wt_);
-    acid_wt_osc_build(&wt_, tables_);
-    acid_plaits_set_draw_data(tables_);
+    reset_wt_tables_();
     acid_synth_init(&s_, SR);
     acid_synth_set_knob(&s_, slot_page, 1, ACID_TYPE_DRAW);
     acid_synth_set_knob(&s_, 0, slot_page == SYN1 ? 4 : 3, 0); // глушим второй голос
@@ -381,13 +403,12 @@ TEST(test_draw_osc_morph_fold_pitch_no_click)
     check_knob_no_click_("FOLD jump 0->127",     SYN1, 1, SYN1, 2, 0, 127, 0, 0.006f);
     check_knob_no_click_("FOLD drag 0->127",     SYN1, 1, SYN1, 2, 0, 127, 1, 0.006f);
     check_knob_no_click_("TRANS jump 76->52",    SYN1, 2, SYN1, 8, 76, 52, 0, 0.006f);
-    acid_plaits_set_draw_data(NULL);
+    acid_wt_engine_set_tables(NULL);
 }
 
 TEST(test_draw_wt_edit_no_click)
 {
-    acid_wt_init(&wt_);
-    acid_wt_osc_build(&wt_, tables_);
+    reset_wt_tables_();
     const int16_t *w = (const int16_t *)tables_;
     for (int c = 0; c < ACID_WT_CELLS; c++) {
         const int16_t *t = w + (size_t)c * (ACID_WT_POINTS + 4);
@@ -431,7 +452,7 @@ TEST(test_draw_wt_edit_no_click)
             float pl = l[31], pr = r[31];
             acid_wt_set(&wt_, 0, dst);
             acid_wt_osc_build(&wt_, tables_);
-            acid_plaits_reload_user_data(s_.voice[0].plaits);
+            acid_wt_engine_set_tables(tables_);
             for (int c = 0; c < 20; c++) {
                 acid_synth_render_lr(&s_, l, r, 32);
                 float md = max_diff_lr_(l, r, 32, pl, pr);
@@ -451,7 +472,7 @@ TEST(test_draw_wt_edit_no_click)
         }
         CHECK(worst < limit);
     }
-    acid_plaits_set_draw_data(NULL);
+    acid_wt_engine_set_tables(NULL);
 }
 
 TEST(test_draw_perf_volume_and_mix_no_click)
@@ -479,9 +500,7 @@ TEST(test_draw_perf_volume_and_mix_no_click)
     check_knob_no_click_("SLOT DRIVE 1->127",      SYN1, 1, SYN1, 13, 1, 127, 0, 0.006f);
 
     // LAYER GAIN (FX enc 12, индекс 12) с активным слоем 0 типа DRAW
-    acid_wt_init(&wt_);
-    acid_wt_osc_build(&wt_, tables_);
-    acid_plaits_set_draw_data(tables_);
+    reset_wt_tables_();
     acid_synth_init(&s_, SR);
     acid_synth_set_knob(&s_, SYN1, 1, ACID_TYPE_DRAW);
     acid_synth_set_knob(&s_, ACID_PAGE_LAYER1, 1, ACID_TYPE_DRAW);
@@ -521,8 +540,192 @@ TEST(test_draw_perf_volume_and_mix_no_click)
                worst, limit, before, after);
     }
     CHECK(worst < limit);
+    acid_wt_engine_set_tables(NULL);
+}
 
-    acid_plaits_set_draw_data(NULL);
+// Нативный DRAW звучит на всех четырёх голосах V1..V4.
+TEST(test_draw_all_four_voices)
+{
+    reset_wt_tables_();
+    for (int k = 0; k < ACID_VOICES; k++) {
+        acid_synth_init(&s_, SR);
+        for (int j = 0; j < ACID_VOICES; j++) {
+            int pj = j < 2 ? SYN1 + j : ACID_PAGE_LAYER1 + (j - 2);
+            acid_synth_set_knob(&s_, pj, 1, j == k ? ACID_TYPE_DRAW : ACID_TYPE_OFF);
+            acid_synth_set_route(&s_, j, ACID_ROUTE_OWN, j);
+        }
+        synth_settle_(&s_);
+        CHECK(s_.voice[k].type == ACID_TYPE_DRAW);
+        acid_midi_event_t on = {ACID_MIDI_NOTE_ON, (uint8_t)(4 + k), (uint8_t)(45 + k), 100};
+        acid_synth_midi(&s_, &on);
+        for (int i = 0; i < 4; i++) {
+            acid_synth_render_lr(&s_, buf_ + i * 12000, buf_ + 48000 + i * 12000, 12000);
+        }
+        CHECK(finite_(buf_, 48000));
+        float r = rms_(buf_, 48000);
+        if (!(r > 0.002f)) {
+            printf("    DRAW voice %d rms %f\n", k, r);
+        }
+        CHECK(r > 0.002f);
+    }
+}
+
+// Точность высоты через Гёрцель на полной (48 кГц) и половинной (24 кГц) частоте слоя.
+TEST(test_draw_pitch_goertzel_full_and_half)
+{
+    // Полная частота: V1, нота A3 = 220 Гц.
+    reset_wt_tables_();
+    acid_synth_init(&s_, SR);
+    acid_synth_set_knob(&s_, SYN1, 1, ACID_TYPE_DRAW);
+    synth_settle_(&s_);
+    acid_midi_event_t on = {ACID_MIDI_NOTE_ON, 4, 57, 110};
+    acid_synth_midi(&s_, &on);
+    for (int i = 0; i < 3; i++) acid_synth_render(&s_, buf_, 2048); // прогрев
+    acid_synth_render(&s_, buf_a_, 16384);
+    CHECK(finite_(buf_a_, 16384));
+    double a220 = goertzel_amp_(buf_a_, 16384, 220.0);
+    double a110 = goertzel_amp_(buf_a_, 16384, 110.0);
+    double a440 = goertzel_amp_(buf_a_, 16384, 440.0);
+    if (!(a220 > 0.01 && a110 < a220 * 0.25 && a440 < a220 * 0.25)) {
+        printf("    DRAW full Goertzel: 110=%.4f 220=%.4f 440=%.4f\n", a110, a220, a440);
+    }
+    CHECK(a220 > 0.01);
+    CHECK(a110 < a220 * 0.25);
+    CHECK(a440 < a220 * 0.25);
+
+    // Половинная частота слоя V3 (tight=2): та же нота A3, высота не уезжает на октаву.
+    acid_synth_init(&s_, SR);
+    acid_synth_set_knob(&s_, ACID_PAGE_LAYER1, 1, ACID_TYPE_DRAW);
+    for (int j = 0; j < ACID_VOICES; j++) {
+        int pj = j < 2 ? SYN1 + j : ACID_PAGE_LAYER1 + (j - 2);
+        if (j != 2 && acid_synth_knob(&s_, pj, 1) != ACID_TYPE_DRAW) {
+            acid_synth_set_knob(&s_, pj, 1, ACID_TYPE_OFF);
+        }
+        acid_synth_set_route(&s_, j, j == 2 ? ACID_ROUTE_OWN : ACID_ROUTE_OWN, j);
+    }
+    s_.tight = 2; // защита: слои считаются на 24 кГц
+    settle_layer_(&s_, 0);
+    CHECK(s_.voice[2].type == ACID_TYPE_DRAW);
+    CHECK(s_.voice[2].half);
+    acid_midi_event_t on3 = {ACID_MIDI_NOTE_ON, 6, 57, 110};
+    acid_synth_midi(&s_, &on3);
+    render_layer_chunks_(&s_, 0, buf_, 4800);
+    render_layer_chunks_(&s_, 0, buf_a_, 16384);
+    CHECK(finite_(buf_a_, 16384));
+    double h220 = goertzel_amp_(buf_a_, 16384, 220.0);
+    double h110 = goertzel_amp_(buf_a_, 16384, 110.0);
+    double h440 = goertzel_amp_(buf_a_, 16384, 440.0);
+    if (!(h220 > 0.005 && h110 < h220 * 0.25 && h440 < h220 * 0.25)) {
+        printf("    DRAW half Goertzel: 110=%.4f 220=%.4f 440=%.4f\n", h110, h220, h440);
+    }
+    CHECK(h220 > 0.005);
+    CHECK(h110 < h220 * 0.25);
+    CHECK(h440 < h220 * 0.25);
+}
+
+// Отклик на X/Y морфинг, правку ячейки таблицы, ручку фильтра LPG и транспозицию.
+TEST(test_draw_knobs_morph_table_filter_trans)
+{
+    reset_wt_tables_();
+    acid_synth_init(&s_, SR);
+    acid_synth_set_knob(&s_, SYN1, 1, ACID_TYPE_DRAW);
+    synth_settle_(&s_);
+    acid_midi_event_t on = {ACID_MIDI_NOTE_ON, 4, 45, 110};
+    acid_synth_midi(&s_, &on);
+    acid_synth_render(&s_, buf_a_, 8192); // базовый тембр X=0 Y=0
+
+    // X и Y морфинг меняет форму.
+    acid_synth_set_knob(&s_, SYN1, 3, 127); // WAVE X
+    acid_synth_set_knob(&s_, SYN1, 4, 127); // WAVE Y
+    acid_synth_render(&s_, buf_b_, 8192);
+    double diff_xy = 0.0;
+    for (int i = 0; i < 8192; i++) {
+        double d = buf_a_[i] - buf_b_[i];
+        diff_xy += d * d;
+    }
+    CHECK(sqrt(diff_xy / 8192.0) > 0.01);
+
+    // Правка ячейки (0,0) и новая таблица слышна в синте.
+    uint8_t custom[ACID_WT_POINTS];
+    for (int i = 0; i < ACID_WT_POINTS; i++) {
+        custom[i] = (uint8_t)(i < 64 ? 240 : 16);
+    }
+    acid_wt_set(&wt_, 0, custom);
+    acid_wt_osc_build_cell(&wt_, 0, tables_);
+    acid_wt_engine_set_tables(tables_);
+    acid_synth_render(&s_, buf_a_, 8192);
+    double diff_wt = 0.0;
+    for (int i = 0; i < 8192; i++) {
+        double d = buf_a_[i] - buf_b_[i];
+        diff_wt += d * d;
+    }
+    CHECK(sqrt(diff_wt / 8192.0) > 0.01);
+
+    // Ручка LPG (фильтр SVF): закрытие слышно, полный край - байпас без работы.
+    acid_synth_set_knob(&s_, SYN1, 6, 127); // LPG открыт -> байпас
+    acid_synth_render(&s_, buf_a_, 4096);
+    CHECK(s_.voice[0].wvf.mode == ACID_VFILT_BYPASS);
+    acid_synth_set_knob(&s_, SYN1, 6, 0); // LPG закрыт -> SVF LP
+    acid_synth_render(&s_, buf_b_, 4096);
+    CHECK(s_.voice[0].wvf.mode == ACID_VFILT_SVF_LP);
+    double diff_lp = 0.0;
+    for (int i = 0; i < 4096; i++) {
+        double d = buf_a_[i] - buf_b_[i];
+        diff_lp += d * d;
+    }
+    CHECK(sqrt(diff_lp / 4096.0) > 0.01);
+    acid_synth_set_knob(&s_, SYN1, 6, 64); // вернуть умолчание
+
+    // TRANS: та же нота после смены транспозиции звучит на октаву выше.
+    acid_midi_event_t off = {ACID_MIDI_NOTE_OFF, 4, 45, 0};
+    acid_synth_midi(&s_, &off);
+    synth_settle_(&s_);
+    acid_synth_set_knob(&s_, SYN1, 8, 76); // +12 полутонов
+    acid_synth_midi(&s_, &on);
+    for (int i = 0; i < 3; i++) acid_synth_render(&s_, buf_, 2048);
+    acid_synth_render(&s_, buf_a_, 16384);
+    double t220 = goertzel_amp_(buf_a_, 16384, 220.0);
+    double t110 = goertzel_amp_(buf_a_, 16384, 110.0);
+    if (!(t220 > 0.01 && t110 < t220 * 0.25)) {
+        printf("    DRAW TRANS Goertzel: 110=%.4f 220=%.4f\n", t110, t220);
+    }
+    CHECK(t220 > 0.01);
+    CHECK(t110 < t220 * 0.25);
+    acid_wt_engine_set_tables(NULL);
+}
+
+// Тройное правило сна для DRAW: движок замолкает, SVF затихает, перегруз досчитывает 0 до ACID_DRIVE_SLEEP.
+TEST(test_draw_sleep_triple_rule)
+{
+    reset_wt_tables_();
+    static float l[1024], r[1024];
+    acid_synth_init(&s_, SR);
+    acid_synth_set_knob(&s_, SYN1, 1, ACID_TYPE_DRAW);
+    acid_synth_set_knob(&s_, SYN1, 13, 127); // DRIVE
+    acid_synth_set_knob(&s_, SYN1, 15, 127); // HOWL
+    synth_settle_(&s_);
+    acid_midi_event_t on = {ACID_MIDI_NOTE_ON, 4, 45, 120};
+    acid_synth_midi(&s_, &on);
+    for (int i = 0; i < 4; i++) acid_synth_render_lr(&s_, l, r, 1024);
+    CHECK(rms_(l, 1024) > 0.002f);
+
+    acid_midi_event_t off = {ACID_MIDI_NOTE_OFF, 4, 45, 0};
+    acid_synth_midi(&s_, &off);
+    acid_voice_t *v = &s_.voice[0];
+    int slept = 0;
+    for (int i = 0; i < 400; i++) { // до 8.5 с: движок, SVF и петля воя успевают уснуть
+        acid_synth_render_lr(&s_, l, r, 1024);
+        if (v->drv.quiet == ACID_DRIVE_SLEEP && acid_vfilt_quiet(&v->wvf, 1e-4f) && v->wvf.amp.value == 0.0f) {
+            slept = 1;
+            break;
+        }
+    }
+    CHECK(slept);
+    CHECK(v->drv.quiet == ACID_DRIVE_SLEEP);
+    CHECK(v->wvf.amp.value == 0.0f);
+    acid_synth_render_lr(&s_, l, r, 1024);
+    CHECK(rms_(l, 1024) == 0.0f);
+    acid_wt_engine_set_tables(NULL);
 }
 
 int main(void)
@@ -536,5 +739,9 @@ int main(void)
     RUN(test_draw_osc_morph_fold_pitch_no_click);
     RUN(test_draw_wt_edit_no_click);
     RUN(test_draw_perf_volume_and_mix_no_click);
+    RUN(test_draw_all_four_voices);
+    RUN(test_draw_pitch_goertzel_full_and_half);
+    RUN(test_draw_knobs_morph_table_filter_trans);
+    RUN(test_draw_sleep_triple_rule);
     TEST_MAIN_END();
 }

@@ -95,7 +95,7 @@ static uint8_t s_wt_osc[ACID_WT_OSC_SIZE] __attribute__((aligned(4))); // 16 и�
 static acid_scene_t s_scene;     // сцены: так же
 static const acid_bank_t *s_bank; // тарелки из флэша, NULL - молчат
 
-// Таблицы 2D-вейвтейбла DRAW (движок 24 Plaits). Звать в фазе событий: рендер обоих ядер стоит.
+// Таблицы 2D-вейвтейбла DRAW (нативный C-движок). Звать в фазе событий: рендер обоих ядер стоит.
 static void wt_apply_mask(uint16_t mask)
 {
     for (int c = 0; c < ACID_WT_CELLS; c++) {
@@ -103,10 +103,7 @@ static void wt_apply_mask(uint16_t mask)
             acid_wt_osc_build_cell(&s_wt, c, s_wt_osc);
         }
     }
-    acid_plaits_set_draw_data(s_wt_osc);
-    for (int k = 0; k < ACID_VOICES; k++) {
-        acid_plaits_reload_user_data(s_synth.voice[k].plaits);
-    }
+    acid_wt_engine_set_tables(s_wt_osc);
 }
 
 static void wt_apply(void)

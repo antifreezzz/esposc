@@ -61,7 +61,7 @@ static const acid_engine_ops_t ENGINE_OPS[ACID_TYPES] = {
     [23] = ENGINE_META("PLAITS 22", 0, 0, 211),
     [24] = ENGINE_META("PLAITS 23", 0, 0, 132),
     [25] = ENGINE_META("PETRI", 1, 1, PETRI_COST_US),
-    [26] = ENGINE_META("DRAW", 0, 0, DRAW_COST_US),
+    [26] = ENGINE_META("DRAW", 0, 1, DRAW_COST_US),
     [27] = {.name = "POLY VA", .is_poly = 1, .uses_vfilt = 0, .cost_us_48k = 0, .render = poly_stub_render},
     [28] = {.name = "POLY EP", .is_poly = 1, .uses_vfilt = 0, .cost_us_48k = 0, .render = poly_stub_render},
 };

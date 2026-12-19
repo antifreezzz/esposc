@@ -12,8 +12,8 @@
 #define ACID_WT_POINTS PL_WT_POINTS
 #define ACID_WT_BLOB (4 + ACID_WT_CELLS * ACID_WT_POINTS) // магия "WT1\x01" + 2048 байт
 
-// Таблицы для движка Plaits 24 (DrawEngine): 16 интегрированных волн по 132 int16 (128 + 4 стража Hermite).
-// Буфер выровнять на 4: движок читает из него int16.
+// Таблицы для нативного C-движка DRAW (acid_wt_engine): 16 интегрированных волн по 132 int16
+// (128 + 4 стража Hermite). Буфер выровнять на 4: движок читает из него int16.
 #define ACID_WT_OSC_WAVE ((ACID_WT_POINTS + 4) * (int)sizeof(int16_t)) // 264
 #define ACID_WT_OSC_SIZE (ACID_WT_CELLS * ACID_WT_OSC_WAVE)            // 4224
 

@@ -38,7 +38,6 @@
 #include "plaits/dsp/engine/additive_engine.h"
 #include "plaits/dsp/engine/bass_drum_engine.h"
 #include "plaits/dsp/engine/chord_engine.h"
-#include "plaits/dsp/engine/draw_engine.h"
 #include "plaits/dsp/engine/engine.h"
 #include "plaits/dsp/engine/fm_engine.h"
 #include "plaits/dsp/engine/grain_engine.h"
@@ -67,7 +66,7 @@
 
 namespace plaits {
 
-const int kMaxEngines = 25; // 24 движка Plaits 1.2 (+ DX7 2 и 3 тем же движком) и свой DRAW
+const int kMaxEngines = 24; // 24 движка Plaits 1.2 (+ DX7 2 и 3 тем же движком)
 const int kMaxTriggerDelay = 8;
 const int kTriggerDelay = 5;
 
@@ -242,7 +241,6 @@ class Voice {
   GrainEngine grain_engine_;
   AdditiveEngine additive_engine_;
   WavetableEngine wavetable_engine_;
-  DrawEngine draw_engine_;
   ChordEngine chord_engine_;
   SpeechEngine speech_engine_;
 

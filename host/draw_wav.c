@@ -5,7 +5,6 @@
 #include <string.h>
 
 #include "acid.h"
-#include "acid_plaits.h"
 #include "acid_wt.h"
 #include "wav.h"
 
@@ -44,7 +43,7 @@ int main(int argc, char **argv)
 
     acid_wt_init(&wt);
     acid_wt_osc_build(&wt, tables);
-    acid_plaits_set_draw_data(tables);
+    acid_wt_engine_set_tables(tables);
     acid_synth_init(&s, SR);
     knob(6, 1, ACID_TYPE_DRAW);
     knob(6, 5, 80);

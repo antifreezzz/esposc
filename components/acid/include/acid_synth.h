@@ -21,10 +21,12 @@
 #include "acid_reverb.h"
 #include "acid_seq.h"
 #include "acid_tonal.h"
+#include "acid_vfilt.h"
+#include "acid_wt_engine.h"
 
 #define ACID_SPLIT_MAX 64
 #define ACID_TYPE_PETRI (1 + ACID_PLAITS_MODELS)      // 25 - чашка Петри (на любом голосе)
-#define ACID_TYPE_DRAW (2 + ACID_PLAITS_MODELS)       // 26 - свои формы MOD1..4
+#define ACID_TYPE_DRAW (2 + ACID_PLAITS_MODELS)       // 26 - нативный 2D-вейвтейбл DRAW
 #define ACID_TYPE_POLY_VA (3 + ACID_PLAITS_MODELS)    // 27 - полифонический VA (заглушка до 4b)
 #define ACID_TYPE_POLY_EP (4 + ACID_PLAITS_MODELS)    // 28 - полифонический EP (заглушка до 4c)
 #define ACID_TYPES (5 + ACID_PLAITS_MODELS)           // 29 активных типов 0..28
@@ -154,6 +156,10 @@ typedef struct {
     int accented;      // текущая нота с акцентом
     float p_accent;    // насколько обычная нота тише акцентной, 0..0.75
     int idle;          // блоков тишины подряд: молчащий Plaits не считаем
+    // Нативный DRAW (тип 26): осциллятор 2D-вейвтейбла, общий SVF/огибающая и частота на подкусок.
+    acid_wt_engine_t wt;
+    acid_vfilt_t wvf;
+    float wt_f0;
     // Чашка Петри: указатель на свой слот пула (NULL - голос не PETRI).
     acid_petri_t *pet;
     float pet_env;                  // глубина огибающей фильтра 0..1 (до 6 октав)

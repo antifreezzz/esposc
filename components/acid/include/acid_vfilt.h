@@ -132,11 +132,12 @@ static inline float acid_vfilt_decay_tick2(acid_vfilt_t *vf)
 }
 
 // g = tan(pi*fc/sr), cutoff ограничен [20, 0.45*sr]: считать на управляющей частоте.
+// Без float-деления (acid_rcp): функцию зовут из рендера раз на CTRL_BLOCK.
 static inline float acid_vfilt_svf_g(float cutoff_hz, float sr)
 {
     float max_fc = 0.45f * sr;
     cutoff_hz = cutoff_hz < 20.0f ? 20.0f : (cutoff_hz > max_fc ? max_fc : cutoff_hz);
-    return acid_tan_fine(3.14159265f * cutoff_hz / sr);
+    return acid_tan_fine(3.14159265f * cutoff_hz * acid_rcp(sr));
 }
 
 static inline void acid_vfilt_prep_svf(acid_vfilt_t *vf, float g, float k)
