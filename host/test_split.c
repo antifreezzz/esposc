@@ -269,7 +269,7 @@ static int type_pipeline_equiv(int t)
 TEST(test_split_all_types_pipeline_bit_exact)
 {
     int ok = 1;
-    for (int t = 0; t <= ACID_TYPE_DRAW; t++) {
+    for (int t = 0; t <= ACID_TYPE_POLY_EP; t++) {
         int r = type_pipeline_equiv(t);
         if (!r) {
             printf("  pipeline type %d FAILED\n", t);
@@ -483,7 +483,7 @@ TEST(test_sched_slot_cost)
     v.knob[21][DRIVE_ENC] = KNOB_NONE;
     CHECK(acid_sched_slot_cost_us(&v) == 537);
     v.type = v.sel_type = ACID_TYPE_POLY_VA;
-    CHECK(acid_sched_slot_cost_us(&v) == 0); // заглушка до 4b
+    CHECK(acid_sched_slot_cost_us(&v) == POLY_VA_COST_US);
     v.type = v.sel_type = ACID_TYPE_POLY_EP;
     CHECK(acid_sched_slot_cost_us(&v) == 0); // заглушка до 4c
     v.type = v.sel_type = ACID_TYPE_OFF;

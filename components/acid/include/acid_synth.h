@@ -23,6 +23,7 @@
 #include "acid_tonal.h"
 #include "acid_vfilt.h"
 #include "acid_wt_engine.h"
+#include "acid_poly_va.h"
 
 #define ACID_SPLIT_MAX 64
 #define ACID_TYPE_PETRI (1 + ACID_PLAITS_MODELS)      // 25 - чашка Петри (на любом голосе)
@@ -162,6 +163,10 @@ typedef struct {
     acid_wt_engine_t wt;
     acid_vfilt_t wvf;
     float wt_f0;
+    // Полифонический нативный движок (тип 27 POLY VA; тип 28 POLY EP - в том же union).
+    union {
+        acid_poly_va_t va;
+    } poly;
     // Чашка Петри: указатель на свой слот пула (NULL - голос не PETRI).
     acid_petri_t *pet;
     float pet_env;                  // глубина огибающей фильтра 0..1 (до 6 октав)

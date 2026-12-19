@@ -18,6 +18,7 @@
 #define TAIL_SLEEP 1e-7f // порог спада VCA-хвоста 303: ниже него вход перегруза точный ноль
 #define PETRI_GAIN 1.0f    // уровень PETRI относительно 303 (подобрать на слух)
 #define DRAW_GAIN 0.6f     // уровень DRAW: как out_gain 0.6 прежнего движка Plaits
+#define POLY_VA_GAIN 0.9f  // уровень суммы POLY VA относительно 303
 #define PETRI_MOD_K 0.022f // сглаживание модуляций за CTRL_BLOCK: ~15 мс
 #define MIX_CHUNK ACID_SPLIT_MAX // кусок буфера слота 1 в общем рендере
 
@@ -111,6 +112,9 @@ static void note_release(acid_synth_t *s, acid_voice_t *v, int note)
     held_remove(v, note);
     if (v->nheld == 0) {
         v->release_at = v->now;
+    }
+    if (v->type == ACID_TYPE_POLY_VA) {
+        acid_poly_va_note_off(&v->poly.va, note);
     }
     if (v->pet) {
         acid_petri_note_off(v->pet, note); // и после смены типа: голос не залипнет
@@ -673,6 +677,78 @@ static inline __attribute__((always_inline)) float draw_next(acid_synth_t *s, ac
     return y * (DRAW_GAIN * g);
 }
 
+// Один сэмпл POLY VA до громкости голоса и перегруза.
+static float poly_va_next(acid_synth_t *s, acid_voice_t *v, int gate)
+{
+    (void)s;
+    (void)gate;
+    float y = 0.0f;
+    int on = acid_poly_va_render(&v->poly.va, &y, 1);
+    if (!on && voice_drive_asleep(v)) {
+        v->gain_s = v->gain;
+        return 0.0f;
+    }
+    float g = v->gain_s;
+    if (g != v->gain) {
+        g = smooth_step(g, v->gain, v->half ? 2.0f * v->gain_coef : v->gain_coef);
+        v->gain_s = g;
+    }
+    y *= POLY_VA_GAIN;
+    if (acid_drive_on(&v->drv)) {
+        return acid_drive_run(&v->drv, y) * g;
+    }
+    return y * g;
+}
+
+// Кусок POLY VA: движок отдаёт сумму 6 голосов кусками, перегруз и громкость - поверх нулевого хвоста до сна.
+static void poly_va_run(acid_synth_t *s, acid_voice_t *v, float *out, int n)
+{
+    (void)s;
+    int done = 0;
+    float tmp[CTRL_BLOCK];
+    while (done < n) {
+        int sub = n - done < CTRL_BLOCK ? n - done : CTRL_BLOCK;
+        int on = acid_poly_va_render(&v->poly.va, tmp, sub);
+        if (!on && voice_drive_asleep(v)) {
+            v->gain_s = v->gain;
+            memset(out + done, 0, (size_t)(n - done) * sizeof *out);
+            return;
+        }
+        for (int i = 0; i < sub; i++) {
+            tmp[i] *= POLY_VA_GAIN;
+        }
+        int drive_on = acid_drive_on(&v->drv);
+        int single = v->drv.drive == 0 && v->drv.wet > 0.0f;
+        float g = v->gain_s;
+        float gc = v->half ? 2.0f * v->gain_coef : v->gain_coef;
+        if (drive_on && !single) {
+            acid_drive_run_n(&v->drv, tmp, sub);
+            for (int i = 0; i < sub; i++) {
+                if (g != v->gain) {
+                    g = smooth_step(g, v->gain, gc);
+                }
+                out[done + i] = tmp[i] * g;
+            }
+        } else if (drive_on) {
+            for (int i = 0; i < sub; i++) {
+                if (g != v->gain) {
+                    g = smooth_step(g, v->gain, gc);
+                }
+                out[done + i] = acid_drive_run(&v->drv, tmp[i]) * g;
+            }
+        } else {
+            for (int i = 0; i < sub; i++) {
+                if (g != v->gain) {
+                    g = smooth_step(g, v->gain, gc);
+                }
+                out[done + i] = tmp[i] * g;
+            }
+        }
+        v->gain_s = g;
+        done += sub;
+    }
+}
+
 // Громкость смены типа: уход, приход. Уход до нуля только ставит switch_pending: смена типа идёт в фазе событий.
 static float fade_step(acid_voice_t *v)
 {
@@ -700,12 +776,14 @@ static float slot_next(acid_synth_t *s, acid_voice_t *v, int gate)
     float y;
     if (v->type == 0) {
         y = voice_next(s, v, gate);
-    } else if (v->type == ACID_TYPE_OFF || v->type == ACID_TYPE_POLY_VA || v->type == ACID_TYPE_POLY_EP) {
-        y = 0.0f; // OFF и заглушки POLY VA/EP молчат до реализации
+    } else if (v->type == ACID_TYPE_OFF || v->type == ACID_TYPE_POLY_EP) {
+        y = 0.0f; // OFF и заглушка POLY EP молчат до реализации
     } else if (v->type == ACID_TYPE_PETRI) {
         y = v->pet ? petri_next(s, v) : 0.0f;
     } else if (v->type == ACID_TYPE_DRAW) {
         y = draw_next(s, v, gate);
+    } else if (v->type == ACID_TYPE_POLY_VA) {
+        y = poly_va_next(s, v, gate);
     } else {
         y = plaits_next(v, gate);
     }
@@ -949,13 +1027,15 @@ static void slot_run(acid_synth_t *s, acid_voice_t *v, float *out, int n)
         v->now += (uint32_t)m;
         if (v->type == 0) {
             voice_run(s, v, gate, out, m);
-        } else if (v->type == ACID_TYPE_OFF || v->type == ACID_TYPE_POLY_VA || v->type == ACID_TYPE_POLY_EP ||
+        } else if (v->type == ACID_TYPE_OFF || v->type == ACID_TYPE_POLY_EP ||
                    (v->type == ACID_TYPE_PETRI && !v->pet)) {
             memset(out, 0, (size_t)m * sizeof *out);
         } else if (v->type == ACID_TYPE_PETRI) {
             petri_run(s, v, out, m);
         } else if (v->type == ACID_TYPE_DRAW) {
             draw_run(s, v, gate, out, m);
+        } else if (v->type == ACID_TYPE_POLY_VA) {
+            poly_va_run(s, v, out, m);
         } else {
             plaits_run(v, gate, out, m);
         }
@@ -977,6 +1057,9 @@ static void voice_rate(acid_synth_t *s, acid_voice_t *lv, int half)
     acid_drive_set_rate(&lv->drv, acid_voice_slot_sr(s, lv));
     if (lv->pet) {
         acid_petri_set_rate(lv->pet, acid_voice_slot_sr(s, lv));
+    }
+    if (lv->type == ACID_TYPE_POLY_VA) {
+        acid_poly_va_set_rate(&lv->poly.va, acid_voice_slot_sr(s, lv));
     }
     lv->ctrl_left = 0;
 }

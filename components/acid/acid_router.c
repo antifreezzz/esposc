@@ -5,6 +5,7 @@
 
 #include "acid_engine.h"
 #include "acid_mod.h"
+#include "acid_poly_va.h"
 #include "acid_vfilt.h"
 #include "acid_voice.h"
 
@@ -82,6 +83,9 @@ static void note_on_ex(acid_synth_t *s, acid_voice_t *v, int note, int vel, uint
         acid_router_voice_note(s, v, sn, vel > ACCENT_VEL, 1);
         if (v->type == ACID_TYPE_PETRI && v->pet) {
             acid_petri_move(v->pet, old, note, acid_voice_note_hz(s, sn));
+        } else if (v->type == ACID_TYPE_POLY_VA) {
+            acid_poly_va_notes_off(&v->poly.va);
+            acid_poly_va_note_on(&v->poly.va, note, acid_voice_note_hz(s, sn), (float)vel / 127.0f, vel > ACCENT_VEL);
         }
         v->ctrl_left = 0;
         return;
@@ -113,6 +117,9 @@ static void note_on_ex(acid_synth_t *s, acid_voice_t *v, int note, int vel, uint
         // Парафония: у каждой ноты свой голос, огибающая фильтра бьёт на каждой (слайда нет).
         acid_petri_note_on(v->pet, note, acid_voice_note_hz(s, acid_voice_slot_note(s, v, note)), vel);
         acid_vfilt_decay_trigger(&v->fenv, 1.0f);
+    } else if (v->type == ACID_TYPE_POLY_VA) {
+        acid_poly_va_note_on(&v->poly.va, note, acid_voice_note_hz(s, acid_voice_slot_note(s, v, note)),
+                             (float)vel / 127.0f, vel > ACCENT_VEL);
     }
     v->ctrl_left = 0; // новая нота: пересчитать сразу
 }
@@ -266,6 +273,9 @@ static void poly_steal_clear(acid_voice_t *v)
             acid_petri_note_off(v->pet, v->held[i]);
         }
         acid_petri_notes_off(v->pet);
+    }
+    if (v->type == ACID_TYPE_POLY_VA) {
+        acid_poly_va_notes_off(&v->poly.va);
     }
     v->nheld = 0;
     v->pend_note = -1;
@@ -468,6 +478,9 @@ void acid_router_layer_sync(acid_voice_t *lv, const acid_voice_t *v)
 
 static void route_clear_voice(acid_voice_t *v)
 {
+    if (v->type == ACID_TYPE_POLY_VA) {
+        acid_poly_va_notes_off(&v->poly.va);
+    }
     v->nheld = 0;
     v->pend_note = -1;
     v->gliding = 0;
@@ -561,6 +574,9 @@ void acid_router_notes_off(acid_synth_t *s)
         v->rtg_gate_left = -1;
         if (v->pet) {
             acid_petri_notes_off(v->pet);
+        }
+        if (v->type == ACID_TYPE_POLY_VA) {
+            acid_poly_va_notes_off(&v->poly.va);
         }
     }
 }

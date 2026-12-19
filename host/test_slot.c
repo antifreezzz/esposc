@@ -665,11 +665,22 @@ TEST(test_engine_registry)
     CHECK(e->uses_vfilt == 1);
     CHECK(e->cost_us_48k == DRAW_COST_US);
 
-    static const int STUB[2] = {ACID_TYPE_POLY_VA, ACID_TYPE_POLY_EP};
-    for (int k = 0; k < 2; k++) {
-        e = acid_engine_get(STUB[k]);
-        CHECK(e != NULL && e->name != NULL && e->is_poly == 1 && e->cost_us_48k == 0);
-        CHECK(e->render != NULL);
+    e = acid_engine_get(ACID_TYPE_POLY_VA);
+    CHECK(e != NULL && e->name != NULL && e->is_poly == 1);
+    CHECK(e->cost_us_48k == POLY_VA_COST_US);
+    CHECK(e->init != NULL && e->set_rate != NULL && e->note_on != NULL && e->note_off != NULL);
+    CHECK(e->set_param != NULL && e->render != NULL);
+    {
+        float out[32];
+        acid_voice_ctl_t ctl = {0};
+        for (int i = 0; i < 32; i++) out[i] = 1.0f;
+        CHECK(e->render(NULL, &ctl, out, 32) == 0);
+        for (int i = 0; i < 32; i++) CHECK(out[i] == 0.0f); // без состояния - тишина
+    }
+    e = acid_engine_get(ACID_TYPE_POLY_EP);
+    CHECK(e != NULL && e->name != NULL && e->is_poly == 1 && e->cost_us_48k == 0);
+    CHECK(e->render != NULL);
+    {
         float out[32];
         acid_voice_ctl_t ctl = {0};
         for (int i = 0; i < 32; i++) out[i] = 1.0f;
@@ -954,6 +965,7 @@ TEST(test_off_and_poly_stubs_silent)
         for (int i = 0; i < 4800; i++) e += (double)l[i] * l[i] + (double)r[i] * r[i];
         CHECK(e == 0.0);
     }
+    // POLY VA звучит, POLY EP пока заглушка (этап 4c).
     for (int t = 0; t < 2; t++) {
         live();
         int type = t ? ACID_TYPE_POLY_EP : ACID_TYPE_POLY_VA;
@@ -967,7 +979,11 @@ TEST(test_off_and_poly_stubs_silent)
             CHECK(isfinite(l[i]) && isfinite(r[i]));
             e += (double)l[i] * l[i] + (double)r[i] * r[i];
         }
-        CHECK(e == 0.0); // заглушка движка молчит
+        if (t == 0) {
+            CHECK(e > 1e-4); // POLY VA играет
+        } else {
+            CHECK(e == 0.0); // заглушка POLY EP молчит
+        }
     }
 }
 
