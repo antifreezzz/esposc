@@ -2058,25 +2058,19 @@ void acid_synth_render_reverb(acid_synth_t *s, const float *send, float *wl, flo
     }
 }
 
-static inline void mix_step_smooth(acid_synth_t *s)
+// Конец линейной рампы куска: экспоненциальное сглаживание за n сэмплов, сведённое к прямой
+// от старого значения к новому (один расчёт на кусок, а не ветки сглаживания на каждый сэмпл).
+static inline float mix_ramp_end(float cur, float target, float drop)
 {
-    float c = s->mix_coef;
-    for (int k = 0; k < ACID_PANS; k++) {
-        if (s->pan_l_s[k] != s->pan_l[k]) s->pan_l_s[k] = smooth_step(s->pan_l_s[k], s->pan_l[k], c);
-        if (s->pan_r_s[k] != s->pan_r[k]) s->pan_r_s[k] = smooth_step(s->pan_r_s[k], s->pan_r[k], c);
+    if (cur == target) {
+        return target;
     }
-    for (int k = 0; k < ACID_VOICES; k++) {
-        acid_voice_bus_t *b = &s->voice[k].bus;
-        if (b->gain_s != b->gain) b->gain_s = smooth_step(b->gain_s, b->gain, c);
-        if (b->pan_l_s != b->pan_l) b->pan_l_s = smooth_step(b->pan_l_s, b->pan_l, c);
-        if (b->pan_r_s != b->pan_r) b->pan_r_s = smooth_step(b->pan_r_s, b->pan_r, c);
-        if (b->delay_s != b->delay_send) b->delay_s = smooth_step(b->delay_s, b->delay_send, c);
-        if (b->reverb_s != b->reverb_send) b->reverb_s = smooth_step(b->reverb_s, b->reverb_send, c);
+    float d = target - cur;
+    if (fabsf(d) < 1e-5f) {
+        return target;
     }
-    if (s->send_drums_s != s->send_drums) s->send_drums_s = smooth_step(s->send_drums_s, s->send_drums, c);
-    if (s->rv_send_drums_s != s->rv_send_drums) {
-        s->rv_send_drums_s = smooth_step(s->rv_send_drums_s, s->rv_send_drums, c);
-    }
+    float end = cur + d * drop;
+    return fabsf(target - end) < 1e-5f ? target : end;
 }
 
 static int mix_moving(const acid_synth_t *s)
@@ -2110,33 +2104,104 @@ static void mix_voices_impl(acid_synth_t *s, float *l, float *r, size_t n, const
     // Стерео: у каждого из 4 голосов своя шина (громкость, панорама, посылы дилэя и реверба), бочка в центре.
     // Эффекты - проходами по куску: каждый зависит только от своего входа и состояния.
     int moving = mix_moving(s);
-    const float *pl = s->pan_l_s, *pr = s->pan_r_s;
+    float fac = 1.0f;
+    if (moving) {
+        float q = 1.0f - s->mix_coef;
+        for (size_t i = 0; i < n; i++) {
+            fac *= q;
+        }
+    }
+    float drop = moving ? 1.0f - fac : 0.0f;
+    float inv_n = acid_rcp((float)n);
+    float g[ACID_VOICES], dg[ACID_VOICES], plv[ACID_VOICES], dplv[ACID_VOICES];
+    float prv[ACID_VOICES], dprv[ACID_VOICES], dlv[ACID_VOICES], ddlv[ACID_VOICES];
+    float rvv[ACID_VOICES], drvv[ACID_VOICES];
+    float g_end[ACID_VOICES], pl_end[ACID_VOICES], pr_end[ACID_VOICES], dl_end[ACID_VOICES], rv_end[ACID_VOICES];
+    for (int k = 0; k < ACID_VOICES; k++) {
+        const acid_voice_bus_t *b = &s->voice[k].bus;
+        g[k] = b->gain_s;
+        g_end[k] = mix_ramp_end(b->gain_s, b->gain, drop);
+        dg[k] = (g_end[k] - g[k]) * inv_n;
+        plv[k] = b->pan_l_s;
+        pl_end[k] = mix_ramp_end(b->pan_l_s, b->pan_l, drop);
+        dplv[k] = (pl_end[k] - plv[k]) * inv_n;
+        prv[k] = b->pan_r_s;
+        pr_end[k] = mix_ramp_end(b->pan_r_s, b->pan_r, drop);
+        dprv[k] = (pr_end[k] - prv[k]) * inv_n;
+        dlv[k] = b->delay_s;
+        dl_end[k] = mix_ramp_end(b->delay_s, b->delay_send, drop);
+        ddlv[k] = (dl_end[k] - dlv[k]) * inv_n;
+        rvv[k] = b->reverb_s;
+        rv_end[k] = mix_ramp_end(b->reverb_s, b->reverb_send, drop);
+        drvv[k] = (rv_end[k] - rvv[k]) * inv_n;
+    }
+    float pl[ACID_PANS], dpl[ACID_PANS], pr[ACID_PANS], dpr[ACID_PANS];
+    for (int k = 0; k < ACID_PANS; k++) {
+        pl[k] = s->pan_l_s[k];
+        float e = mix_ramp_end(s->pan_l_s[k], s->pan_l[k], drop);
+        dpl[k] = (e - pl[k]) * inv_n;
+        s->pan_l_s[k] = e;
+        pr[k] = s->pan_r_s[k];
+        e = mix_ramp_end(s->pan_r_s[k], s->pan_r[k], drop);
+        dpr[k] = (e - pr[k]) * inv_n;
+        s->pan_r_s[k] = e;
+    }
+    float sd = s->send_drums_s, dsd = 0.0f, sd_end = s->send_drums_s;
+    float rsd = s->rv_send_drums_s, drsd = 0.0f, rsd_end = s->rv_send_drums_s;
+    if (moving) {
+        sd_end = mix_ramp_end(sd, s->send_drums, drop);
+        dsd = (sd_end - sd) * inv_n;
+        rsd_end = mix_ramp_end(rsd, s->rv_send_drums, drop);
+        drsd = (rsd_end - rsd) * inv_n;
+    }
     float send[MIX_CHUNK], pump[MIX_CHUNK];
     acid_pump_run(&s->pump, pump, (int)n);
+    const float *v2p = vb[2], *v3p = vb[3];
+    // Слитый цикл 4 шин: L, R, посыл дилэя и посыл реверба за один проход по куску.
     for (size_t i = 0; i < n; i++) {
-        if (moving) {
-            mix_step_smooth(s);
-        }
-        float vx[ACID_VOICES] = {vb[0][i], vb[1][i], vb[2] ? vb[2][i] : 0.0f, vb[3] ? vb[3][i] : 0.0f};
-        float mix_l = 0.0f, mix_r = 0.0f, dl = 0.0f, rv = 0.0f;
         for (int k = 0; k < ACID_VOICES; k++) {
-            const acid_voice_bus_t *b = &s->voice[k].bus;
-            float x = vx[k] * b->gain_s;
-            dl += b->delay_s * x;
-            rv += b->reverb_s * x;
-            mix_l += b->pan_l_s * x;
-            mix_r += b->pan_r_s * x;
+            g[k] += dg[k];
+            plv[k] += dplv[k];
+            prv[k] += dprv[k];
+            dlv[k] += ddlv[k];
+            rvv[k] += drvv[k];
         }
+        for (int k = 0; k < ACID_PANS; k++) {
+            pl[k] += dpl[k];
+            pr[k] += dpr[k];
+        }
+        sd += dsd;
+        rsd += drsd;
+        float x0 = vb[0][i] * g[0];
+        float x1 = vb[1][i] * g[1];
+        float x2 = v2p ? v2p[i] * g[2] : 0.0f;
+        float x3 = v3p ? v3p[i] * g[3] : 0.0f;
+        float dl = dlv[0] * x0 + dlv[1] * x1 + dlv[2] * x2 + dlv[3] * x3;
+        float rv = rvv[0] * x0 + rvv[1] * x1 + rvv[2] * x2 + rvv[3] * x3;
+        float mix_l = plv[0] * x0 + plv[1] * x1 + plv[2] * x2 + plv[3] * x3;
+        float mix_r = prv[0] * x0 + prv[1] * x1 + prv[2] * x2 + prv[3] * x3;
         float kick = src->kick[i], hat = src->hat[i], clap = src->clap[i], snare = src->snare[i];
         float cl = side->cyl[i], cr = side->cyr[i]; // уже стерео с балансом
         float ql = side->pcl[i], qr = side->pcr[i]; // перкуссия, уже с панорамой
         float dr = hat + clap + snare + 0.5f * (cl + cr + ql + qr);
         // Посылы до пампинга и панорамы: повторы не качаются вместе с сухим звуком. Бочка в ревёрб не идёт.
-        send[i] = dl + s->send_drums_s * dr;
-        rv_send[i] = rv + s->rv_send_drums_s * dr;
-        l[i] = kick + pump[i] * (mix_l + pl[ACID_PAN_HAT] * hat + pl[ACID_PAN_CLAP] * clap + pl[ACID_PAN_SNARE] * snare + cl + ql);
-        r[i] = kick + pump[i] * (mix_r + pr[ACID_PAN_HAT] * hat + pr[ACID_PAN_CLAP] * clap + pr[ACID_PAN_SNARE] * snare + cr + qr);
+        send[i] = dl + sd * dr;
+        rv_send[i] = rv + rsd * dr;
+        l[i] = kick + pump[i] * (mix_l + pl[ACID_PAN_HAT] * hat + pl[ACID_PAN_CLAP] * clap +
+                                 pl[ACID_PAN_SNARE] * snare + cl + ql);
+        r[i] = kick + pump[i] * (mix_r + pr[ACID_PAN_HAT] * hat + pr[ACID_PAN_CLAP] * clap +
+                                 pr[ACID_PAN_SNARE] * snare + cr + qr);
     }
+    for (int k = 0; k < ACID_VOICES; k++) {
+        acid_voice_bus_t *b = &s->voice[k].bus;
+        b->gain_s = g_end[k];
+        b->pan_l_s = pl_end[k];
+        b->pan_r_s = pr_end[k];
+        b->delay_s = dl_end[k];
+        b->reverb_s = rv_end[k];
+    }
+    s->send_drums_s = sd_end;
+    s->rv_send_drums_s = rsd_end;
     ACID_PROF_SPAN(ACID_PROF_FXMIX, tp);
     tp = ACID_PROF_NOW();
     acid_delay_mix2(&s->delay, send, l, r, (int)n);

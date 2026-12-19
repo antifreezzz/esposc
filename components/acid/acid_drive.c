@@ -69,6 +69,46 @@ static inline float clip(float x)
     return x - 0.14814815f * x * x * x;
 }
 
+// Антипроизводная clip для ADAA1: чётная, непрерывная, за порогом +-1.5 линейная.
+static inline float clip_f(float x)
+{
+    if (x > 1.5f) {
+        return x - 0.5625f;
+    }
+    if (x < -1.5f) {
+        return -x - 0.5625f;
+    }
+    float x2 = x * x;
+    return 0.5f * x2 - x2 * x2 * (1.0f / 27.0f);
+}
+
+// ADAA1 без деления на каждом сэмпле: разность антипроизводных делится аналитически.
+// Вне [x-prev] у обоих отсчётов в линейной зоне - просто (x+p)*(0.5 - (x^2+p^2)/27).
+// Оба за одним порогом - +-1. При пересечении порога или малом шаге - безопасный запасной путь.
+static inline float clip_adaa1(float *px, float *pf, float x)
+{
+    float p = *px;
+    float fp = *pf;
+    float fx = clip_f(x);
+    *px = x;
+    *pf = fx;
+    if (x > 1.5f && p > 1.5f) {
+        return 1.0f;
+    }
+    if (x < -1.5f && p < -1.5f) {
+        return -1.0f;
+    }
+    float dx = x - p;
+    if (fabsf(dx) < 1e-4f) {
+        return clip(0.5f * (x + p)); // 0/0: середина вместо скачка
+    }
+    if (x >= -1.5f && x <= 1.5f && p >= -1.5f && p <= 1.5f) {
+        return (x + p) * (0.5f - (x * x + p * p) * (1.0f / 27.0f));
+    }
+    float y = (fx - fp) * acid_rcp(dx); // редкое пересечение порога +-1.5
+    return y > 1.0f ? 1.0f : (y < -1.0f ? -1.0f : y);
+}
+
 // Сэмпл SVF с готовыми коэффициентами и состоянием в локальных переменных куска.
 static inline float svf_run_l(float in, float *ic1, float *ic2, float a1, float a2, float a3, float *lp)
 {
@@ -87,14 +127,14 @@ static inline float svf_hp_l(float in, float *ic1, float *ic2, float a1, float a
     return in - k * bp - lp;
 }
 
-// Две нелинейные ступени с полосовым и петлёй воя, состояние в локальных переменных куска.
+// Две нелинейные ступени с ADAA1 и полосовым; петля воя - простой клип. Состояние в локальных переменных куска.
 static inline float stages_l(float u, float howl, float pre_s, float c_bias, float post_s, float *ic1, float *ic2,
-                             float a1, float a2, float a3, float *fb)
+                             float a1, float a2, float a3, float *fb, float *x1, float *f1, float *x2, float *f2)
 {
-    float a = clip(pre_s * u + BIAS) - c_bias;
+    float a = clip_adaa1(x1, f1, pre_s * u + BIAS) - c_bias;
     float lp, bp = svf_run_l(a + howl * *fb, ic1, ic2, a1, a2, a3, &lp);
     *fb = clip(bp);
-    return clip((a + PEAK * bp) * post_s);
+    return clip_adaa1(x2, f2, (a + PEAK * bp) * post_s);
 }
 
 void acid_drive_init(acid_drive_t *d, float sr)
@@ -102,6 +142,10 @@ void acid_drive_init(acid_drive_t *d, float sr)
     memset(d, 0, sizeof *d);
     acid_drive_set_rate(d, sr);
     d->c_bias = clip(BIAS);
+    d->adaa1_x = BIAS; // тишина на входе остаётся ровно нулём (clip(BIAS) - c_bias)
+    d->adaa1_f = clip_f(BIAS);
+    d->adaa2_x = 0.0f;
+    d->adaa2_f = 0.0f;
     acid_drive_set(d, 0, 64, 0);
     acid_drive_pitch(d, 110.0f);
     d->quiet = ACID_DRIVE_SLEEP;
@@ -154,10 +198,10 @@ void acid_drive_pitch(acid_drive_t *d, float note_hz)
 // ограничитель со смещением (tanh через обратную величину стоил вдвое дороже).
 static inline float stages(acid_drive_t *d, float u, float howl)
 {
-    float a = clip(d->pre_s * u + BIAS) - d->c_bias;
+    float a = clip_adaa1(&d->adaa1_x, &d->adaa1_f, d->pre_s * u + BIAS) - d->c_bias;
     float lp, bp = svf_run(&d->bp, a + howl * d->fb, &lp);
     d->fb = clip(bp);
-    return clip((a + PEAK * bp) * d->post_s);
+    return clip_adaa1(&d->adaa2_x, &d->adaa2_f, (a + PEAK * bp) * d->post_s);
 }
 
 // Сон: состояние фильтров и истории как после init, ручки и коэффициенты остаются.
@@ -170,6 +214,10 @@ static void drive_sleep(acid_drive_t *d)
     memset(d->dn, 0, sizeof d->dn);
     memset(d->dn_even, 0, sizeof d->dn_even);
     d->fb = d->env = 0.0f;
+    d->adaa1_x = BIAS;
+    d->adaa1_f = clip_f(BIAS);
+    d->adaa2_x = 0.0f;
+    d->adaa2_f = 0.0f;
     d->pos = 0;
     d->wet = 0.0f;
     d->quiet = ACID_DRIVE_SLEEP;
@@ -264,6 +312,7 @@ void acid_drive_run_n(acid_drive_t *d, float * restrict buf, int n)
     float wet = d->wet;
     float pre_s = d->pre_s, post_s = d->post_s, makeup_s = d->makeup_s, howl_s = d->howl_s;
     float env = d->env, fb = d->fb;
+    float a1x = d->adaa1_x, a1f = d->adaa1_f, a2x = d->adaa2_x, a2f = d->adaa2_f;
     float xover_ic1 = d->xover.ic1, xover_ic2 = d->xover.ic2;
     float sub_ic1 = d->sub_lp.ic1, sub_ic2 = d->sub_lp.ic2;
     float post_ic1 = d->post_hp.ic1, post_ic2 = d->post_hp.ic2;
@@ -294,6 +343,10 @@ void acid_drive_run_n(acid_drive_t *d, float * restrict buf, int n)
                 memset(d->dn, 0, sizeof d->dn);
                 memset(d->dn_even, 0, sizeof d->dn_even);
                 fb = env = 0.0f;
+                a1x = BIAS;
+                a1f = clip_f(BIAS);
+                a2x = 0.0f;
+                a2f = 0.0f;
                 pos = 0;
                 wet = 0.0f;
                 quiet = ACID_DRIVE_SLEEP;
@@ -324,6 +377,10 @@ void acid_drive_run_n(acid_drive_t *d, float * restrict buf, int n)
                 memset(d->dn, 0, sizeof d->dn);
                 memset(d->dn_even, 0, sizeof d->dn_even);
                 fb = env = 0.0f;
+                a1x = BIAS;
+                a1f = clip_f(BIAS);
+                a2x = 0.0f;
+                a2f = 0.0f;
                 pos = 0;
                 wet = 0.0f;
                 quiet = ACID_DRIVE_SLEEP;
@@ -366,10 +423,12 @@ void acid_drive_run_n(acid_drive_t *d, float * restrict buf, int n)
         float *u = d->up + i + 1, *o = d->dn + i + 1;
         d->up[i] = d->up[i + ACID_DRIVE_OS_HIST] = hi;
 
-        float even = stages_l(u[3], howl, pre_s, c_bias, post_s, &bp_ic1, &bp_ic2, bp_a1, bp_a2, bp_a3, &fb);
+        float even =
+            stages_l(u[3], howl, pre_s, c_bias, post_s, &bp_ic1, &bp_ic2, bp_a1, bp_a2, bp_a3, &fb, &a1x, &a1f, &a2x, &a2f);
         float mid = 2.0f * (HB0 * (u[3] + u[4]) + HB1 * (u[2] + u[5]) + HB2 * (u[1] + u[6]) + HB3 * (u[0] + u[7]));
         d->dn[i] = d->dn[i + ACID_DRIVE_OS_HIST] =
-            stages_l(mid, howl, pre_s, c_bias, post_s, &bp_ic1, &bp_ic2, bp_a1, bp_a2, bp_a3, &fb);
+            stages_l(mid, howl, pre_s, c_bias, post_s, &bp_ic1, &bp_ic2, bp_a1, bp_a2, bp_a3, &fb, &a1x, &a1f, &a2x,
+                     &a2f);
         float ec = d->dn_even[i & 3];
         d->dn_even[(i + 3) & 3] = even;
         float y = 0.5f * ec + HB0 * (o[4] + o[3]) + HB1 * (o[5] + o[2]) + HB2 * (o[6] + o[1]) + HB3 * (o[7] + o[0]);
@@ -387,6 +446,10 @@ void acid_drive_run_n(acid_drive_t *d, float * restrict buf, int n)
     d->howl_s = howl_s;
     d->env = env;
     d->fb = fb;
+    d->adaa1_x = a1x;
+    d->adaa1_f = a1f;
+    d->adaa2_x = a2x;
+    d->adaa2_f = a2f;
     d->xover.ic1 = xover_ic1;
     d->xover.ic2 = xover_ic2;
     d->sub_lp.ic1 = sub_ic1;

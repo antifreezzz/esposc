@@ -356,6 +356,59 @@ TEST(test_drive_run_n_bit_exact)
     }
 }
 
+static float naive_cubic(float x)
+{
+    x = x > 1.5f ? 1.5f : (x < -1.5f ? -1.5f : x);
+    return x - 0.14814815f * x * x * x;
+}
+
+// ADAA1 нелинейных ступеней: верхняя гармоника 7 кГц заворачивается слабее, чем у наивного клиппера 1x;
+// на всём максимуме и резких входах нет NaN/Inf, а после точных нулей перегруз засыпает чисто.
+TEST(test_drive_adaa1_alias_and_stability)
+{
+    static float naive[N];
+    double ratio_knob[2];
+    const int knobs[2] = {64, 127};
+    for (int k = 0; k < 2; k++) {
+        setup(knobs[k], 0, 0);
+        run_sine(7000.0, 0.5f, N);
+        const float *t = out + N / 2;
+        double fun = amp_at(t, N / 2, 7000.0);
+        double alias = amp_at(t, N / 2, 13000.0) + amp_at(t, N / 2, 1000.0);
+        ratio_knob[k] = alias / fun;
+        for (int i = 0; i < N; i++) {
+            naive[i] = naive_cubic(10.0f * 0.5f * (float)sin(2.0 * PI_D * 7000.0 * i / SR));
+        }
+        double nf = amp_at(naive + N / 2, N / 2, 7000.0);
+        double na = amp_at(naive + N / 2, N / 2, 13000.0) + amp_at(naive + N / 2, N / 2, 1000.0);
+        double nratio = na / nf;
+        printf("  drive %d: alias ratio %.4f, naive %.4f\n", knobs[k], ratio_knob[k], nratio);
+        CHECK(fun > 0.03);
+        CHECK(ratio_knob[k] < nratio);
+        CHECK(ratio_knob[k] < 0.05);
+    }
+    // Ступени на пределе и резкий скачок: без NaN/Inf, выход ограничен.
+    setup(127, 127, 127);
+    int finite = 1;
+    for (int i = 0; i < 4000; i++) {
+        float x = (i % 97 == 0) ? 4.0f : -0.35f * (float)sin(2.0 * PI_D * 900.0 * i / SR);
+        float y = acid_drive_run(&d, x);
+        finite &= isfinite(y) != 0;
+    }
+    CHECK(finite);
+    // Точные нули: перегруз засыпает и не выдаёт ненулевых хвостов.
+    for (int i = 0; i < ACID_DRIVE_SLEEP + 64; i++) {
+        float y = acid_drive_run(&d, 0.0f);
+        finite &= isfinite(y) != 0;
+    }
+    int zero = 1;
+    for (int i = 0; i < 256; i++) {
+        zero &= acid_drive_run(&d, 0.0f) == 0.0f;
+    }
+    CHECK(finite);
+    CHECK(zero);
+}
+
 int main(void)
 {
     RUN(test_drive_zero_is_off);
@@ -369,5 +422,6 @@ int main(void)
     RUN(test_drive_low_alias);
     RUN(test_drive_sleeps_after_silence);
     RUN(test_drive_run_n_bit_exact);
+    RUN(test_drive_adaa1_alias_and_stability);
     TEST_MAIN_END();
 }
