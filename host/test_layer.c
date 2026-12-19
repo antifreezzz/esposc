@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "acid.h"
+#include "acid_router.h"
 #include "test.h"
 
 #define SR 48000.0f
@@ -422,12 +423,140 @@ TEST(test_route_duo)
     CHECK(b.slot[0].nheld == 1 && b.layer[0].nheld == 1);
 }
 
+// Роутер: своя дорожка слоя и собственный канал синта не пересекаются, bsp_held ведётся по нотам.
+TEST(test_router_own_dispatch)
+{
+    init2();
+    acid_synth_set_route(&b, 0, ACID_ROUTE_OWN_TRACK);
+    acid_synth_set_knob(&b, ACID_PAGE_LAYER1, 1, 0); // слой 1 включён: время слоя идёт в рендере
+    acid_router_midi_on(&b, 2, 60, 90);
+    CHECK(b.layer[0].nheld == 1 && b.layer[0].held[0] == 60);
+    CHECK(b.slot[0].nheld == 0 && b.layer[1].nheld == 0);
+    CHECK(acid_router_bsp_held(&b, 2, 60) == 1);
+    acid_synth_render_lr(&b, lb, rb, N);
+    acid_router_midi_off(&b, 2, 60);
+    CHECK(b.layer[0].nheld == 0 && b.layer[0].pend_note == -1);
+    CHECK(acid_router_bsp_held(&b, 2, 60) == 0);
+
+    acid_router_midi_on(&b, 0, 45, 90);
+    CHECK(b.slot[0].nheld == 1 && b.slot[0].held[0] == 45);
+    CHECK(b.layer[0].nheld == 0); // своя дорожка слоя не дублирует ноту синта
+    CHECK(acid_router_bsp_held(&b, 0, 45) == 1);
+    acid_synth_render_lr(&b, lb, rb, N);
+    acid_router_midi_off(&b, 0, 45);
+    CHECK(b.slot[0].nheld == 0 && acid_router_bsp_held(&b, 0, 45) == 0);
+}
+
+// Роутер: LAYER ведёт на указанный синт-цель, а не на свой индекс слоя.
+TEST(test_router_layer_target_dispatch)
+{
+    init2();
+    acid_synth_set_route(&b, 0, ACID_ROUTE_LAYER_S2);
+    acid_synth_set_route(&b, 1, ACID_ROUTE_LAYER_S1);
+    acid_synth_set_knob(&b, ACID_PAGE_LAYER1, 1, 0);
+    acid_synth_set_knob(&b, ACID_PAGE_LAYER1 + 1, 1, 0);
+    acid_router_midi_on(&b, 0, 48, 90);
+    CHECK(b.slot[0].nheld == 1 && b.slot[1].nheld == 0);
+    CHECK(b.layer[0].nheld == 0 && b.layer[1].nheld == 1);
+    acid_router_midi_on(&b, 1, 55, 90);
+    CHECK(b.slot[1].nheld == 1 && b.slot[0].nheld == 1);
+    CHECK(b.layer[0].nheld == 1 && b.layer[1].nheld == 1);
+    acid_synth_render_lr(&b, lb, rb, N);
+    acid_router_midi_off(&b, 0, 48);
+    CHECK(b.slot[0].nheld == 0 && b.slot[1].nheld == 1);
+    CHECK(b.layer[0].nheld == 1 && b.layer[1].nheld == 0);
+    acid_router_midi_off(&b, 1, 55);
+    CHECK(b.slot[1].nheld == 0 && b.layer[0].nheld == 0 && b.layer[1].nheld == 0);
+}
+
+// Роутер: DUO чередует голоса по кругу (slot, layer0, layer1), занятые пропускает.
+TEST(test_router_duo_alternation)
+{
+    init2();
+    acid_synth_set_route(&b, 0, ACID_ROUTE_DUO_S1);
+    acid_synth_set_route(&b, 1, ACID_ROUTE_DUO_S1);
+    acid_synth_set_knob(&b, ACID_PAGE_LAYER1, 1, 0);
+    acid_synth_set_knob(&b, ACID_PAGE_LAYER1 + 1, 1, 0);
+    CHECK(b.duo_rr[0] == 0 && b.duo_last_voice[0] == -1);
+
+    acid_router_midi_on(&b, 0, 36, 90);
+    CHECK(b.slot[0].nheld == 1 && b.layer[0].nheld == 0 && b.layer[1].nheld == 0);
+    CHECK(b.duo_rr[0] == 1 && b.duo_last_voice[0] == 0);
+    acid_router_midi_on(&b, 0, 48, 90);
+    CHECK(b.slot[0].nheld == 1 && b.layer[0].nheld == 1 && b.layer[1].nheld == 0);
+    CHECK(b.duo_rr[0] == 2 && b.duo_last_voice[0] == 1);
+    acid_router_midi_on(&b, 0, 55, 90);
+    CHECK(b.slot[0].nheld == 1 && b.layer[0].nheld == 1 && b.layer[1].nheld == 1);
+    CHECK(b.duo_rr[0] == 0 && b.duo_last_voice[0] == 2);
+    acid_router_midi_on(&b, 0, 60, 90); // все заняты: берём голос по кругу
+    CHECK(b.slot[0].nheld == 2 && b.duo_last_voice[0] == 0 && b.duo_rr[0] == 1);
+
+    acid_synth_render_lr(&b, lb, rb, N);
+    acid_router_midi_off(&b, 0, 36);
+    acid_router_midi_off(&b, 0, 48);
+    acid_router_midi_off(&b, 0, 55);
+    acid_router_midi_off(&b, 0, 60);
+    CHECK(b.slot[0].nheld == 0 && b.layer[0].nheld == 0 && b.layer[1].nheld == 0);
+    for (int i = 0; i < 4; i++) {
+        CHECK(b.bsp_held[0][i] == 0);
+    }
+}
+
+// Отпускание по BSP/секвенсеру и паника снимают ноты во всех маршрутах без залипаний.
+TEST(test_router_bsp_held_release_semantics)
+{
+    init2();
+    acid_synth_set_route(&b, 0, ACID_ROUTE_LAYER_S1);
+    acid_synth_set_route(&b, 1, ACID_ROUTE_OWN_TRACK);
+    acid_synth_set_knob(&b, ACID_PAGE_LAYER1, 1, 0);
+    acid_synth_set_knob(&b, ACID_PAGE_LAYER1 + 1, 1, 0);
+    acid_router_midi_on(&b, 0, 45, 90);
+    acid_router_midi_on(&b, 3, 50, 90);
+    CHECK(acid_router_bsp_held(&b, 0, 45) == 1 && acid_router_bsp_held(&b, 3, 50) == 1);
+    CHECK(b.slot[0].nheld == 1 && b.layer[0].nheld == 1 && b.layer[1].nheld == 1);
+    acid_synth_render_lr(&b, lb, rb, N);
+    acid_router_midi_off(&b, 0, 45);
+    acid_router_midi_off(&b, 3, 50);
+    CHECK(acid_router_bsp_held(&b, 0, 45) == 0 && acid_router_bsp_held(&b, 3, 50) == 0);
+    CHECK(b.slot[0].nheld == 0 && b.layer[0].nheld == 0 && b.layer[1].nheld == 0);
+    CHECK(b.slot[0].pend_note == -1 && b.layer[0].pend_note == -1 && b.layer[1].pend_note == -1);
+
+    acid_router_midi_on(&b, 1, 52, 90);
+    acid_router_notes_off(&b);
+    CHECK(b.slot[1].nheld == 0 && b.layer[1].nheld == 0 && acid_router_bsp_held(&b, 1, 52) == 0);
+    for (int synth = 0; synth < ACID_SEQ_SYNTHS; synth++) {
+        for (int i = 0; i < 4; i++) {
+            CHECK(b.bsp_held[synth][i] == 0);
+        }
+    }
+}
+
+// Дрон поднимает ноту на всех четырёх голосах и отпускает её выключением.
+TEST(test_router_drone_dispatch)
+{
+    init2();
+    acid_router_set_drone(&b, 1);
+    CHECK(b.drone == 1);
+    CHECK(b.slot[0].nheld == 1 && b.slot[0].held[0] == ACID_DRONE_NOTE);
+    CHECK(b.slot[1].nheld == 1 && b.slot[1].held[0] == ACID_DRONE_NOTE);
+    CHECK(b.layer[0].nheld == 1 && b.layer[0].held[0] == ACID_DRONE_NOTE);
+    CHECK(b.layer[1].nheld == 1 && b.layer[1].held[0] == ACID_DRONE_NOTE);
+    acid_router_set_drone(&b, 0);
+    CHECK(b.drone == 0);
+    CHECK(b.slot[0].nheld == 0 && b.slot[1].nheld == 0 && b.layer[0].nheld == 0 && b.layer[1].nheld == 0);
+}
+
 int main(void)
 {
     RUN(test_flexible_routing_api);
     RUN(test_route_own_track);
     RUN(test_own_track_enable_preserves_held);
     RUN(test_route_duo);
+    RUN(test_router_own_dispatch);
+    RUN(test_router_layer_target_dispatch);
+    RUN(test_router_duo_alternation);
+    RUN(test_router_bsp_held_release_semantics);
+    RUN(test_router_drone_dispatch);
     RUN(test_layer1_rendered_apart);
     RUN(test_layer2_rendered_apart);
 

@@ -3,6 +3,7 @@
 #include "acid_vfilt.h"
 #include "acid_engine.h"
 #include "acid_voice.h"
+#include "acid_router.h"
 
 #ifdef ACID_PROFILE
 uint32_t acid_prof[ACID_PROF_N];
@@ -18,9 +19,7 @@ uint32_t acid_prof[ACID_PROF_N];
 
 #define RES 0.85f
 #define FENV_NORMAL_HZ 3000.0f
-#define FENV_ACCENT_HZ 5000.0f
 #define FENV_NORMAL_S 0.25f
-#define FENV_ACCENT_RATIO 0.48f // спад акцента относительно обычной ноты (0.12 с при 0.25)
 #define ACCENT_GAIN 1.4f
 #define GLIDE_S 0.06f
 #define CUTOFF_HZ 500.0f // база среза 303, пока ручку не трогали
@@ -29,15 +28,7 @@ uint32_t acid_prof[ACID_PROF_N];
 #define DRIVE 0.8f
 #define OUT_PEAK 0.5f // -6 dBFS
 #define KICK_GAIN 1.45f // +10% пика бочки на выходе после tanh
-#define ACCENT_VEL 100 // velocity выше этого - акцент (у шагов BSP по умолчанию 100)
-#define BASS_CH 4      // MIDI канал 5: SEQ1, синт 1
-#define SEQ2_CH 5      // MIDI канал 6: SEQ2, синт 2
-#define SEQ3_CH 6      // MIDI канал 7: SEQ3, слой 0 OWN TRACK
-#define SEQ4_CH 7      // MIDI канал 8: SEQ4, слой 1 OWN TRACK
 #define DRUM_CH 1      // MIDI канал 2: барабаны и пэды Control mode
-#define HELD_MAX 8
-#define BOUNCE_S 0.025f    // нота короче этого - возможно дребезг пэда BSP
-#define MERGE_S 0.05f      // повтор той же ноты в этом окне от нажатия склеивается с ней
 #define DRUM_VEL_FLOOR 0.3f // громкость самого слабого удара пэда
 #define SNARE_GAIN 0.8f
 #define CYM_GAIN_MAX 1.5f
@@ -51,7 +42,6 @@ static const uint8_t PAN_DEFAULT[ACID_PANS] = {64, 64, 80, 48, 64};
 #define PAGE_COW 5
 #define PAGE_FX 8
 #define PAGE_TONAL 9
-#define EARLY_NOTE 480 // нота моложе 10 мс на границе шага - на новый шаг сразу (джиттер MIDI)
 #define PAGE_SYNTH1 6
 #define MIX_CHUNK ACID_SPLIT_MAX // кусок буфера слота 1 в общем рендере
 #define FADE_N 192     // 4 мс ухода и столько же прихода при смене типа синтеза
@@ -178,37 +168,12 @@ static void slot_init(acid_slot_t *v, float sr, int type)
 
 void acid_synth_set_route(acid_synth_t *s, int layer_idx, int route)
 {
-    if (layer_idx < 0 || layer_idx >= ACID_SLOTS || route < 0 || route >= ACID_ROUTES) {
-        return;
-    }
-    if (s->layer_route[layer_idx] != route) {
-        s->layer_route[layer_idx] = (uint8_t)route;
-        acid_slot_t *lv = &s->layer[layer_idx];
-        lv->nheld = 0;
-        lv->pend_note = -1;
-        lv->gliding = 0;
-        // Новая собственная дорожка подключается к уже запущенному секвенсеру.
-        // Старые проекты содержат run только у S1/S2; выбор маршрута не должен
-        // требовать незаметного пользователю повторного Stop/Play.
-        if (route == ACID_ROUTE_OWN_TRACK && s->seq && !s->seq->t[layer_idx + 2].run) {
-            for (int k = 0; k < ACID_SEQ_SYNTHS; k++) {
-                if (s->seq->t[k].run) {
-                    acid_synth_seq_run(s, layer_idx + 2, 1);
-                    break;
-                }
-            }
-        }
-        s->save = 1;
-        update_auto_eco(s);
-    }
+    acid_router_set_route(s, layer_idx, route);
 }
 
 int acid_synth_route(const acid_synth_t *s, int layer_idx)
 {
-    if (layer_idx < 0 || layer_idx >= ACID_SLOTS) {
-        return ACID_ROUTE_LAYER_S1;
-    }
-    return s->layer_route[layer_idx];
+    return acid_router_route(s, layer_idx);
 }
 
 static void snap_mix_smooth(acid_synth_t *s)
@@ -470,118 +435,9 @@ float acid_synth_pitch_hz(const acid_synth_t *s)
     return exp2f(acid_voice_pitch_out(&s->slot[0]));
 }
 
-// Новая нота голоса: со слайдом только глайд, без него перезапуск огибающих.
-static void voice_note(acid_synth_t *s, acid_slot_t *v, int note, int accent, int slide)
-{
-    v->target_log2 = acid_voice_note_log2(s, note);
-    // Акцент громкости действует и на слайде, огибающие при этом не перезапускаются.
-    v->accent_gain = accent ? v->accent_amt : 1.0f;
-    v->accented = accent != 0;
-    if (slide) {
-        v->gphase = 0.0f;
-        v->gliding = 1;
-        v->seq_inc = v->seq_step_inc = 0.0f;
-        return;
-    }
-    v->gliding = 0;
-    v->gphase = 0.0f;
-    v->seq_inc = v->seq_step_inc = 0.0f;
-    v->pitch_log2 = v->target_log2;
-    v->retrig = 1;
-    acid_vfilt_decay_set(&v->fenv, accent ? v->decay_s * FENV_ACCENT_RATIO : v->decay_s, s->sr);
-    acid_vfilt_decay_trigger(&v->fenv, 1.0f);
-    float env = accent ? v->env_hz * (FENV_ACCENT_HZ / FENV_NORMAL_HZ) : v->env_hz;
-    v->fenv_amount = env;
-}
-
 void acid_synth_notes_off(acid_synth_t *s)
 {
-    // Звучащие ноты отпускаются, хвосты доигрывают без щелчка.
-    memset(s->bsp_held, 0, sizeof s->bsp_held);
-    for (int k = 0; k < 2 * ACID_SLOTS; k++) {
-        acid_slot_t *v = k < ACID_SLOTS ? &s->slot[k] : &s->layer[k - ACID_SLOTS];
-        v->nheld = 0;
-        v->pend_note = -1;
-        v->gliding = 0;
-        v->seq_inc = v->seq_step_inc = 0.0f;
-        v->rtg_gate_left = -1;
-        if (v->pet) {
-            acid_petri_notes_off(v->pet);
-        }
-    }
-}
-
-static void note_on(acid_synth_t *s, acid_slot_t *v, int note, int vel)
-{
-    if (s->drone && v->nheld > 0) {
-        if (v == &s->slot[v->idx]) {
-            s->trig |= (v->idx ? ACID_TRIG_NOTE2 : ACID_TRIG_NOTE1) |
-                       (vel > ACCENT_VEL ? (v->idx ? ACID_TRIG_ACC2 : ACID_TRIG_ACC1) : 0);
-        }
-        int old = v->held[v->nheld - 1];
-        for (int i = 0; v->pet && i < v->nheld - 1; i++) {
-            acid_petri_note_off(v->pet, v->held[i]);
-        }
-        v->pend_note = -1;
-        v->held[0] = (int8_t)note;
-        v->held_at[0] = v->now;
-        v->nheld = 1;
-        int sn = acid_voice_slot_note(s, v, note);
-        voice_note(s, v, sn, vel > ACCENT_VEL, 1);
-        if (v->type == ACID_TYPE_PETRI && v->pet) {
-            acid_petri_move(v->pet, old, note, acid_voice_note_hz(s, sn));
-        }
-        v->ctrl_left = 0;
-        return;
-    }
-    if (v->pend_note == note) {
-        // Дребезг: та же нота сразу после короткого нажатия - это продолжение той же ноты.
-        v->pend_note = -1;
-        return;
-    }
-    if (v == &s->slot[v->idx]) {
-        s->trig |= (v->idx ? ACID_TRIG_NOTE2 : ACID_TRIG_NOTE1) |
-                   (vel > ACCENT_VEL ? (v->idx ? ACID_TRIG_ACC2 : ACID_TRIG_ACC1) : 0);
-    }
-    if (v->pend_note >= 0) {
-        acid_voice_note_release(s, v, v->pend_note); // короткая нота закончилась, новая не слайдит из неё
-        v->pend_note = -1;
-    }
-    acid_voice_held_remove(v, note);
-    int slide = v->nheld > 0;
-    if (v->nheld == HELD_MAX) {
-        memmove(v->held, v->held + 1, HELD_MAX - 1); // вытесняем самую старую
-        memmove(v->held_at, v->held_at + 1, (HELD_MAX - 1) * sizeof v->held_at[0]);
-        v->nheld--;
-    }
-    v->held_at[v->nheld] = v->now;
-    v->held[v->nheld++] = (int8_t)note;
-    voice_note(s, v, acid_voice_slot_note(s, v, note), vel > ACCENT_VEL, slide);
-    if (v->type == ACID_TYPE_PETRI && v->pet) {
-        // Парафония: у каждой ноты свой голос, огибающая фильтра бьёт на каждой (слайда нет).
-        acid_petri_note_on(v->pet, note, acid_voice_note_hz(s, acid_voice_slot_note(s, v, note)), vel);
-        acid_vfilt_decay_trigger(&v->fenv, 1.0f);
-    }
-    v->ctrl_left = 0; // новая нота: пересчитать сразу
-}
-
-static void note_off(acid_synth_t *s, acid_slot_t *v, int note)
-{
-    for (int i = 0; i < v->nheld; i++) {
-        if (v->held[i] == note && v->now - v->held_at[i] < (uint32_t)(BOUNCE_S * s->sr)) {
-            // Слишком короткое нажатие: отпустим позже, если не придёт повтор. Отложенная - одна: прежнюю
-            // другую ноту отпускаем сразу, иначе в коротком аккорде PETRI она висела бы до конца.
-            // Время нажатия - до отпускания: оно сдвигает held_at.
-            uint32_t at = v->held_at[i] + (uint32_t)(MERGE_S * s->sr);
-            if (v->pend_note >= 0 && v->pend_note != note) {
-                acid_voice_note_release(s, v, v->pend_note);
-            }
-            v->pend_note = note;
-            v->pend_at = at;
-            return;
-        }
-    }
-    acid_voice_note_release(s, v, note);
+    acid_router_notes_off(s);
 }
 
 static void drum_on(acid_synth_t *s, int note, int vel)
@@ -915,7 +771,7 @@ static void type_switch(acid_synth_t *s, acid_slot_t *v)
     type_defaults(s, v);
     if (v->nheld > 0) {
         int top = v->held[v->nheld - 1];
-        voice_note(s, v, acid_voice_slot_note(s, v, top), v->accented, 0);
+        acid_router_voice_note(s, v, acid_voice_slot_note(s, v, top), v->accented, 0);
         for (int i = 0; v->type == ACID_TYPE_PETRI && v->pet && i < v->nheld; i++) {
             int n = v->held[i]; // весь аккорд, верхняя - последней (самый новый голос)
             acid_petri_note_on(v->pet, n, acid_voice_note_hz(s, acid_voice_slot_note(s, v, n)), 100);
@@ -1026,24 +882,13 @@ static int synth_knob_ok(int type, int slot, int v)
 }
 
 // Страница синта: энкодер 2 - тип синтеза, дальше ручки типа (запоминаются по типам).
-// Выключенный слой не считается и время его стоит: при включении он берёт стек нот и время у своего синта.
-static void layer_sync(acid_slot_t *lv, const acid_slot_t *v)
-{
-    memcpy(lv->held, v->held, sizeof lv->held);
-    memcpy(lv->held_at, v->held_at, sizeof lv->held_at);
-    lv->nheld = v->nheld;
-    lv->now = v->now;
-    lv->pend_note = v->pend_note;
-    lv->pend_at = v->pend_at;
-}
-
 // layer - страница слоя: у типа есть ещё значение ACID_LAYER_OFF.
 static void page_synth(acid_synth_t *s, acid_slot_t *sl, int slot, int v, int layer)
 {
     if (slot == TYPE_ENC) {
         if (layer && v < ACID_TYPES && v != ACID_TYPE_PETRI && !acid_voice_layer_on(sl) &&
             s->layer_route[sl->idx] != ACID_ROUTE_OWN_TRACK) {
-            layer_sync(sl, &s->slot[sl->idx]);
+            acid_router_layer_sync(sl, &s->slot[sl->idx]);
         }
         if (v < ACID_TYPES + layer && !(layer && v == ACID_TYPE_PETRI)) {
             if (v != sl->sel_type) {
@@ -1099,8 +944,6 @@ static void page_petri(acid_synth_t *s, int slot, int v)
     }
 }
 
-static void drone_retune(acid_synth_t *s);
-
 static void page_reverb(acid_synth_t *s, int slot, int v)
 {
     s->rv_raw[slot - 1] = (uint8_t)v;
@@ -1146,7 +989,7 @@ static void page_pitch(acid_synth_t *s, int slot, int v)
     } else if (slot == 3 && v < ACID_TUNINGS) {
         s->pitch_raw[2] = (uint8_t)v;
         if (s->drone) {
-            drone_retune(s);
+            acid_router_drone_retune(s);
         }
     } else if (slot == 4 || slot == 5) {
         s->pitch_raw[slot - 1] = (uint8_t)v;
@@ -1189,18 +1032,18 @@ static void apply_page(acid_synth_t *s, int page, int slot, int v)
     } else if (page == PAGE_TONAL) {
         acid_tonal_set(&s->tonal, slot, v);
         if (s->drone) {
-            drone_retune(s);
+            acid_router_drone_retune(s);
         }
         s->save = 1; // квадрат - часть композиции, переживает перезагрузку
     } else if (page == PAGE_SYNTH1 || page == PAGE_SYNTH1 + 1) {
         page_synth(s, &s->slot[page - PAGE_SYNTH1], slot, v, 0);
         if (s->drone) {
-            drone_retune(s);
+            acid_router_drone_retune(s);
         }
     } else if (page >= ACID_PAGE_LAYER1 && page < ACID_PAGE_LAYER1 + ACID_SLOTS) {
         page_synth(s, &s->layer[page - ACID_PAGE_LAYER1], slot, v, 1);
         if (s->drone) {
-            drone_retune(s);
+            acid_router_drone_retune(s);
         }
     } else if (page == ACID_PAGE_GRIDS) {
         if (acid_drummer_set(&s->drummer, slot, v)) {
@@ -1543,161 +1386,9 @@ void acid_synth_seq_locks(acid_synth_t *s, int synth, const acid_seq_lock_t *loc
     }
 }
 
-// Перестройка дрона по 9 TONAL и TRANS: на границе такта и сразу при повороте ручки.
-static void drone_retune(acid_synth_t *s)
-{
-    for (int i = 0; i < 2 * ACID_SLOTS; i++) {
-        acid_slot_t *v = i < ACID_SLOTS ? &s->slot[i] : &s->layer[i - ACID_SLOTS];
-        if (v->nheld == 0) {
-            continue;
-        }
-        int top = v->held[v->nheld - 1];
-        float target = acid_voice_note_log2(s, acid_voice_slot_note(s, v, top));
-        for (int k = 0; v->type == ACID_TYPE_PETRI && v->pet && k < v->nheld; k++) {
-            int n = v->held[k];
-            acid_petri_retune(v->pet, n, acid_voice_note_hz(s, acid_voice_slot_note(s, v, n)));
-        }
-        if (target == v->target_log2) {
-            if (s->tonal.held_mode != 1 && v->gliding) {
-                v->pitch_log2 = target;
-                v->gliding = 0;
-                v->ctrl_left = 0;
-            }
-            continue;
-        }
-        v->target_log2 = target;
-        if (s->tonal.held_mode == 1) {
-            v->gliding = 1;
-        } else {
-            v->pitch_log2 = target;
-            v->gliding = 0;
-            v->ctrl_left = 0;
-        }
-    }
-}
-
 void acid_synth_set_drone(acid_synth_t *s, int on)
 {
-    s->drone = on != 0;
-    for (int i = 0; i < 2 * ACID_SLOTS; i++) {
-        acid_slot_t *v = i < ACID_SLOTS ? &s->slot[i] : &s->layer[i - ACID_SLOTS];
-        v->pp.sustained = s->drone;
-        if (s->drone) {
-            v->pend_note = -1;
-        }
-    }
-    if (!s->drone) {
-        acid_synth_notes_off(s);
-        return;
-    }
-    drone_retune(s);
-    for (int k = 0; k < ACID_SLOTS; k++) {
-        if (s->slot[k].nheld == 0) {
-            note_on(s, &s->slot[k], ACID_DRONE_NOTE, 100);
-        }
-        if (s->layer[k].nheld == 0) {
-            int n = s->slot[k].held[s->slot[k].nheld - 1];
-            note_on(s, &s->layer[k], n, 100);
-        }
-    }
-}
-
-// Граница шага слоя: звучащие ноты синтов по режиму энкодера 6, свежая нота - сразу на новый шаг.
-static void tonal_boundary(acid_synth_t *s)
-{
-    if (s->drone) {
-        drone_retune(s);
-        return;
-    }
-    for (int i = 0; i < 2 * ACID_SLOTS; i++) {
-        acid_slot_t *v = i < ACID_SLOTS ? &s->slot[i] : &s->layer[i - ACID_SLOTS]; // слой - вслед за синтом
-        if (v->nheld == 0 || !acid_tonal_moves(&s->tonal, v->idx)) {
-            continue;
-        }
-        int young = v->now - v->held_at[v->nheld - 1] < EARLY_NOTE;
-        int mode = young ? 2 : s->tonal.held_mode;
-        if (mode == 0) {
-            continue;
-        }
-        v->target_log2 = acid_voice_note_log2(s, acid_voice_slot_note(s, v, v->held[v->nheld - 1]));
-        for (int k = 0; v->type == ACID_TYPE_PETRI && v->pet && k < v->nheld; k++) {
-            int n = v->held[k]; // у PETRI слайда нет: аккорд прыгает весь и в режиме глайда
-            acid_petri_retune(v->pet, n, acid_voice_note_hz(s, acid_voice_slot_note(s, v, n)));
-        }
-        if (mode == 1) {
-            v->gliding = 1;
-        } else {
-            v->pitch_log2 = v->target_log2; // прыжок без перезапуска огибающих
-            v->gliding = 0;
-            v->ctrl_left = 0;
-        }
-    }
-}
-
-// Нота синта/дорожки (0..3): слот и слои с учетом layer_route.
-static void synth_note(acid_synth_t *s, int synth, int on, int note, int vel)
-{
-    if (synth == 2) {
-        if (s->layer_route[0] == ACID_ROUTE_OWN_TRACK) {
-            if (on) note_on(s, &s->layer[0], note, vel);
-            else if (!s->drone) note_off(s, &s->layer[0], note);
-        }
-        return;
-    }
-    if (synth == 3) {
-        if (s->layer_route[1] == ACID_ROUTE_OWN_TRACK) {
-            if (on) note_on(s, &s->layer[1], note, vel);
-            else if (!s->drone) note_off(s, &s->layer[1], note);
-        }
-        return;
-    }
-    if (synth == 0 || synth == 1) {
-        int idx = synth;
-        int duo = (s->layer_route[0] == (idx == 0 ? ACID_ROUTE_DUO_S1 : ACID_ROUTE_DUO_S2)) ||
-                  (s->layer_route[1] == (idx == 0 ? ACID_ROUTE_DUO_S1 : ACID_ROUTE_DUO_S2));
-        if (on) {
-            if (duo) {
-                acid_slot_t *pool[3];
-                int pool_n = 0;
-                pool[pool_n++] = &s->slot[idx];
-                for (int k = 0; k < ACID_SLOTS; k++) {
-                    if (s->layer_route[k] == (idx == 0 ? ACID_ROUTE_DUO_S1 : ACID_ROUTE_DUO_S2)) {
-                        pool[pool_n++] = &s->layer[k];
-                    }
-                }
-                int chosen = -1;
-                for (int i = 0; i < pool_n; i++) {
-                    int cand = (s->duo_rr[idx] + i) % pool_n;
-                    if (pool[cand]->nheld == 0) {
-                        chosen = cand;
-                        break;
-                    }
-                }
-                if (chosen < 0) {
-                    chosen = s->duo_rr[idx] % pool_n;
-                }
-                s->duo_rr[idx] = (uint8_t)((chosen + 1) % pool_n);
-                acid_slot_t *v = pool[chosen];
-                s->duo_last_voice[idx] = (int8_t)(v == &s->slot[idx] ? 0 : (v == &s->layer[0] ? 1 : 2));
-                note_on(s, v, note, vel);
-            } else {
-                note_on(s, &s->slot[idx], note, vel);
-                for (int k = 0; k < ACID_SLOTS; k++) {
-                    if (s->layer_route[k] == (idx == 0 ? ACID_ROUTE_LAYER_S1 : ACID_ROUTE_LAYER_S2)) {
-                        note_on(s, &s->layer[k], note, vel);
-                    }
-                }
-            }
-        } else if (!s->drone) {
-            note_off(s, &s->slot[idx], note);
-            for (int k = 0; k < ACID_SLOTS; k++) {
-                if (s->layer_route[k] == (idx == 0 ? ACID_ROUTE_LAYER_S1 : ACID_ROUTE_LAYER_S2) ||
-                    s->layer_route[k] == (idx == 0 ? ACID_ROUTE_DUO_S1 : ACID_ROUTE_DUO_S2)) {
-                    note_off(s, &s->layer[k], note);
-                }
-            }
-        }
-    }
+    acid_router_set_drone(s, on);
 }
 
 // Отпускание без окна дребезга: у секвенсера коротких случайных нот нет, а удары ретриггера короче окна.
@@ -1754,7 +1445,7 @@ static void seq_notes(acid_synth_t *s, const acid_seq_ev_t *ev, int n)
             continue;
         }
         int note = ev[i].note;
-        if (!ev[i].on && (s->bsp_held[synth][note >> 5] >> (note & 31) & 1)) {
+        if (!ev[i].on && acid_router_bsp_held(s, synth, note)) {
             continue; // ту же ноту держит BSP: отпустит он
         }
         if (synth == 2 || synth == 3) {
@@ -1766,7 +1457,7 @@ static void seq_notes(acid_synth_t *s, const acid_seq_ev_t *ev, int n)
                     continue;
                 }
                 if (ev[i].on || s->drone) {
-                    synth_note(s, synth, ev[i].on, note, ev[i].vel);
+                    acid_router_note(s, synth, ev[i].on, note, ev[i].vel);
                     if (ev[i].on) {
                         seq_rtg_gate(s, lv, ev[i].rtg_ticks);
                         if (ev[i].slide_ticks > 0) {
@@ -1800,7 +1491,7 @@ static void seq_notes(acid_synth_t *s, const acid_seq_ev_t *ev, int n)
             continue;
         }
         if (ev[i].on || s->drone) {
-            synth_note(s, idx, ev[i].on, note, ev[i].vel);
+            acid_router_note(s, idx, ev[i].on, note, ev[i].vel);
             if (ev[i].on) {
                 if (duo) {
                     if (s->duo_last_voice[idx] >= 0) {
@@ -1904,24 +1595,22 @@ void acid_synth_dseq_run(acid_synth_t *s, int on)
 void acid_synth_midi(acid_synth_t *s, const acid_midi_event_t *ev)
 {
     switch (ev->type) {
-    case ACID_MIDI_NOTE_ON:
-        if (ev->ch == BASS_CH || ev->ch == SEQ2_CH || ev->ch == SEQ3_CH || ev->ch == SEQ4_CH) {
-            int synth = ev->ch == BASS_CH ? 0 : ev->ch == SEQ2_CH ? 1 : ev->ch == SEQ3_CH ? 2 : 3;
-            s->bsp_held[synth][(ev->d1 >> 5) & 3] |= 1u << (ev->d1 & 31);
-            synth_note(s, synth, 1, ev->d1, ev->d2);
+    case ACID_MIDI_NOTE_ON: {
+        int synth = acid_router_midi_channel(ev->ch);
+        if (synth >= 0) {
+            acid_router_midi_on(s, synth, ev->d1, ev->d2);
         } else if (ev->ch == DRUM_CH) {
             drum_on(s, ev->d1, ev->d2);
         }
         break;
-    case ACID_MIDI_NOTE_OFF:
-        if (ev->ch == BASS_CH || ev->ch == SEQ2_CH || ev->ch == SEQ3_CH || ev->ch == SEQ4_CH) {
-            int synth = ev->ch == BASS_CH ? 0 : ev->ch == SEQ2_CH ? 1 : ev->ch == SEQ3_CH ? 2 : 3;
-            s->bsp_held[synth][(ev->d1 >> 5) & 3] &= ~(1u << (ev->d1 & 31));
-            if (!s->seq || s->seq->t[synth].sounding != ev->d1) { // ту же ноту держит секвенсер: отпустит он
-                synth_note(s, synth, 0, ev->d1, 0);
-            }
+    }
+    case ACID_MIDI_NOTE_OFF: {
+        int synth = acid_router_midi_channel(ev->ch);
+        if (synth >= 0) {
+            acid_router_midi_off(s, synth, ev->d1);
         }
         break;
+    }
 
     case ACID_MIDI_CC:
         control_change(s, ev->d1, ev->d2);
@@ -1937,7 +1626,7 @@ void acid_synth_midi(acid_synth_t *s, const acid_midi_event_t *ev)
             acid_stutter_set_spb(&s->stutter, acid_clock_spb(&s->clock));
         }
         if (acid_tonal_tick(&s->tonal)) {
-            tonal_boundary(s);
+            acid_router_tonal_boundary(s);
         }
         int beat_step = -1;
         if (acid_beat_tick(&s->beat)) {
@@ -1989,7 +1678,7 @@ void acid_synth_midi(acid_synth_t *s, const acid_midi_event_t *ev)
     case ACID_MIDI_START:
         acid_tonal_start(&s->tonal);
         if (s->drone) {
-            drone_retune(s);
+            acid_router_drone_retune(s);
         }
         acid_beat_start(&s->beat);
         acid_drummer_reset(&s->drummer);
@@ -2382,7 +2071,7 @@ int acid_synth_import(acid_synth_t *s, const void *buf, size_t len)
         s->layer_route[1] = ACID_ROUTE_LAYER_S2;
     }
     if (s->drone) {
-        drone_retune(s);
+        acid_router_drone_retune(s);
     }
     update_auto_eco(s);
     snap_mix_smooth(s);
