@@ -3,6 +3,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "acid_engine.h"
 #include "acid_mod.h"
 #include "acid_vfilt.h"
 #include "acid_voice.h"
@@ -63,7 +64,7 @@ void acid_router_voice_note(acid_synth_t *s, acid_voice_t *v, int note, int acce
     v->fenv_amount = env;
 }
 
-static void note_on(acid_synth_t *s, acid_voice_t *v, int note, int vel)
+static void note_on_ex(acid_synth_t *s, acid_voice_t *v, int note, int vel, uint8_t src)
 {
     if (s->drone && v->nheld > 0) {
         note_trig(s, v, vel);
@@ -73,7 +74,9 @@ static void note_on(acid_synth_t *s, acid_voice_t *v, int note, int vel)
         }
         v->pend_note = -1;
         v->held[0] = (int8_t)note;
+        v->held_src[0] = src;
         v->held_at[0] = v->now;
+        v->press_at = v->now;
         v->nheld = 1;
         int sn = acid_voice_slot_note(s, v, note);
         acid_router_voice_note(s, v, sn, vel > ACCENT_VEL, 1);
@@ -97,11 +100,14 @@ static void note_on(acid_synth_t *s, acid_voice_t *v, int note, int vel)
     int slide = v->nheld > 0;
     if (v->nheld == HELD_MAX) {
         memmove(v->held, v->held + 1, HELD_MAX - 1); // вытесняем самую старую
+        memmove(v->held_src, v->held_src + 1, HELD_MAX - 1);
         memmove(v->held_at, v->held_at + 1, (HELD_MAX - 1) * sizeof v->held_at[0]);
         v->nheld--;
     }
     v->held_at[v->nheld] = v->now;
+    v->held_src[v->nheld] = src;
     v->held[v->nheld++] = (int8_t)note;
+    v->press_at = v->now;
     acid_router_voice_note(s, v, acid_voice_slot_note(s, v, note), vel > ACCENT_VEL, slide);
     if (v->type == ACID_TYPE_PETRI && v->pet) {
         // Парафония: у каждой ноты свой голос, огибающая фильтра бьёт на каждой (слайда нет).
@@ -109,6 +115,11 @@ static void note_on(acid_synth_t *s, acid_voice_t *v, int note, int vel)
         acid_vfilt_decay_trigger(&v->fenv, 1.0f);
     }
     v->ctrl_left = 0; // новая нота: пересчитать сразу
+}
+
+static void note_on(acid_synth_t *s, acid_voice_t *v, int note, int vel)
+{
+    note_on_ex(s, v, note, vel, 0xFF);
 }
 
 static void note_off(acid_synth_t *s, acid_voice_t *v, int note)
@@ -130,11 +141,194 @@ static void note_off(acid_synth_t *s, acid_voice_t *v, int note)
     acid_voice_note_release(s, v, note);
 }
 
-// Нота дорожки synth (0..3): своих дорожек достойны только голоса в OWN; заметка уходит им и ведомым.
-void acid_router_note(acid_synth_t *s, int synth, int on, int note, int vel)
+// Аккорды из одной ноты по ладу страницы 9: 0 выкл, 1 квинта, 2 трезвучие, 3 септаккорд.
+int acid_router_chord_notes(const acid_synth_t *s, int base, int *out)
+{
+    int v = s->chord;
+    if (v == 0) {
+        out[0] = base;
+        return 1;
+    }
+    int st = v <= 42 ? 1 : v <= 85 ? 2 : 3;
+    int scale = s->tonal.scale;
+    if (scale <= 0 || scale >= ACID_TONAL_SCALES) {
+        out[0] = base;
+        if (st == 1) {
+            out[1] = base + 7;
+            return 2;
+        }
+        out[1] = base + 4;
+        out[2] = base + 7;
+        if (st == 2) {
+            return 3;
+        }
+        out[3] = base + 10;
+        return 4;
+    }
+    static const int8_t FIFTH[2] = {0, 4};
+    static const int8_t TRIAD[3] = {0, 2, 4};
+    static const int8_t SEVENTH[4] = {0, 2, 4, 6};
+    const int8_t *off = st == 1 ? FIFTH : st == 2 ? TRIAD : SEVENTH;
+    int n = st == 1 ? 2 : st == 2 ? 3 : 4;
+    int deg = 0;
+    acid_tonal_scale_floor(scale, s->tonal.tonic, base, &deg);
+    for (int i = 0; i < n; i++) {
+        out[i] = acid_tonal_scale_note(scale, s->tonal.tonic, deg + off[i]);
+    }
+    return n;
+}
+
+static int has_poly_followers(const acid_synth_t *s, int leader)
+{
+    for (int k = 0; k < ACID_VOICES; k++) {
+        if (k != leader && s->route[k].mode == ACID_ROUTE_POLY && s->route[k].target == leader) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int acid_router_poly_active(const acid_synth_t *s, int synth)
+{
+    return synth >= 0 && synth < ACID_VOICES && s->route[synth].mode == ACID_ROUTE_OWN &&
+           has_poly_followers(s, synth);
+}
+
+static int poly_pool(const acid_synth_t *s, int leader, int pool[ACID_VOICES])
+{
+    int n = 0;
+    for (int k = 0; k < ACID_VOICES; k++) {
+        int in = k == leader || (s->route[k].mode == ACID_ROUTE_POLY && s->route[k].target == leader);
+        if (!in || s->voice[k].sel_type == ACID_TYPE_OFF) {
+            continue;
+        }
+        pool[n++] = k;
+    }
+    return n;
+}
+
+static float steal_level(const acid_voice_t *v)
+{
+    float l = v->amp.value;
+    if (v->wvf.amp.value > l) {
+        l = v->wvf.amp.value;
+    }
+    if (v->pp.level > l) {
+        l = v->pp.level;
+    }
+    if (v->pet) {
+        for (int i = 0; i < ACID_PETRI_VOICES; i++) {
+            if (v->pet->v[i].on && v->pet->v[i].env > l) {
+                l = v->pet->v[i].env;
+            }
+        }
+    }
+    return l;
+}
+
+// Выделение голоса POLY-группы: спящий/тихий свободный, иначе самый старый удерживаемый.
+static int pick_poly_voice(const acid_synth_t *s, const int pool[ACID_VOICES], int n)
+{
+    int best = -1;
+    float best_lvl = 0.0f;
+    uint32_t best_at = 0;
+    for (int i = 0; i < n; i++) {
+        const acid_voice_t *v = &s->voice[pool[i]];
+        if (v->nheld != 0 || v->pend_note >= 0) {
+            continue;
+        }
+        float lvl = steal_level(v);
+        if (best < 0 || lvl < best_lvl - 1e-6f || (fabsf(lvl - best_lvl) <= 1e-6f && v->release_at < best_at)) {
+            best = pool[i];
+            best_lvl = lvl;
+            best_at = v->release_at;
+        }
+    }
+    if (best >= 0) {
+        return best;
+    }
+    uint32_t oldest = 0;
+    for (int i = 0; i < n; i++) {
+        const acid_voice_t *v = &s->voice[pool[i]];
+        uint32_t at = v->nheld > 0 ? v->held_at[0] : v->press_at;
+        if (best < 0 || at < oldest) {
+            best = pool[i];
+            oldest = at;
+        }
+    }
+    return best;
+}
+
+static void poly_steal_clear(acid_voice_t *v)
+{
+    if (v->pet) {
+        for (int i = 0; i < v->nheld; i++) {
+            acid_petri_note_off(v->pet, v->held[i]);
+        }
+        acid_petri_notes_off(v->pet);
+    }
+    v->nheld = 0;
+    v->pend_note = -1;
+    v->gliding = 0;
+    v->gphase = 0.0f;
+    v->seq_inc = v->seq_step_inc = 0.0f;
+    v->rtg_gate_left = -1;
+}
+
+static int poly_note_on(acid_synth_t *s, int leader, int note, int vel, uint8_t src)
+{
+    int pool[ACID_VOICES];
+    int n = poly_pool(s, leader, pool);
+    if (n <= 0) {
+        return -1;
+    }
+    int k = pick_poly_voice(s, pool, n);
+    if (k < 0) {
+        return -1;
+    }
+    acid_voice_t *v = &s->voice[k];
+    if (v->nheld > 0 || v->pend_note >= 0) {
+        poly_steal_clear(v);
+    }
+    note_on_ex(s, v, note, vel, src);
+    return k;
+}
+
+// Отпускание ноты источника: у аккорда/поли-группы это все голоса с held_src == src.
+static int release_source_voice(acid_synth_t *s, acid_voice_t *v, int src, int exact)
+{
+    int notes[HELD_MAX];
+    int n = 0;
+    for (int i = 0; i < v->nheld; i++) {
+        int hit = v->held_src[i] == 0xFF ? v->held[i] == src : v->held_src[i] == src;
+        if (!hit) {
+            continue;
+        }
+        int dup = 0;
+        for (int j = 0; j < n; j++) {
+            dup |= notes[j] == v->held[i];
+        }
+        if (!dup) {
+            notes[n++] = v->held[i];
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        if (exact) {
+            if (v->pend_note == notes[i]) {
+                v->pend_note = -1;
+            }
+            acid_voice_note_release(s, v, notes[i]);
+        } else {
+            note_off(s, v, notes[i]);
+        }
+    }
+    return n;
+}
+
+int acid_router_note_mask_ex(acid_synth_t *s, int synth, int on, int note, int vel, int exact)
 {
     if (synth < 0 || synth >= ACID_VOICES || s->route[synth].mode != ACID_ROUTE_OWN) {
-        return;
+        return 0;
     }
     int idx = synth;
     int duo = 0;
@@ -143,6 +337,7 @@ void acid_router_note(acid_synth_t *s, int synth, int on, int note, int vel)
             duo = 1;
         }
     }
+    int mask = 0;
     if (on) {
         if (duo) {
             acid_voice_t *pool[ACID_VOICES];
@@ -168,26 +363,68 @@ void acid_router_note(acid_synth_t *s, int synth, int on, int note, int vel)
             acid_voice_t *v = pool[chosen];
             s->duo_last_voice[idx] = (int8_t)voice_of(s, v);
             note_on(s, v, note, vel);
+            mask = 1 << (int)(v - s->voice);
         } else {
-            note_on(s, &s->voice[idx], note, vel);
-            for (int k = 0; k < ACID_VOICES; k++) {
-                if (k == idx || s->route[k].target != idx) {
-                    continue;
+            int notes[4];
+            int nc = acid_router_chord_notes(s, note, notes);
+            if (has_poly_followers(s, idx)) {
+                for (int i = 0; i < nc; i++) {
+                    int k = poly_note_on(s, idx, notes[i], vel, (uint8_t)note);
+                    if (k >= 0) {
+                        mask |= 1 << k;
+                    }
                 }
-                int m = s->route[k].mode;
-                if (m == ACID_ROUTE_LAYER || m == ACID_ROUTE_POLY) {
-                    note_on(s, &s->voice[k], note, vel); // POLY пока как унисон, до 4a
+                for (int k = 0; k < ACID_VOICES; k++) {
+                    if (k != idx && s->route[k].mode == ACID_ROUTE_LAYER && s->route[k].target == idx) {
+                        note_on(s, &s->voice[k], note, vel);
+                        mask |= 1 << k;
+                    }
+                }
+            } else {
+                const acid_engine_ops_t *ops = acid_engine_get(s->voice[idx].type);
+                int poly_eng = ops && ops->is_poly;
+                if (nc > 1 && poly_eng) {
+                    for (int i = 0; i < nc; i++) {
+                        note_on_ex(s, &s->voice[idx], notes[i], vel, (uint8_t)note);
+                    }
+                    mask |= 1 << idx;
+                } else {
+                    note_on_ex(s, &s->voice[idx], note, vel, 0xFF);
+                    mask |= 1 << idx;
+                }
+                for (int k = 0; k < ACID_VOICES; k++) {
+                    if (k != idx && s->route[k].mode == ACID_ROUTE_LAYER && s->route[k].target == idx) {
+                        note_on(s, &s->voice[k], note, vel);
+                        mask |= 1 << k;
+                    }
                 }
             }
         }
+        s->last_note_mask = (uint8_t)mask;
     } else if (!s->drone) {
-        note_off(s, &s->voice[idx], note);
+        if (release_source_voice(s, &s->voice[idx], note, exact)) {
+            mask |= 1 << idx;
+        }
         for (int k = 0; k < ACID_VOICES; k++) {
             if (k != idx && s->route[k].mode != ACID_ROUTE_OWN && s->route[k].target == idx) {
-                note_off(s, &s->voice[k], note);
+                if (release_source_voice(s, &s->voice[k], note, exact)) {
+                    mask |= 1 << k;
+                }
             }
         }
     }
+    return mask;
+}
+
+int acid_router_note_mask(acid_synth_t *s, int synth, int on, int note, int vel)
+{
+    return acid_router_note_mask_ex(s, synth, on, note, vel, 0);
+}
+
+// Нота дорожки synth (0..3): своих дорожек достойны только голоса в OWN; заметка уходит им и ведомым.
+void acid_router_note(acid_synth_t *s, int synth, int on, int note, int vel)
+{
+    (void)acid_router_note_mask_ex(s, synth, on, note, vel, 0);
 }
 
 int acid_router_midi_channel(int ch)
@@ -221,6 +458,7 @@ int acid_router_bsp_held(const acid_synth_t *s, int synth, int note)
 void acid_router_layer_sync(acid_voice_t *lv, const acid_voice_t *v)
 {
     memcpy(lv->held, v->held, sizeof lv->held);
+    memcpy(lv->held_src, v->held_src, sizeof lv->held_src);
     memcpy(lv->held_at, v->held_at, sizeof lv->held_at);
     lv->nheld = v->nheld;
     lv->now = v->now;
@@ -290,6 +528,7 @@ void acid_router_set_route(acid_synth_t *s, int voice, int mode, int target)
         }
     }
     s->save = 1;
+    acid_synth_poly_sync_all(s);
     acid_sched_auto_eco(s);
 }
 

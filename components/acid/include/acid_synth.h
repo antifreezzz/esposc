@@ -142,7 +142,9 @@ typedef struct {
     int transpose;     // полутоны
     // Live: ноты от MIDI.
     int8_t held[8];    // удерживаемые ноты, последняя сверху
+    uint8_t held_src[8]; // исходная нота аккорда/поли-группы (0xFF - прямая нота)
     uint32_t held_at[8]; // когда нажата (now)
+    uint32_t press_at, release_at; // для voice stealing в POLY: последнее нажатие и отпускание
     int nheld;
     uint32_t now;      // сэмплов с init
     int pend_note;     // короткая нота с отложенным отпусканием (дребезг пэда), -1 если нет
@@ -261,6 +263,8 @@ typedef struct acid_synth {
     uint16_t lock_mask[ACID_SEQ_SYNTHS];
 
     uint8_t rv_both_layers; // снимок на фазе событий: оба слоя V3/V4 активны (для rv_duck в миксе)
+    uint8_t chord;     // BUS 13: 0 выкл, 1..42 квинта, 43..85 трезвучие, 86..127 септаккорд
+    uint8_t last_note_mask; // маска голосов последней ноты (для POLY/аккордов в секвенсере)
     int save;          // ручка или тип поменялись: память ручек пора записать
 } acid_synth_t;
 
@@ -277,6 +281,9 @@ typedef struct acid_synth {
 
 // Умолчания всех ручек, тишина до первой ноты.
 void acid_synth_init(acid_synth_t *s, float sr);
+// Синхронизация POLY-группы: параметры/тип/ручки лидера копируются ведомым (без повторного пересчёта).
+void acid_synth_poly_sync(acid_synth_t *s, int leader);
+void acid_synth_poly_sync_all(acid_synth_t *s);
 // Режим дрона: 1 - запустить бесконечное звучание обоих синтов (и слоёв) под управлением 9 TONAL, 0 - отпустить.
 void acid_synth_set_drone(acid_synth_t *s, int on);
 // Номер страницы на экране BSP -> страница внутри и обратно; не страница - -1.

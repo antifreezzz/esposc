@@ -10,6 +10,13 @@ void acid_router_voice_note(acid_synth_t *s, acid_voice_t *v, int note, int acce
 
 // Нота дорожки synth (0..3): если голос в OWN, раздаётся ему и ведомым LAYER/DUO/POLY целевого голоса.
 void acid_router_note(acid_synth_t *s, int synth, int on, int note, int vel);
+// То же с маской затронутых голосов (для артикуляции секвенсера) и exact отпусканием без окна дребезга.
+int acid_router_note_mask_ex(acid_synth_t *s, int synth, int on, int note, int vel, int exact);
+int acid_router_note_mask(acid_synth_t *s, int synth, int on, int note, int vel);
+// Аккорды CHORD (страница BUS 13) по ладу TONAL: notes[0..3], возвращает число нот.
+int acid_router_chord_notes(const acid_synth_t *s, int base, int *out);
+// У лидера synth есть POLY-ведомые.
+int acid_router_poly_active(const acid_synth_t *s, int synth);
 
 // Канал MIDI -> синт/дорожка 0..3 (каналы 5..8), -1 - не нота синта.
 int acid_router_midi_channel(int ch);

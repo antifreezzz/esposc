@@ -210,3 +210,26 @@ int acid_tonal_degree_note(const acid_tonal_t *t, int base, int degree)
 {
     return acid_tonal_scale_note(t->scale, base, degree);
 }
+
+int acid_tonal_scale_floor(int scale, int tonic, int note, int *degree)
+{
+    scale = scale < 0 || scale >= ACID_TONAL_SCALES ? 0 : scale;
+    if (scale == 0) {
+        if (degree) {
+            *degree = note - tonic;
+        }
+        return note;
+    }
+    int n = SCALE_N[scale];
+    int rel = note - tonic;
+    int oct = floor_div(rel, 12);
+    int pc = rel - oct * 12;
+    int deg = 0;
+    while (deg + 1 < n && SCALES[scale][deg + 1] <= pc) {
+        deg++;
+    }
+    if (degree) {
+        *degree = oct * n + deg;
+    }
+    return tonic + oct * 12 + SCALES[scale][deg];
+}

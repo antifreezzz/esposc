@@ -104,6 +104,7 @@ static void update_auto_eco(acid_synth_t *s)
 }
 
 static void type_defaults(acid_synth_t *s, acid_voice_t *v);
+static int type_request(acid_synth_t *s, acid_voice_t *v, int t);
 
 static inline float smooth_step(float cur, float target, float coef)
 {
@@ -218,6 +219,8 @@ static void slot_init(acid_voice_t *v, float sr, int type)
     v->gain_coef = 1.0f - expf(-1.0f / (MIX_SMOOTH_S * sr));
     v->transpose = 0;
     v->nheld = 0;
+    memset(v->held_src, 0xFF, sizeof v->held_src);
+    v->press_at = v->release_at = 0;
     v->now = 0;
     v->pend_note = -1;
 }
@@ -299,6 +302,8 @@ void acid_synth_init(acid_synth_t *s, float sr)
     s->petri_depth[1] = 0.7f;
     s->petri_depth[2] = 0.6f;
     s->rv_both_layers = 0;
+    s->chord = 0;
+    s->last_note_mask = 0;
     s->save = 0;
     acid_kick_init(&s->kick, sr);
     acid_hat_init(&s->hat, sr);
@@ -625,6 +630,8 @@ static void page_bus(acid_synth_t *s, int slot, int v)
                 b->delay_s = b->delay_send;
             }
         }
+    } else if (slot == 13) {
+        s->chord = (uint8_t)v; // CHORD на странице BUS: состояние читает роутер
     }
 }
 
@@ -853,7 +860,7 @@ static void knob_apply(acid_synth_t *s, acid_voice_t *v, int slot, int val)
 }
 
 // Умолчания звучащего типа и поверх них запомненные ручки этого типа.
-static void type_defaults(acid_synth_t *s, acid_voice_t *v)
+static void type_defaults_plain(acid_synth_t *s, acid_voice_t *v)
 {
     slot_set_glide(v, s->sr, GLIDE_S);
     v->transpose = 0;
@@ -905,6 +912,17 @@ static void type_defaults(acid_synth_t *s, acid_voice_t *v)
         p->lpg_colour = 0.5f;
         p->timbre_env = p->morph_env = p->fm_env = 0.0f;
         v->p_accent = PLAITS_ACCENT;
+    }
+}
+
+
+// Умолчания звучащего типа и поверх них запомненные ручки этого типа.
+static void type_defaults(acid_synth_t *s, acid_voice_t *v)
+{
+    type_defaults_plain(s, v);
+    if (v->type == ACID_TYPE_OFF) {
+        update_auto_eco(s);
+        return;
     }
     for (int i = TYPE_ENC + 1; i < ACID_KNOBS; i++) {
         if (v->knob[v->type][i] != KNOB_NONE) {
@@ -959,14 +977,194 @@ static void type_switch(acid_synth_t *s, acid_voice_t *v)
     update_auto_eco(s);
 }
 
+// Параметры готового голоса лидера: копия ведомому без повторного пересчёта коэффициентов.
+static void poly_copy_params(const acid_synth_t *s, const acid_voice_t *src, acid_voice_t *dst)
+{
+    (void)s;
+    dst->transpose = src->transpose;
+    dst->glide_s = src->glide_s;
+    dst->glide_coef = src->glide_coef;
+    dst->ginv = src->ginv;
+    dst->gstep = src->gstep;
+    dst->gstep_inc = src->gstep_inc;
+    dst->gramp = src->gramp;
+    dst->gart = src->gart;
+    dst->ggate = src->ggate;
+    dst->cut_base = src->cut_base;
+    dst->env_hz = src->env_hz;
+    dst->decay_s = src->decay_s;
+    dst->accent_amt = src->accent_amt;
+    dst->res = src->res;
+    dst->wave = src->wave;
+    dst->g = src->g;
+    dst->lc = src->lc; // готовые коэффициенты ladder: без пересчёта у ведомого
+    dst->fenv.coef = src->fenv.coef;
+    dst->p_accent = src->p_accent;
+    dst->pp.model = src->pp.model;
+    dst->pp.sustained = src->pp.sustained;
+    dst->pp.harmonics = src->pp.harmonics;
+    dst->pp.timbre = src->pp.timbre;
+    dst->pp.morph = src->pp.morph;
+    dst->pp.decay = src->pp.decay;
+    dst->pp.lpg_colour = src->pp.lpg_colour;
+    dst->pp.fm_env = src->pp.fm_env;
+    dst->pp.timbre_env = src->pp.timbre_env;
+    dst->pp.morph_env = src->pp.morph_env;
+    if (dst->type == ACID_TYPE_DRAW) {
+        dst->wvf.decay.coef = src->wvf.decay.coef;
+        dst->wvf.amp.att = src->wvf.amp.att;
+        dst->wvf.amp.rel = src->wvf.amp.rel;
+        if (src->wvf.mode != dst->wvf.mode) {
+            dst->wvf.mode = src->wvf.mode;
+        }
+    }
+    if (dst->pet && src->pet) {
+        dst->pet_env = src->pet_env;
+        dst->pet_cut_oct = src->pet_cut_oct;
+        acid_petri_set_env(dst->pet, src->pet->attack_s, src->pet->release_s);
+        memcpy(dst->pet_mod, src->pet_mod, sizeof dst->pet_mod);
+    }
+    dst->drv.drive = src->drv.drive;
+    dst->drv.tone = src->drv.tone;
+    dst->drv.howl = src->drv.howl;
+    dst->drv.pre = src->drv.pre;
+    dst->drv.post = src->drv.post;
+    dst->drv.makeup = src->drv.makeup;
+    dst->drv.harm = src->drv.harm;
+    dst->drv.howl_g = src->drv.howl_g;
+    dst->drv.pre_s = src->drv.pre_s;
+    dst->drv.post_s = src->drv.post_s;
+    dst->drv.makeup_s = src->drv.makeup_s;
+    dst->drv.howl_s = src->drv.howl_s;
+    memcpy(dst->knob, src->knob, sizeof dst->knob);
+    dst->ctrl_left = 0;
+}
+
+// Ведомый POLY-группы: тот же тип и ручки, производные коэффициенты берутся у лидера.
+static void poly_sync_one(acid_synth_t *s, int leader)
+{
+    const acid_voice_t *L = &s->voice[leader];
+    if (s->route[leader].mode != ACID_ROUTE_OWN) {
+        return;
+    }
+    for (int k = 0; k < ACID_VOICES; k++) {
+        if (k == leader || s->route[k].mode != ACID_ROUTE_POLY || s->route[k].target != leader) {
+            continue;
+        }
+        acid_voice_t *f = &s->voice[k];
+        if (f->sel_type != L->sel_type || f->next_type != L->next_type) {
+            if (L->sel_type == ACID_TYPE_PETRI) {
+                if (!type_request(s, f, ACID_TYPE_PETRI) && f->sel_type != ACID_TYPE_OFF) {
+                    type_request(s, f, ACID_TYPE_OFF); // лимит PETRI <= 2: лишний ведомый выключен
+                }
+            } else {
+                type_request(s, f, L->sel_type);
+            }
+        }
+        memcpy(f->knob, L->knob, sizeof f->knob);
+        if (f->type == L->type) {
+            poly_copy_params(s, L, f);
+        }
+    }
+}
+
+void acid_synth_poly_sync(acid_synth_t *s, int leader)
+{
+    if (leader >= 0 && leader < ACID_VOICES) {
+        poly_sync_one(s, leader);
+    }
+}
+
+void acid_synth_poly_sync_all(acid_synth_t *s)
+{
+    for (int l = 0; l < ACID_VOICES; l++) {
+        if (s->route[l].mode == ACID_ROUTE_OWN) {
+            poly_sync_one(s, l);
+        }
+    }
+}
+
+static int poly_leader_of(const acid_synth_t *s, int k)
+{
+    if (k < 0 || k >= ACID_VOICES || s->route[k].mode != ACID_ROUTE_POLY) {
+        return -1;
+    }
+    int l = s->route[k].target;
+    return l >= 0 && l < ACID_VOICES && l != k && s->route[l].mode == ACID_ROUTE_OWN ? l : -1;
+}
+
+// Смена типа ведомого POLY-группы: базовое состояние движка и копия параметров лидера.
+static void poly_type_switch(acid_synth_t *s, acid_voice_t *v, int leader)
+{
+    v->switch_pending = 0;
+    int next = v->next_type;
+    if (next == ACID_TYPE_PETRI && !v->pet) {
+        if (petri_other_count(s, v) >= ACID_PETRI_ACTIVE) {
+            next = 0;
+        } else {
+            v->pet = petri_acquire(s);
+            if (!v->pet) {
+                next = 0;
+            } else {
+                acid_petri_kill(v->pet);
+                acid_petri_set_rate(v->pet, acid_voice_slot_sr(s, v));
+            }
+        }
+        if (next != ACID_TYPE_PETRI) {
+            v->sel_type = v->next_type = next;
+        }
+    }
+    v->type = next;
+    s->save = 1;
+    if (v->pet) {
+        acid_petri_kill(v->pet);
+    }
+    if (v->pet && v->type != ACID_TYPE_PETRI && v->sel_type != ACID_TYPE_PETRI && v->next_type != ACID_TYPE_PETRI) {
+        v->pet = NULL;
+    }
+    type_defaults_plain(s, v);
+    const acid_voice_t *L = &s->voice[leader];
+    memcpy(v->knob, L->knob, sizeof v->knob);
+    if (v->type == L->type) {
+        poly_copy_params(s, L, v);
+    } else if (v->type != ACID_TYPE_OFF) {
+        for (int i = TYPE_ENC + 1; i < ACID_KNOBS; i++) {
+            if (v->knob[v->type][i] != KNOB_NONE) {
+                knob_apply(s, v, i, v->knob[v->type][i]);
+            }
+        }
+    }
+    if (v->nheld > 0) {
+        int top = v->held[v->nheld - 1];
+        acid_router_voice_note(s, v, acid_voice_slot_note(s, v, top), v->accented, 0);
+        for (int i = 0; v->type == ACID_TYPE_PETRI && v->pet && i < v->nheld; i++) {
+            int n = v->held[i];
+            acid_petri_note_on(v->pet, n, acid_voice_note_hz(s, acid_voice_slot_note(s, v, n)), 100);
+        }
+        v->ctrl_left = 0;
+    }
+    v->ppos = ACID_PLAITS_BLOCK;
+    v->fade = -FADE_N;
+    update_auto_eco(s);
+}
+
 void acid_synth_flush_switches(acid_synth_t *s)
 {
+    // Два прохода: сначала обычные голоса и лидеры, затем ведомые POLY-групп (лидер уже переключён).
     for (int k = 0; k < ACID_VOICES; k++) {
-        if (s->voice[k].switch_pending) {
+        if (s->voice[k].switch_pending && poly_leader_of(s, k) < 0) {
             s->voice[k].switch_pending = 0;
             type_switch(s, &s->voice[k]);
         }
     }
+    for (int k = 0; k < ACID_VOICES; k++) {
+        int leader = poly_leader_of(s, k);
+        if (s->voice[k].switch_pending && leader >= 0) {
+            s->voice[k].switch_pending = 0;
+            poly_type_switch(s, &s->voice[k], leader);
+        }
+    }
+    acid_synth_poly_sync_all(s);
     // Единый Auto-Eco в фазе событий: ядро 0 спит, частота голосов выбирается до рендера кусков.
     acid_sched_auto_eco(s);
     s->rv_both_layers = (uint8_t)(acid_voice_layer_on(&s->voice[ACID_SLOTS]) &&
@@ -1072,6 +1270,14 @@ static int synth_knob_ok(int type, int slot, int v)
 static void page_synth(acid_synth_t *s, acid_voice_t *sl, int slot, int v)
 {
     int vidx = (int)(sl - s->voice);
+    // Ведомый POLY-группы: страницы SOUND только для чтения, правка уходит лидеру.
+    if (vidx >= 0 && vidx < ACID_VOICES && s->route[vidx].mode == ACID_ROUTE_POLY) {
+        int ld = s->route[vidx].target;
+        if (ld >= 0 && ld < ACID_VOICES && ld != vidx && s->route[ld].mode == ACID_ROUTE_OWN) {
+            vidx = ld;
+            sl = &s->voice[ld];
+        }
+    }
     int page = voice_page_of(vidx);
     if (slot == TYPE_ENC) {
         if (v <= ACID_TYPE_OFF) {
@@ -1106,6 +1312,7 @@ static void page_synth(acid_synth_t *s, acid_voice_t *sl, int slot, int v)
             update_auto_eco(s);
         }
     }
+    acid_synth_poly_sync(s, vidx);
 }
 
 // Списки страниц 0-2 и 8: значение вне списка ручку не меняет.
@@ -1339,6 +1546,7 @@ static void user_knob(acid_synth_t *s, int page, int slot, int v)
     if (synth >= 0 && synth < ACID_SEQ_SYNTHS && (s->lock_mask[synth] & (1u << slot))) {
         if (s->lock_base[synth][slot] != v) s->save = 1;
         s->lock_base[synth][slot] = (uint8_t)v;
+        acid_synth_poly_sync_all(s);
         return;
     }
     if (page < ACID_PAGES && s->mod_base[page][slot] != KNOB_NONE) {
@@ -1351,6 +1559,7 @@ static void user_knob(acid_synth_t *s, int page, int slot, int v)
             s->save = 1;
         }
         sync_bus_raw(s, page, slot, v);
+        acid_synth_poly_sync_all(s);
         return;
     }
     int was = acid_synth_knob(s, page, slot);
@@ -1360,6 +1569,7 @@ static void user_knob(acid_synth_t *s, int page, int slot, int v)
         s->save = 1;
         update_auto_eco(s);
     }
+    acid_synth_poly_sync_all(s);
 }
 
 static void control_change(acid_synth_t *s, int num, int v)
@@ -1531,6 +1741,7 @@ int acid_synth_mod_apply(acid_synth_t *s, int page, int enc, int eff)
         return 0;
     }
     apply_page(s, page, enc, eff);
+    acid_synth_poly_sync_all(s);
     return 1;
 }
 
@@ -1543,6 +1754,7 @@ void acid_synth_mod_release(acid_synth_t *s, int page, int enc)
     s->mod_base[page][enc] = KNOB_NONE;
     s->mod_mask[page] &= (uint16_t)~(1u << enc);
     apply_page(s, page, enc, base);
+    acid_synth_poly_sync_all(s);
     int idx = synth_page_idx(page);
     if (idx >= 0 && (s->mod_unset[idx] & (1u << enc))) {
         s->mod_unset[idx] &= (uint16_t)~(1u << enc);
@@ -1636,6 +1848,7 @@ void acid_synth_seq_locks(acid_synth_t *s, int synth, const acid_seq_lock_t *loc
     if (knob_changed) {
         sl->ctrl_left = 0;
     }
+    acid_synth_poly_sync(s, synth);
 }
 
 void acid_synth_set_drone(acid_synth_t *s, int on)
@@ -1750,6 +1963,15 @@ static void seq_slide_apply(acid_synth_t *s, acid_voice_t *v, void *p)
     seq_slide_to(s, v, c->slide_note, c->slide_ticks);
 }
 
+static void seq_apply_mask(acid_synth_t *s, int mask, void (*fn)(acid_synth_t *, acid_voice_t *, void *), void *ctx)
+{
+    for (int k = 0; k < ACID_VOICES; k++) {
+        if (mask & (1 << k)) {
+            fn(s, &s->voice[k], ctx);
+        }
+    }
+}
+
 static void seq_notes(acid_synth_t *s, const acid_seq_ev_t *ev, int n)
 {
     for (int i = 0; i < n; i++) {
@@ -1765,6 +1987,7 @@ static void seq_notes(acid_synth_t *s, const acid_seq_ev_t *ev, int n)
             continue; // не OWN: своя дорожка молчит, ноты приходят от лидера
         }
         int duo = seq_duo_active(s, synth);
+        int poly = acid_router_poly_active(s, synth) || s->chord != 0;
         seq_note_ctx_t ctx = {.rtg_ticks = ev[i].rtg_ticks, .slide_note = ev[i].slide_note,
                               .slide_ticks = ev[i].slide_ticks, .off_note = note, .is_off = 0};
         if (ev[i].on == 2) {
@@ -1773,24 +1996,45 @@ static void seq_notes(acid_synth_t *s, const acid_seq_ev_t *ev, int n)
                 if (v) {
                     seq_slide_to(s, v, ev[i].slide_note, ev[i].slide_ticks);
                 }
+            } else if (poly) {
+                int mask = s->last_note_mask;
+                for (int k = 0; k < ACID_VOICES; k++) {
+                    if (mask & (1 << k)) {
+                        seq_slide_to(s, &s->voice[k], ev[i].slide_note, ev[i].slide_ticks);
+                    }
+                }
             } else {
                 seq_each_follower(s, synth, 1, seq_slide_apply, &ctx);
             }
             continue;
         }
         if (ev[i].on || s->drone) {
-            acid_router_note(s, synth, ev[i].on, note, ev[i].vel);
-            if (ev[i].on) {
-                if (duo) {
-                    acid_voice_t *v = seq_duo_last(s, synth);
-                    if (v) {
-                        seq_rtg_gate(s, v, ev[i].rtg_ticks);
-                        if (ev[i].slide_ticks > 0) {
-                            seq_slide_to(s, v, ev[i].slide_note, ev[i].slide_ticks);
+            if (poly && !duo) {
+                int mask = acid_router_note_mask(s, synth, ev[i].on, note, ev[i].vel);
+                if (ev[i].on) {
+                    seq_apply_mask(s, mask, seq_apply_note, &ctx);
+                }
+            } else {
+                acid_router_note(s, synth, ev[i].on, note, ev[i].vel);
+                if (ev[i].on) {
+                    if (duo) {
+                        acid_voice_t *v = seq_duo_last(s, synth);
+                        if (v) {
+                            seq_rtg_gate(s, v, ev[i].rtg_ticks);
+                            if (ev[i].slide_ticks > 0) {
+                                seq_slide_to(s, v, ev[i].slide_note, ev[i].slide_ticks);
+                            }
                         }
+                    } else {
+                        seq_each_follower(s, synth, 1, seq_apply_note, &ctx);
                     }
-                } else {
-                    seq_each_follower(s, synth, 1, seq_apply_note, &ctx);
+                }
+            }
+        } else if (poly && !duo) {
+            int mask = acid_router_note_mask_ex(s, synth, 0, note, 0, 1);
+            for (int k = 0; k < ACID_VOICES; k++) {
+                if (mask & (1 << k)) {
+                    s->voice[k].rtg_gate_left = -1;
                 }
             }
         } else {
@@ -2471,6 +2715,7 @@ int acid_synth_import(acid_synth_t *s, const void *buf, size_t len)
     if (s->drone) {
         acid_router_drone_retune(s);
     }
+    acid_synth_poly_sync_all(s);
     update_auto_eco(s);
     snap_mix_smooth(s);
     return 1;

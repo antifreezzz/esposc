@@ -93,6 +93,7 @@ static void held_remove(acid_voice_t *v, int note)
     for (int i = 0; i < v->nheld; i++) {
         if (v->held[i] != note) {
             v->held_at[j] = v->held_at[i];
+            v->held_src[j] = v->held_src[i];
             v->held[j++] = v->held[i];
         }
     }
@@ -108,6 +109,9 @@ static void note_release(acid_synth_t *s, acid_voice_t *v, int note)
 {
     int top = v->nheld > 0 && v->held[v->nheld - 1] == note;
     held_remove(v, note);
+    if (v->nheld == 0) {
+        v->release_at = v->now;
+    }
     if (v->pet) {
         acid_petri_note_off(v->pet, note); // и после смены типа: голос не залипнет
     }
