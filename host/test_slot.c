@@ -1,6 +1,8 @@
 #include "acid.h"
 #include "acid_draw.h"
 #include "acid_draw_page.h"
+#include "acid_engine.h"
+#include "acid_voice.h"
 #include "test.h"
 
 #include <math.h>
@@ -603,6 +605,82 @@ TEST(test_blob_v4_still_imports)
     CHECK(acid_synth_knob(&b, 0, 1) == acid_synth_knob(&d, 0, 1));
 }
 
+TEST(test_engine_registry)
+{
+    const acid_engine_ops_t *e = acid_engine_get(0);
+    CHECK(e != NULL);
+    CHECK(e->name != NULL && e->name[0] != '\0');
+    CHECK(e->is_poly == 0);
+    CHECK(e->uses_vfilt == 1);
+    CHECK(e->cost_us_48k == ACID_303_COST_US);
+
+    for (int m = 0; m < ACID_PLAITS_MODELS; m++) {
+        e = acid_engine_get(1 + m);
+        CHECK(e != NULL);
+        CHECK(e->name != NULL && e->name[0] != '\0');
+        CHECK(e->is_poly == 0);
+        CHECK(e->uses_vfilt == 0);
+        CHECK(e->cost_us_48k == PLAITS_COST_US[m]);
+    }
+
+    e = acid_engine_get(ACID_TYPE_PETRI);
+    CHECK(e != NULL);
+    CHECK(e->name != NULL && e->name[0] != '\0');
+    CHECK(e->is_poly == 1);
+    CHECK(e->uses_vfilt == 1);
+    CHECK(e->cost_us_48k == PETRI_COST_US);
+
+    e = acid_engine_get(ACID_TYPE_DRAW);
+    CHECK(e != NULL);
+    CHECK(e->name != NULL && e->name[0] != '\0');
+    CHECK(e->is_poly == 0);
+    CHECK(e->uses_vfilt == 0);
+    CHECK(e->cost_us_48k == DRAW_COST_US);
+
+    CHECK(acid_engine_get(ACID_LAYER_OFF) == NULL);
+    CHECK(acid_engine_get(-1) == NULL);
+    CHECK(acid_engine_get(ACID_TYPES + 1) == NULL);
+    CHECK(acid_engine_get(127) == NULL);
+}
+
+TEST(test_voice_chunk_matches_single_step)
+{
+    static acid_synth_t a, b;
+    acid_synth_init(&a, SR);
+    acid_synth_notes_off(&a);
+    acid_synth_init(&b, SR);
+    acid_synth_notes_off(&b);
+    acid_midi_event_t ev = {.type = ACID_MIDI_NOTE_ON, .ch = BASS, .d1 = 45, .d2 = 110};
+    acid_synth_midi(&a, &ev);
+    acid_synth_midi(&b, &ev);
+
+    static float warm_a[320], chunk[384], single[384];
+    acid_voice_run(&a, &a.slot[0], warm_a, 320);
+    for (int i = 0; i < 320; i++) {
+        acid_voice_slot_tick(&b, &b.slot[0]);
+        (void)acid_voice_next(&b, &b.slot[0], b.slot[0].nheld > 0);
+    }
+
+    acid_voice_run(&a, &a.slot[0], chunk, 384);
+    for (int i = 0; i < 384; i++) {
+        acid_voice_slot_tick(&b, &b.slot[0]);
+        single[i] = acid_voice_next(&b, &b.slot[0], b.slot[0].nheld > 0);
+    }
+
+    double energy = 0.0;
+    int finite = 1;
+    int diff = 0;
+    for (int i = 0; i < 384; i++) {
+        finite &= isfinite(chunk[i]) != 0;
+        energy += (double)chunk[i] * chunk[i];
+        diff += chunk[i] != single[i];
+    }
+    CHECK(finite);
+    CHECK(energy > 0.01);
+    CHECK(diff == 0);
+    CHECK(a.slot[0].now == b.slot[0].now);
+}
+
 TEST(test_slot_draw_user_bank)
 {
     live();
@@ -643,6 +721,8 @@ int main(void)
     RUN(test_slot_plaits_sleeps_after_note);
     RUN(test_slot_303_sleeps_after_note);
     RUN(test_slot_save_flag);
+    RUN(test_engine_registry);
+    RUN(test_voice_chunk_matches_single_step);
     RUN(test_slot_draw_user_bank);
     RUN(test_slot_export_import);
     RUN(test_tonal_blob_roundtrip);
