@@ -69,6 +69,34 @@ static inline float clip(float x)
     return x - 0.14814815f * x * x * x;
 }
 
+// Сэмпл SVF с готовыми коэффициентами и состоянием в локальных переменных куска.
+static inline float svf_run_l(float in, float *ic1, float *ic2, float a1, float a2, float a3, float *lp)
+{
+    float v3 = in - *ic2;
+    float v1 = a1 * *ic1 + a2 * v3;
+    float v2 = *ic2 + a2 * *ic1 + a3 * v3;
+    *ic1 = 2.0f * v1 - *ic1;
+    *ic2 = 2.0f * v2 - *ic2;
+    *lp = v2;
+    return v1;
+}
+
+static inline float svf_hp_l(float in, float *ic1, float *ic2, float a1, float a2, float a3, float k)
+{
+    float lp, bp = svf_run_l(in, ic1, ic2, a1, a2, a3, &lp);
+    return in - k * bp - lp;
+}
+
+// Две нелинейные ступени с полосовым и петлёй воя, состояние в локальных переменных куска.
+static inline float stages_l(float u, float howl, float pre_s, float c_bias, float post_s, float *ic1, float *ic2,
+                             float a1, float a2, float a3, float *fb)
+{
+    float a = clip(pre_s * u + BIAS) - c_bias;
+    float lp, bp = svf_run_l(a + howl * *fb, ic1, ic2, a1, a2, a3, &lp);
+    *fb = clip(bp);
+    return clip((a + PEAK * bp) * post_s);
+}
+
 void acid_drive_init(acid_drive_t *d, float sr)
 {
     memset(d, 0, sizeof *d);
@@ -226,4 +254,145 @@ float acid_drive_run(acid_drive_t *d, float x)
     // Второй ФВЧ раздела: срезает то, что перегруз сделал из остатков саба, и постоянку асимметрии.
     float out = sub + d->makeup_s * svf_hp(&d->post_hp, y);
     return d->wet < 1.0f ? x + d->wet * (out - x) : out;
+}
+
+// Куском: состояние в локальных переменных, буфер не алиасит перегруз. Арифметика и порядок операций те же,
+// что в acid_drive_run и drive_sleep, поэтому на каждом сэмпле выход и состояние бит в бит совпадают.
+void acid_drive_run_n(acid_drive_t *d, float * restrict buf, int n)
+{
+    int pos = d->pos, quiet = d->quiet;
+    float wet = d->wet;
+    float pre_s = d->pre_s, post_s = d->post_s, makeup_s = d->makeup_s, howl_s = d->howl_s;
+    float env = d->env, fb = d->fb;
+    float xover_ic1 = d->xover.ic1, xover_ic2 = d->xover.ic2;
+    float sub_ic1 = d->sub_lp.ic1, sub_ic2 = d->sub_lp.ic2;
+    float post_ic1 = d->post_hp.ic1, post_ic2 = d->post_hp.ic2;
+    float bp_ic1 = d->bp.ic1, bp_ic2 = d->bp.ic2;
+    float xover_a1 = d->xover.a1, xover_a2 = d->xover.a2, xover_a3 = d->xover.a3;
+    float sub_a1 = d->sub_lp.a1, sub_a2 = d->sub_lp.a2, sub_a3 = d->sub_lp.a3;
+    float post_a1 = d->post_hp.a1, post_a2 = d->post_hp.a2, post_a3 = d->post_hp.a3, post_k = d->post_hp.k;
+    float bp_a1 = d->bp.a1, bp_a2 = d->bp.a2, bp_a3 = d->bp.a3;
+    const int drive = d->drive;
+    const float pre = d->pre, post = d->post, makeup = d->makeup, howl_g = d->howl_g;
+    const float smooth = d->smooth, wet_step = d->wet_step, env_rel = d->env_rel, c_bias = d->c_bias;
+
+    for (int s = 0; s < n; s++) {
+        float x = buf[s];
+        if (x == 0.0f) {
+            if (quiet >= ACID_DRIVE_SLEEP) {
+                if (drive == 0) {
+                    wet = 0.0f;
+                }
+                buf[s] = 0.0f;
+                continue;
+            }
+            if (++quiet == ACID_DRIVE_SLEEP) {
+                xover_ic1 = xover_ic2 = sub_ic1 = sub_ic2 = 0.0f;
+                post_ic1 = post_ic2 = bp_ic1 = bp_ic2 = 0.0f;
+                memset(d->sub_d, 0, sizeof d->sub_d);
+                memset(d->up, 0, sizeof d->up);
+                memset(d->dn, 0, sizeof d->dn);
+                memset(d->dn_even, 0, sizeof d->dn_even);
+                fb = env = 0.0f;
+                pos = 0;
+                wet = 0.0f;
+                quiet = ACID_DRIVE_SLEEP;
+                pre_s = pre;
+                post_s = post;
+                makeup_s = makeup;
+                howl_s = howl_g;
+                buf[s] = 0.0f;
+                continue;
+            }
+        } else {
+            quiet = 0;
+        }
+        if (drive > 0) {
+            if (wet < 1.0f) {
+                wet += wet_step;
+                if (wet > 1.0f) {
+                    wet = 1.0f;
+                }
+            }
+        } else {
+            wet -= wet_step;
+            if (wet <= 0.0f) {
+                xover_ic1 = xover_ic2 = sub_ic1 = sub_ic2 = 0.0f;
+                post_ic1 = post_ic2 = bp_ic1 = bp_ic2 = 0.0f;
+                memset(d->sub_d, 0, sizeof d->sub_d);
+                memset(d->up, 0, sizeof d->up);
+                memset(d->dn, 0, sizeof d->dn);
+                memset(d->dn_even, 0, sizeof d->dn_even);
+                fb = env = 0.0f;
+                pos = 0;
+                wet = 0.0f;
+                quiet = ACID_DRIVE_SLEEP;
+                pre_s = pre;
+                post_s = post;
+                makeup_s = makeup;
+                howl_s = howl_g;
+                buf[s] = x;
+                continue;
+            }
+        }
+        if (pre_s != pre) {
+            pre_s = drive_smooth_step(pre_s, pre, smooth);
+        }
+        if (post_s != post) {
+            post_s = drive_smooth_step(post_s, post, smooth);
+        }
+        if (makeup_s != makeup) {
+            makeup_s = drive_smooth_step(makeup_s, makeup, smooth);
+        }
+        if (howl_s != howl_g) {
+            howl_s = drive_smooth_step(howl_s, howl_g, smooth);
+        }
+        float lp1;
+        float bp1 = svf_run_l(x, &xover_ic1, &xover_ic2, xover_a1, xover_a2, xover_a3, &lp1);
+        float hi = x - XOVER_K * bp1 - lp1;
+        float sub;
+        svf_run_l(lp1, &sub_ic1, &sub_ic2, sub_a1, sub_a2, sub_a3, &sub);
+
+        float ax = x < 0.0f ? -x : x;
+        env = ax > env ? ax : env * env_rel;
+        float gate = env * ENV_K;
+        gate = gate > 1.0f ? 1.0f : gate;
+        float howl = howl_s * gate;
+
+        int i = pos;
+        d->sub_d[i] = sub;
+        sub = d->sub_d[(i + 1) & (ACID_DRIVE_OS_HIST - 1)];
+        pos = (i + 1) & (ACID_DRIVE_OS_HIST - 1);
+        float *u = d->up + i + 1, *o = d->dn + i + 1;
+        d->up[i] = d->up[i + ACID_DRIVE_OS_HIST] = hi;
+
+        float even = stages_l(u[3], howl, pre_s, c_bias, post_s, &bp_ic1, &bp_ic2, bp_a1, bp_a2, bp_a3, &fb);
+        float mid = 2.0f * (HB0 * (u[3] + u[4]) + HB1 * (u[2] + u[5]) + HB2 * (u[1] + u[6]) + HB3 * (u[0] + u[7]));
+        d->dn[i] = d->dn[i + ACID_DRIVE_OS_HIST] =
+            stages_l(mid, howl, pre_s, c_bias, post_s, &bp_ic1, &bp_ic2, bp_a1, bp_a2, bp_a3, &fb);
+        float ec = d->dn_even[i & 3];
+        d->dn_even[(i + 3) & 3] = even;
+        float y = 0.5f * ec + HB0 * (o[4] + o[3]) + HB1 * (o[5] + o[2]) + HB2 * (o[6] + o[1]) + HB3 * (o[7] + o[0]);
+
+        float out = sub + makeup_s * svf_hp_l(y, &post_ic1, &post_ic2, post_a1, post_a2, post_a3, post_k);
+        buf[s] = wet < 1.0f ? x + wet * (out - x) : out;
+    }
+
+    d->pos = pos;
+    d->quiet = quiet;
+    d->wet = wet;
+    d->pre_s = pre_s;
+    d->post_s = post_s;
+    d->makeup_s = makeup_s;
+    d->howl_s = howl_s;
+    d->env = env;
+    d->fb = fb;
+    d->xover.ic1 = xover_ic1;
+    d->xover.ic2 = xover_ic2;
+    d->sub_lp.ic1 = sub_ic1;
+    d->sub_lp.ic2 = sub_ic2;
+    d->post_hp.ic1 = post_ic1;
+    d->post_hp.ic2 = post_ic2;
+    d->bp.ic1 = bp_ic1;
+    d->bp.ic2 = bp_ic2;
 }

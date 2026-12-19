@@ -47,3 +47,5 @@ static inline int acid_drive_on(const acid_drive_t *d)
 // Высота ноты, Гц: на управляющей частоте.
 void acid_drive_pitch(acid_drive_t *d, float note_hz);
 float acid_drive_run(acid_drive_t *d, float x);
+// Куском: тот же результат и то же состояние, что n вызовов acid_drive_run, бит в бит.
+void acid_drive_run_n(acid_drive_t *d, float * restrict buf, int n);

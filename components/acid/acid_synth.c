@@ -2299,8 +2299,8 @@ static float plaits_next(acid_slot_t *v, int gate)
 static void plaits_run(acid_slot_t *v, int gate, float *out, int n)
 {
     while (n > 0) {
-        if (v->gliding || v->rtg_gate_left >= 0) {
-            *out++ = plaits_next(v, gate); // слайд или гейт ретриггера считают по сэмплу
+        if (v->gliding || v->rtg_gate_left >= 0 || (v->drv.drive == 0 && v->drv.wet > 0.0f)) {
+            *out++ = plaits_next(v, gate); // слайд, гейт ретриггера или затухание выключенного перегруза считают по сэмплу
             n--;
             continue;
         }
@@ -2314,7 +2314,11 @@ static void plaits_run(acid_slot_t *v, int gate, float *out, int n)
         if (gs == gt) {
             if (acid_drive_on(&v->drv)) {
                 for (int i = 0; i < m; i++) {
-                    out[i] = acid_drive_run(&v->drv, y[i] * PLAITS_GAIN) * gt;
+                    out[i] = y[i] * PLAITS_GAIN;
+                }
+                acid_drive_run_n(&v->drv, out, m);
+                for (int i = 0; i < m; i++) {
+                    out[i] = out[i] * gt;
                 }
             } else {
                 float g = PLAITS_GAIN * gt;
@@ -2326,8 +2330,12 @@ static void plaits_run(acid_slot_t *v, int gate, float *out, int n)
             float c = v->half ? 2.0f * v->gain_coef : v->gain_coef;
             if (acid_drive_on(&v->drv)) {
                 for (int i = 0; i < m; i++) {
+                    out[i] = y[i] * PLAITS_GAIN;
+                }
+                acid_drive_run_n(&v->drv, out, m);
+                for (int i = 0; i < m; i++) {
                     gs = smooth_step(gs, gt, c);
-                    out[i] = acid_drive_run(&v->drv, y[i] * PLAITS_GAIN) * gs;
+                    out[i] = out[i] * gs;
                 }
             } else {
                 for (int i = 0; i < m; i++) {
@@ -2343,8 +2351,9 @@ static void plaits_run(acid_slot_t *v, int gate, float *out, int n)
     }
 }
 
-// Сэмпл голоса 303 с громкостью слота.
-static inline __attribute__((always_inline)) float voice_next(acid_synth_t *s, acid_slot_t *v, int gate)
+// Один сэмпл 303 до громкости слота и перегруза: общий для voice_next и кускового пути.
+static inline __attribute__((always_inline)) int voice_sample(acid_synth_t *s, acid_slot_t *v, int gate, float *y_out,
+                                                             float *amp_out)
 {
     if (slot_glide_advance(v, &gate)) {
         acid_decay_trigger(&v->fenv, 1.0f);
@@ -2358,7 +2367,7 @@ static inline __attribute__((always_inline)) float voice_next(acid_synth_t *s, a
     if (!gate && v->amp.value < AMP_SLEEP) {
         v->amp.value = 0.0f; // спит: осциллятор и фильтр стоят, с новой нотой продолжат с того же места
         v->gain_s = v->gain;
-        return 0.0f;
+        return 0;
     }
     if (v->ctrl_left == 0) {
         v->g = control_update(s, v);
@@ -2378,6 +2387,18 @@ static inline __attribute__((always_inline)) float voice_next(acid_synth_t *s, a
     }
     float y = acid_ladder_tick(&v->flt, x, &v->lc);
     amp *= v->accent_gain;
+    *y_out = y;
+    *amp_out = amp;
+    return 1;
+}
+
+// Сэмпл голоса 303 с громкостью слота.
+static inline __attribute__((always_inline)) float voice_next(acid_synth_t *s, acid_slot_t *v, int gate)
+{
+    float y, amp;
+    if (!voice_sample(s, v, gate, &y, &amp)) {
+        return 0.0f;
+    }
     float g = v->gain_s;
     if (g != v->gain) {
         g = smooth_step(g, v->gain, v->half ? 2.0f * v->gain_coef : v->gain_coef);
@@ -2411,12 +2432,12 @@ static void petri_ctrl(acid_synth_t *s, acid_slot_t *v)
     acid_ladder_prep(&v->lc, v->g, res);
 }
 
-// Сэмпл голоса PETRI с громкостью слота: сумма голосов чашки -> ladder -> перегруз.
-static inline __attribute__((always_inline)) float petri_next(acid_synth_t *s, acid_slot_t *v)
+// Один сэмпл PETRI до громкости слота и перегруза: общий для petri_next и кускового пути.
+static inline __attribute__((always_inline)) int petri_sample(acid_synth_t *s, acid_slot_t *v, float *y_out)
 {
     if (!acid_petri_active(v->pet)) {
         v->gain_s = v->gain;
-        return 0.0f; // молчит: ни таблиц, ни фильтра
+        return 0; // молчит: ни таблиц, ни фильтра
     }
     if (v->ctrl_left == 0) {
         petri_ctrl(s, v);
@@ -2424,7 +2445,17 @@ static inline __attribute__((always_inline)) float petri_next(acid_synth_t *s, a
     }
     v->ctrl_left--;
     acid_decay_next(&v->fenv);
-    float y = acid_ladder_tick(&v->flt, acid_petri_osc(v->pet), &v->lc);
+    *y_out = acid_ladder_tick(&v->flt, acid_petri_osc(v->pet), &v->lc);
+    return 1;
+}
+
+// Сэмпл голоса PETRI с громкостью слота: сумма голосов чашки -> ladder -> перегруз.
+static inline __attribute__((always_inline)) float petri_next(acid_synth_t *s, acid_slot_t *v)
+{
+    float y;
+    if (!petri_sample(s, v, &y)) {
+        return 0.0f;
+    }
     float g = v->gain_s;
     if (g != v->gain) {
         g = smooth_step(g, v->gain, v->half ? 2.0f * v->gain_coef : v->gain_coef);
@@ -2467,6 +2498,129 @@ static float slot_next(acid_synth_t *s, acid_slot_t *v, int gate)
     return y;
 }
 
+// Кусок 303: подкуски до границы control_update (CTRL_BLOCK), перегруз куском по активным сэмплам.
+static void voice_run(acid_synth_t *s, acid_slot_t *v, int gate, float *out, int n)
+{
+    // При выключении перегруза wet убывает и acid_drive_on меняется по сэмплу: тогда гоним перегруз по одному.
+    int single = v->drv.drive == 0 && v->drv.wet > 0.0f;
+    int on = acid_drive_on(&v->drv);
+    float gs[CTRL_BLOCK];
+    int done = 0;
+    while (done < n) {
+        int sub = v->ctrl_left > 0 ? v->ctrl_left : CTRL_BLOCK;
+        if (sub > n - done) {
+            sub = n - done;
+        }
+        int run_start = -1, run_len = 0;
+        for (int i = 0; i < sub; i++) {
+            float y, amp;
+            if (!voice_sample(s, v, gate, &y, &amp)) {
+                out[done + i] = 0.0f;
+                if (run_len > 0) {
+                    acid_drive_run_n(&v->drv, out + done + run_start, run_len);
+                    for (int j = 0; j < run_len; j++) {
+                        out[done + run_start + j] = out[done + run_start + j] * gs[j];
+                    }
+                    run_start = -1;
+                    run_len = 0;
+                }
+                continue;
+            }
+            float g = v->gain_s;
+            if (g != v->gain) {
+                g = smooth_step(g, v->gain, v->half ? 2.0f * v->gain_coef : v->gain_coef);
+                v->gain_s = g;
+            }
+            int drive_on = single ? acid_drive_on(&v->drv) : on;
+            if (drive_on) {
+                if (run_len == 0) {
+                    run_start = i;
+                }
+                out[done + i] = y * amp;
+                gs[run_len++] = g;
+                if (single) {
+                    acid_drive_run_n(&v->drv, out + done + run_start, run_len);
+                    for (int j = 0; j < run_len; j++) {
+                        out[done + run_start + j] = out[done + run_start + j] * gs[j];
+                    }
+                    run_start = -1;
+                    run_len = 0;
+                }
+            } else {
+                out[done + i] = y * (amp * g);
+            }
+        }
+        if (run_len > 0) {
+            acid_drive_run_n(&v->drv, out + done + run_start, run_len);
+            for (int j = 0; j < run_len; j++) {
+                out[done + run_start + j] = out[done + run_start + j] * gs[j];
+            }
+        }
+        done += sub;
+    }
+}
+
+// Кусок PETRI: подкуски до границы petri_ctrl (CTRL_BLOCK), перегруз куском по активным сэмплам.
+static void petri_run(acid_synth_t *s, acid_slot_t *v, float *out, int n)
+{
+    int single = v->drv.drive == 0 && v->drv.wet > 0.0f;
+    int on = acid_drive_on(&v->drv);
+    float gs[CTRL_BLOCK];
+    int done = 0;
+    while (done < n) {
+        int sub = v->ctrl_left > 0 ? v->ctrl_left : CTRL_BLOCK;
+        if (sub > n - done) {
+            sub = n - done;
+        }
+        int run_start = -1, run_len = 0;
+        for (int i = 0; i < sub; i++) {
+            float y;
+            if (!petri_sample(s, v, &y)) {
+                out[done + i] = 0.0f;
+                if (run_len > 0) {
+                    acid_drive_run_n(&v->drv, out + done + run_start, run_len);
+                    for (int j = 0; j < run_len; j++) {
+                        out[done + run_start + j] = out[done + run_start + j] * gs[j];
+                    }
+                    run_start = -1;
+                    run_len = 0;
+                }
+                continue;
+            }
+            float g = v->gain_s;
+            if (g != v->gain) {
+                g = smooth_step(g, v->gain, v->half ? 2.0f * v->gain_coef : v->gain_coef);
+                v->gain_s = g;
+            }
+            int drive_on = single ? acid_drive_on(&v->drv) : on;
+            if (drive_on) {
+                if (run_len == 0) {
+                    run_start = i;
+                }
+                out[done + i] = y * PETRI_GAIN;
+                gs[run_len++] = g;
+                if (single) {
+                    acid_drive_run_n(&v->drv, out + done + run_start, run_len);
+                    for (int j = 0; j < run_len; j++) {
+                        out[done + run_start + j] = out[done + run_start + j] * gs[j];
+                    }
+                    run_start = -1;
+                    run_len = 0;
+                }
+            } else {
+                out[done + i] = y * (PETRI_GAIN * g);
+            }
+        }
+        if (run_len > 0) {
+            acid_drive_run_n(&v->drv, out + done + run_start, run_len);
+            for (int j = 0; j < run_len; j++) {
+                out[done + run_start + j] = out[done + run_start + j] * gs[j];
+            }
+        }
+        done += sub;
+    }
+}
+
 // n сэмплов слота со временем слота: то же, что на каждом сэмпле slot_tick и slot_next, но разбор типа - раз на
 // кусок, а не на сэмпл (на плате обвязка сэмпла стоила слоту ~45 мкс на блок 2 мс). Гейт внутри куска не
 // меняется: ноты приходят между кусками, а отложенное отпускание и смена типа идут по сэмплу.
@@ -2487,15 +2641,11 @@ static void slot_run(acid_synth_t *s, acid_slot_t *v, float *out, int n)
         int gate = v->nheld > 0;
         v->now += (uint32_t)m;
         if (v->type == 0) {
-            for (int i = 0; i < m; i++) {
-                out[i] = voice_next(s, v, gate);
-            }
+            voice_run(s, v, gate, out, m);
         } else if (v->type == ACID_LAYER_OFF || (v->type == ACID_TYPE_PETRI && !v->pet)) {
             memset(out, 0, (size_t)m * sizeof *out);
         } else if (v->type == ACID_TYPE_PETRI) {
-            for (int i = 0; i < m; i++) {
-                out[i] = petri_next(s, v);
-            }
+            petri_run(s, v, out, m);
         } else {
             plaits_run(v, gate, out, m);
         }

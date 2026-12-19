@@ -3,13 +3,18 @@
 #include "test.h"
 
 #include <math.h>
+#include <string.h>
 
 #define SR 48000.0f
 #define N 24000
 #define PI_D 3.14159265358979
+#define TMAX (ACID_DRIVE_SLEEP + 4096)
 
 static acid_drive_t d;
 static float out[N];
+static float in_buf[TMAX];
+static float ref_buf[TMAX];
+static float vec_buf[TMAX];
 
 // Амплитуда частоты f в куске сигнала (Гёрцель).
 static double amp_at(const float *x, int n, double f)
@@ -221,6 +226,136 @@ TEST(test_drive_low_alias)
     CHECK(amp_at(t, N / 2, 1000.0) < 0.05 * a1);
 }
 
+// Побитовая сверка кускового перегруза с поштучным: выход (включая знак нуля) и всё состояние.
+static void check_run_n(const char *name, const acid_drive_t *start, const float *in, int n, int chunk)
+{
+    acid_drive_t a = *start, b = *start;
+    for (int i = 0; i < n; i++) {
+        ref_buf[i] = acid_drive_run(&a, in[i]);
+    }
+    for (int off = 0; off < n; off += chunk) {
+        int m = n - off < chunk ? n - off : chunk;
+        memcpy(vec_buf + off, in + off, (size_t)m * sizeof vec_buf[0]);
+        acid_drive_run_n(&b, vec_buf + off, m);
+    }
+    int diff = -1;
+    for (int i = 0; i < n; i++) {
+        if (memcmp(&ref_buf[i], &vec_buf[i], sizeof ref_buf[i]) != 0) {
+            diff = i;
+            break;
+        }
+    }
+    int state_diff = memcmp(&a, &b, sizeof a) != 0;
+    if (diff >= 0) {
+        printf("  diff %s chunk %d at sample %d\n", name, chunk, diff);
+    }
+    if (state_diff) {
+        printf("  state diff %s chunk %d\n", name, chunk);
+    }
+    CHECK(diff < 0);
+    CHECK(!state_diff);
+}
+
+static void fill_sine(int start, int end, double f, float a)
+{
+    for (int i = start; i < end; i++) {
+        in_buf[i] = a * (float)sin(2.0 * PI_D * f * i / SR);
+    }
+}
+
+// Кусковой перегруз обязан быть бит в бит как n вызовов acid_drive_run во всех режимах.
+TEST(test_drive_run_n_bit_exact)
+{
+    static acid_drive_t d0;
+    const int chunks[5] = {1, 7, 16, 32, 64};
+
+    // Сон без перегруза, отрицательный ноль на входе и пробуждение посреди куска.
+    acid_drive_init(&d0, SR);
+    int n = 3000;
+    for (int i = 0; i < n; i++) {
+        in_buf[i] = (i < 50) ? -0.0f : 0.0f;
+    }
+    fill_sine(101, n, 220.0, 0.6f);
+    for (int k = 0; k < 5; k++) {
+        check_run_n("off wake", &d0, in_buf, n, chunks[k]);
+    }
+
+    // Спящий перегруз включается: тишина, потом звук с пробуждением посреди куска.
+    acid_drive_init(&d0, SR);
+    acid_drive_set(&d0, 100, 64, 40);
+    for (int i = 0; i < n; i++) {
+        in_buf[i] = 0.0f;
+    }
+    fill_sine(101, n, 220.0, 0.6f);
+    for (int k = 0; k < 5; k++) {
+        check_run_n("sleep wake", &d0, in_buf, n, chunks[k]);
+    }
+
+    // Активный перегруз на разных размерах куска, с отрицательным нулём во входе.
+    acid_drive_init(&d0, SR);
+    acid_drive_set(&d0, 90, 64, 30);
+    acid_drive_pitch(&d0, 220.0f);
+    for (int i = 0; i < 1200; i++) {
+        (void)acid_drive_run(&d0, 0.5f * (float)sin(2.0 * PI_D * 220.0 * i / SR));
+    }
+    n = 4096;
+    fill_sine(0, n, 330.0, 0.45f);
+    in_buf[123] = -0.0f;
+    for (int k = 0; k < 5; k++) {
+        check_run_n("active", &d0, in_buf, n, chunks[k]);
+    }
+
+    // Включение: плавный вход wet от 0 до 1 посреди кусков.
+    acid_drive_init(&d0, SR);
+    acid_drive_set(&d0, 110, 70, 50);
+    n = 2000;
+    fill_sine(0, n, 200.0, 0.4f);
+    for (int k = 0; k < 5; k++) {
+        check_run_n("ramp up", &d0, in_buf, n, chunks[k]);
+    }
+
+    // Выключение: wet плавно уходит в 0 и перегруз засыпает посреди куска.
+    acid_drive_init(&d0, SR);
+    acid_drive_set(&d0, 100, 64, 40);
+    for (int i = 0; i < 600; i++) {
+        (void)acid_drive_run(&d0, 0.4f * (float)sin(2.0 * PI_D * 250.0 * i / SR));
+    }
+    acid_drive_set(&d0, 0, 64, 40);
+    n = 1500;
+    fill_sine(0, n, 250.0, 0.35f);
+    for (int k = 0; k < 5; k++) {
+        check_run_n("ramp down", &d0, in_buf, n, chunks[k]);
+    }
+
+    // Сглаживание ручек drive/tone/howl при активном перегрузе.
+    acid_drive_init(&d0, SR);
+    acid_drive_set(&d0, 60, 40, 20);
+    for (int i = 0; i < 800; i++) {
+        (void)acid_drive_run(&d0, 0.4f * (float)sin(2.0 * PI_D * 200.0 * i / SR));
+    }
+    acid_drive_set(&d0, 100, 100, 80);
+    acid_drive_pitch(&d0, 250.0f);
+    n = 1000;
+    fill_sine(0, n, 250.0, 0.3f);
+    for (int k = 0; k < 5; k++) {
+        check_run_n("param smooth", &d0, in_buf, n, chunks[k]);
+    }
+
+    // Вой howl=127 и переход в сон ровно на границе ACID_DRIVE_SLEEP посреди куска.
+    acid_drive_init(&d0, SR);
+    acid_drive_set(&d0, 127, 64, 127);
+    acid_drive_pitch(&d0, 200.0f);
+    int warm = 2004;
+    fill_sine(0, warm, 200.0, 0.3f);
+    n = warm + ACID_DRIVE_SLEEP + 1000;
+    for (int i = warm; i < n; i++) {
+        in_buf[i] = 0.0f;
+    }
+    for (int k = 0; k < 5; k++) {
+        check_run_n("howl sleep", &d0, in_buf, n, chunks[k]);
+    }
+}
+
 int main(void)
 {
     RUN(test_drive_zero_is_off);
@@ -233,5 +368,6 @@ int main(void)
     RUN(test_drive_set_rate_keeps_state);
     RUN(test_drive_low_alias);
     RUN(test_drive_sleeps_after_silence);
+    RUN(test_drive_run_n_bit_exact);
     TEST_MAIN_END();
 }

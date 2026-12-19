@@ -104,6 +104,43 @@ TEST(test_drive_gets_pitch)
     }
 }
 
+// Выключение перегруза на звучащей ноте Plaits: wet уходит по сэмплу, перегруз засыпает,
+// а звук идёт дальше без нулей и разрывов.
+TEST(test_drive_off_plaits)
+{
+    live();
+    page(6);
+    cc(2, 1); // тип 1: модель Plaits VA
+    acid_synth_render(&s, a, 960);
+    CHECK(s.slot[0].type == 1);
+    cc(14, 100);
+    on(BASS, 45);
+    acid_synth_render(&s, a, 2400);
+    CHECK(acid_drive_on(&s.slot[0].drv));
+    int shift = (5 - (s.slot[0].ppos % ACID_PLAITS_BLOCK) + ACID_PLAITS_BLOCK) % ACID_PLAITS_BLOCK;
+    acid_synth_render(&s, a, shift); // затухание внутри блока Plaits, не на его границе
+    cc(14, 0);
+    acid_synth_render(&s, b, N);
+    CHECK(!acid_drive_on(&s.slot[0].drv));
+    CHECK(s.slot[0].drv.wet == 0.0f);
+    CHECK(s.slot[0].drv.quiet == ACID_DRIVE_SLEEP);
+    CHECK(finite_all(b));
+    int run = 0, max_run = 0, nonzero = 0;
+    for (int i = 0; i < N; i++) {
+        if (b[i] == 0.0f) {
+            run++;
+            if (run > max_run) {
+                max_run = run;
+            }
+        } else {
+            run = 0;
+            nonzero++;
+        }
+    }
+    CHECK(nonzero > N / 2);
+    CHECK(max_run < 4);
+}
+
 // Ручки перегруза помнятся по типам, как остальные.
 TEST(test_drive_per_type)
 {
@@ -138,6 +175,7 @@ int main(void)
     RUN(test_drive_303);
     RUN(test_drive_plaits);
     RUN(test_drive_gets_pitch);
+    RUN(test_drive_off_plaits);
     RUN(test_drive_per_type);
     RUN(test_res_top_is_whistle);
     TEST_MAIN_END();
