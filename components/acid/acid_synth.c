@@ -185,6 +185,7 @@ static void slot_init(acid_slot_t *v, float sr, int type)
 {
     v->type = v->sel_type = v->next_type = type;
     v->fade = 0;
+    v->switch_pending = 0;
     v->half = v->hph = 0;
     v->hlast = 0.0f;
     memset(v->knob, KNOB_NONE, sizeof v->knob);
@@ -1051,6 +1052,7 @@ static void type_defaults(acid_synth_t *s, acid_slot_t *v)
 // Звук уже ушёл: переключаем тип, звучащая нота продолжается новым голосом.
 static void type_switch(acid_synth_t *s, acid_slot_t *v)
 {
+    v->switch_pending = 0;
     v->type = v->next_type;
     s->save = 1;
     if (v->pet) {
@@ -1068,12 +1070,33 @@ static void type_switch(acid_synth_t *s, acid_slot_t *v)
     }
     v->ppos = ACID_PLAITS_BLOCK;
     v->fade = -FADE_N;
+    update_auto_eco(s);
+}
+
+void acid_synth_flush_switches(acid_synth_t *s)
+{
+    for (int k = 0; k < ACID_SLOTS; k++) {
+        if (s->slot[k].switch_pending) {
+            s->slot[k].switch_pending = 0;
+            type_switch(s, &s->slot[k]);
+        }
+    }
+    for (int k = 0; k < ACID_SLOTS; k++) {
+        if (s->layer[k].switch_pending) {
+            s->layer[k].switch_pending = 0;
+            type_switch(s, &s->layer[k]);
+        }
+    }
 }
 
 static void type_request(acid_slot_t *v, int t)
 {
     v->sel_type = t;
     v->next_type = t;
+    if (v->switch_pending) {
+        v->fade = 0; // звук уже ушёл: flush сменит тип сразу на последний выбранный
+        return;
+    }
     if (v->fade > 0 || t == v->type) {
         return; // уже уходим (тип возьмём последний) или он и так звучит
     }
@@ -1164,7 +1187,7 @@ static void layer_sync(acid_slot_t *lv, const acid_slot_t *v)
 static void page_synth(acid_synth_t *s, acid_slot_t *sl, int slot, int v, int layer)
 {
     if (slot == TYPE_ENC) {
-        if (layer && v < ACID_TYPES && v != ACID_TYPE_PETRI && sl->type == ACID_LAYER_OFF && sl->fade == 0 &&
+        if (layer && v < ACID_TYPES && v != ACID_TYPE_PETRI && !layer_on(sl) &&
             s->layer_route[sl->idx] != ACID_ROUTE_OWN_TRACK) {
             layer_sync(sl, &s->slot[sl->idx]);
         }
@@ -2467,8 +2490,8 @@ static inline __attribute__((always_inline)) float petri_next(acid_synth_t *s, a
     return y * (PETRI_GAIN * g);
 }
 
-// Громкость смены типа: уход, переключение, приход.
-static float fade_step(acid_synth_t *s, acid_slot_t *v)
+// Громкость смены типа: уход, приход. Уход до нуля только ставит switch_pending: смена типа идёт в фазе событий.
+static float fade_step(acid_slot_t *v)
 {
     int step = v->half ? 2 : 1; // на половинной частоте сэмпл слоя - за два
     if (v->fade > 0) {
@@ -2476,7 +2499,7 @@ static float fade_step(acid_synth_t *s, acid_slot_t *v)
         v->fade -= step;
         if (v->fade <= 0) {
             v->fade = 0;
-            type_switch(s, v);
+            v->switch_pending = 1;
         }
         return g;
     }
@@ -2488,12 +2511,15 @@ static float fade_step(acid_synth_t *s, acid_slot_t *v)
 // Сэмпл слота с громкостью: голос его типа, при смене типа - с уходом и приходом.
 static float slot_next(acid_synth_t *s, acid_slot_t *v, int gate)
 {
+    if (v->switch_pending) {
+        return 0.0f; // ждём смены типа в фазе событий: старый движок не считаем
+    }
     float y = v->type == 0                 ? voice_next(s, v, gate)
               : v->type == ACID_LAYER_OFF  ? 0.0f
               : v->type == ACID_TYPE_PETRI ? (v->pet ? petri_next(s, v) : 0.0f)
                                            : plaits_next(v, gate);
     if (v->fade != 0) {
-        y *= fade_step(s, v);
+        y *= fade_step(v);
     }
     return y;
 }
@@ -2632,7 +2658,7 @@ static void slot_run(acid_synth_t *s, acid_slot_t *v, float *out, int n)
             int32_t d = (int32_t)(v->pend_at - v->now); // отпускание - на d-м сэмпле отсюда
             m = d > 1 ? (d - 1 < n ? d - 1 : n) : 0;
         }
-        if (m == 0 || v->fade != 0) {
+        if (m == 0 || v->fade != 0 || v->switch_pending) {
             slot_tick(s, v);
             *out++ = slot_next(s, v, v->nheld > 0);
             n--;
@@ -2654,10 +2680,10 @@ static void slot_run(acid_synth_t *s, acid_slot_t *v, float *out, int n)
     }
 }
 
-// Слой звучит: тип не OFF или ещё идёт уход в OFF. Выключенный не считается и в смесь не попадает.
+// Слой звучит: тип не OFF, идёт уход в OFF или ждёт смены типа. Выключенный не считается и в смесь не попадает.
 static int layer_on(const acid_slot_t *lv)
 {
-    return lv->type != ACID_LAYER_OFF || lv->fade != 0;
+    return lv->type != ACID_LAYER_OFF || lv->fade != 0 || lv->switch_pending != 0;
 }
 
 // Слой на половинную частоту или обратно: перегруз под новую частоту, высота и фильтр - на ближайшем сэмпле.
@@ -2785,7 +2811,6 @@ void acid_synth_render_src(acid_synth_t *s, acid_synth_src_t *src, size_t n)
 {
     ACID_PROF_T(t);
     slot_run(s, &s->slot[0], src->y, (int)n);
-    s->clock_now += (uint32_t)n;
     ACID_PROF_ADD(ACID_PROF_SYNTH1, t);
 }
 
@@ -2868,6 +2893,7 @@ void acid_synth_render_mix_lr(acid_synth_t *s, float *l, float *r, size_t n, con
                               const float *rv_wl, const float *rv_wr)
 {
     ACID_PROF_T(t);
+    s->clock_now += (uint32_t)n; // время клока идёт в неподвижном пути ядра 1, не в рендере V1
     uint32_t tp = ACID_PROF_NOW(); // отметка для разбивки fx
     (void)tp;
     // Стерео: панорамы по источникам, бочка в центре. Эффекты - проходами по куску: каждый зависит только от
@@ -2986,6 +3012,7 @@ void acid_synth_render_lr(acid_synth_t *s, float *l, float *r, size_t n)
     float slot1[MIX_CHUNK];
     for (size_t off = 0; off < n; off += MIX_CHUNK) {
         size_t m = n - off < MIX_CHUNK ? n - off : MIX_CHUNK;
+        acid_synth_flush_switches(s);
         acid_synth_render_slot(s, 1, slot1, m);
         acid_synth_render_with_lr(s, l + off, r + off, m, slot1);
     }
@@ -3009,6 +3036,7 @@ void acid_synth_render(acid_synth_t *s, float *out, size_t n)
     float slot1[MIX_CHUNK];
     for (size_t off = 0; off < n; off += MIX_CHUNK) {
         size_t m = n - off < MIX_CHUNK ? n - off : MIX_CHUNK;
+        acid_synth_flush_switches(s);
         acid_synth_render_slot(s, 1, slot1, m);
         acid_synth_render_with(s, out + off, m, slot1);
     }
@@ -3107,6 +3135,7 @@ int acid_synth_import(acid_synth_t *s, const void *buf, size_t len)
         b += 1 + (size_t)types * ACID_KNOBS;
         v->type = v->next_type = v->sel_type;
         v->fade = 0;
+        v->switch_pending = 0;
         type_defaults(s, v);
     }
     for (int i = 0; i < ACID_TONAL_KNOBS; i++) {

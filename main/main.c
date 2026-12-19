@@ -600,6 +600,7 @@ static void render_block(float *l, float *r)
             s_proj_loading = 0;
             s_proj_finalize = 1;
         }
+        acid_synth_flush_switches(&s_synth); // смены типа и Auto-Eco: ядро 0 спит, до будильника
         ACID_PROF_ADD(ACID_PROF_EVENTS, t_ev);
         spl_note(SPL_EV, t_evc);
         if (off == 0) {

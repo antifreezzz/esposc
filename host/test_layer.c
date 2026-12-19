@@ -77,6 +77,7 @@ TEST(test_layer2_rendered_apart)
     static float ly[ACID_SPLIT_MAX];
     float e = 0.0f;
     for (int k = 0; k < 100; k++) {
+        acid_synth_flush_switches(&b);
         acid_synth_render_layer(&b, 1, ly, ACID_SPLIT_MAX);
         for (int i = 0; i < ACID_SPLIT_MAX; i++) {
             e += fabsf(ly[i]);
@@ -95,6 +96,7 @@ TEST(test_layer1_rendered_apart)
     static float ly[ACID_SPLIT_MAX];
     float d = 0.0f, e = 0.0f;
     for (int k = 0; k < 100; k++) {
+        acid_synth_flush_switches(&b);
         acid_synth_render_layer(&b, 0, ly, ACID_SPLIT_MAX);
         acid_synth_render_src(&a, &sa, ACID_SPLIT_MAX);
         acid_synth_render_src(&b, &sb, ACID_SPLIT_MAX);

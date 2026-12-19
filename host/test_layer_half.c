@@ -34,8 +34,13 @@ static void note(int on, int n)
 
 static void render(float *a, float *b, int n)
 {
-    acid_synth_render_layer(&f, 0, a, (size_t)n);
-    acid_synth_render_layer(&h, 0, b, (size_t)n);
+    for (int off = 0; off < n; off += ACID_SPLIT_MAX) {
+        int m = n - off < ACID_SPLIT_MAX ? n - off : ACID_SPLIT_MAX;
+        acid_synth_flush_switches(&f);
+        acid_synth_flush_switches(&h);
+        acid_synth_render_layer(&f, 0, a + off, (size_t)m);
+        acid_synth_render_layer(&h, 0, b + off, (size_t)m);
+    }
 }
 
 static float rms(const float *x, int n)

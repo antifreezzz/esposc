@@ -6,6 +6,7 @@
 
 #include "plaits/dsp/voice.h"
 #include "plaits/user_data.h"
+#include "stmlib/utils/random.h"
 
 // Plaits считает высоту от частоты кодека своего железа (kCorrectedSampleRate 47872.34 Гц), мы играем на
 // честных 48000: без поправки все его модели на 4.6 цента выше 303 и PETRI. 12 * log2(48000 / 47872.34).
@@ -14,6 +15,7 @@ static const float kTuneFix = -0.046105f;
 struct acid_plaits {
     plaits::Voice voice;
     char ram[16384]; // общий буфер движков, как в прошивке Plaits
+    uint32_t rng_state; // состояние Random голоса: шумовые модели не зависят от соседей и ядра
 };
 
 // В прошивке Plaits движки лежат статикой: всё, что Init не заполняет, молчит нулями. У нас голос из кучи,
@@ -43,8 +45,12 @@ extern "C" acid_plaits_t *acid_plaits_test_create_dirty(int fill)
 
 extern "C" void acid_plaits_init(acid_plaits_t *p)
 {
+    uint32_t saved = stmlib::Random::state();
+    stmlib::Random::Seed(0x21);
     stmlib::BufferAllocator alloc(p->ram, sizeof p->ram);
     p->voice.Init(&alloc);
+    p->rng_state = stmlib::Random::state();
+    stmlib::Random::Seed(saved);
 }
 
 extern "C" void acid_plaits_set_user_data(const uint8_t *page)
@@ -84,7 +90,11 @@ extern "C" void acid_plaits_render(acid_plaits_t *p, const acid_plaits_params_t 
     m.trigger_patched = !pp->sustained;
     m.level_patched = true;
 
+    uint32_t saved = stmlib::Random::state();
+    stmlib::Random::Seed(p->rng_state);
     p->voice.Render(patch, m, out, (size_t)n); // выход float, без 16-битной сетки модуля
+    p->rng_state = stmlib::Random::state();
+    stmlib::Random::Seed(saved);
 }
 
 extern "C" float acid_plaits_test_rcp(float x) { return stmlib::EspRcp(x); }

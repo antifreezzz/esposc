@@ -70,6 +70,7 @@ typedef struct {
     int sel_type;      // выбранный тип (звучит после ухода текущего)
     int next_type;     // куда переходим после ухода звука
     int fade;          // смена типа: > 0 уход звука, < 0 приход, сэмплов осталось
+    uint8_t switch_pending; // уход дошёл до нуля: type_switch ждёт фазы событий
     int half;          // слой на половинной частоте: считается каждый второй сэмпл
     int hph;           // фаза половинной частоты: 1 - этот сэмпл посчитан
     float hlast;       // последний посчитанный сэмпл слоя
@@ -276,6 +277,8 @@ void acid_synth_set_bank(acid_synth_t *s, const acid_bank_t *b);
 #define ACID_DUCK_UP (1.0f / 2400.0f)   // 50 мс назад
 void acid_synth_set_load(acid_synth_t *s, float load);
 void acid_synth_render(acid_synth_t *s, float *out, size_t n);
+// Смены типа, чей уход закончился в рендере: звать в фазе событий ядра 1 между кусками.
+void acid_synth_flush_switches(acid_synth_t *s);
 // Рендер по частям (слот 1 на другом ядре): сырой выход слота k (сейчас только k = 1),
 // затем всё остальное с готовым слотом 1 из буфера. Вместе звучат как acid_synth_render.
 void acid_synth_render_slot(acid_synth_t *s, int k, float *out, size_t n);

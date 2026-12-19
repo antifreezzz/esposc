@@ -38,6 +38,8 @@ static int same_as_whole(const acid_demo_song_t *song, int seconds)
         for (int i = 0; i < n; i++) {
             acid_synth_midi(&b, &ev[i]);
         }
+        acid_synth_flush_switches(&a);
+        acid_synth_flush_switches(&b);
         acid_synth_render_slot(&a, 1, s1, CH);
         acid_synth_render_with_lr(&a, la, ra, CH, s1);
         acid_synth_render_slot(&b, 1, s1, CH);
@@ -81,6 +83,7 @@ static void layout_run(const acid_demo_song_t *song, int chunks, const acid_spli
         for (int i = 0; i < n; i++) {
             acid_synth_midi(&b, &ev[i]);
         }
+        acid_synth_flush_switches(&b);
         int ready = next;
         next ^= 1;
         // Ядро 0: тарелки и перкуссия куска, ударка по плану, потом посыл прошлого куска.
@@ -137,6 +140,178 @@ TEST(test_split_layout_demo_bit_exact) { CHECK(layout_same(&acid_demo_song, 300)
 
 TEST(test_split_layout_stress_bit_exact) { CHECK(layout_same(&acid_stress_song, 40)); }
 
+// Шумовые модели Plaits (17, 22, 23) на отдельных голосах: RNG у каждого голоса свой, поэтому порядок
+// рендера slot0, slot1 и layer0 не меняет ни одного сэмпла.
+static void noise_init(acid_synth_t *s)
+{
+    acid_synth_init(s, SR);
+    acid_synth_notes_off(s);
+    acid_synth_set_knob(s, 6, 1, 18);               // slot0: модель 17
+    acid_synth_set_knob(s, 7, 1, 23);               // slot1: модель 22
+    acid_synth_set_knob(s, ACID_PAGE_LAYER1, 1, 24); // layer0: модель 23
+    static float l[CH], r[CH];
+    for (int k = 0; k < 16; k++) { // уход старых типов и приход новых
+        acid_synth_flush_switches(s);
+        acid_synth_render_lr(s, l, r, CH);
+    }
+    acid_midi_event_t on0 = {.type = ACID_MIDI_NOTE_ON, .ch = 4, .d1 = 45, .d2 = 110};
+    acid_midi_event_t on1 = {.type = ACID_MIDI_NOTE_ON, .ch = 5, .d1 = 52, .d2 = 110};
+    acid_synth_midi(s, &on0); // slot0 и layer0 (маршрут по умолчанию LAYER S1)
+    acid_synth_midi(s, &on1); // slot1
+}
+
+static int noise_split_same(int chunks)
+{
+    static acid_synth_side_t side;
+    static acid_synth_src_t src;
+    static float s1[CH], ly0[CH], ly1[CH], wl[CH], wr[CH];
+    float la[CH], ra[CH], lb[CH], rb[CH];
+    noise_init(&a);
+    noise_init(&b);
+    CHECK(a.slot[0].type == 18 && a.slot[1].type == 23 && a.layer[0].type == 24);
+    CHECK(a.slot[0].fade == 0 && a.slot[1].fade == 0 && a.layer[0].fade == 0);
+    int same = 1;
+    double energy = 0.0;
+    for (int k = 0; k < chunks; k++) {
+        acid_synth_render_lr(&a, la, ra, CH);
+        acid_synth_flush_switches(&b);
+        int order = k % 3;
+        if (order == 0) {
+            acid_synth_render_src(&b, &src, CH);
+            acid_synth_render_layer(&b, 0, ly0, CH);
+            acid_synth_render_layer(&b, 1, ly1, CH);
+            acid_synth_render_slot(&b, 1, s1, CH);
+        } else if (order == 1) {
+            acid_synth_render_slot(&b, 1, s1, CH);
+            acid_synth_render_layer(&b, 0, ly0, CH);
+            acid_synth_render_layer(&b, 1, ly1, CH);
+            acid_synth_render_src(&b, &src, CH);
+        } else {
+            acid_synth_render_layer(&b, 0, ly0, CH);
+            acid_synth_render_slot(&b, 1, s1, CH);
+            acid_synth_render_src(&b, &src, CH);
+            acid_synth_render_layer(&b, 1, ly1, CH);
+        }
+        acid_synth_render_drums(&b, &src, CH);
+        acid_synth_render_side(&b, &side, CH);
+        acid_synth_render_reverb(&b, b.rv_prev, wl, wr, CH);
+        acid_synth_render_mix_lr(&b, lb, rb, CH, s1, ly0, ly1, &src, &side, b.rv_prev, wl, wr);
+        same &= memcmp(la, lb, sizeof la) == 0 && memcmp(ra, rb, sizeof ra) == 0;
+        for (int i = 0; i < CH; i++) {
+            energy += (double)la[i] * la[i] + (double)ra[i] * ra[i];
+        }
+    }
+    CHECK(energy > 0.01); // модели реально звучат, а не тишина
+    return same;
+}
+
+TEST(test_split_noise_rng_bit_exact) { CHECK(noise_split_same(90)); }
+
+// Один кусок: цельный acid_synth_render_lr в a и раздельный путь в b, как в main.c.
+// Сверяем и звук, и состояние переключателей типа с Auto-Eco: flush ровно раз на кусок, до slot[1].
+static int switch_chunk_same(float *la, float *ra, float *lb, float *rb)
+{
+    static acid_synth_side_t side;
+    static acid_synth_src_t src;
+    static float s1[CH], ly0[CH], ly1[CH], wl[CH], wr[CH];
+    acid_synth_render_lr(&a, la, ra, CH);
+    acid_synth_flush_switches(&b);
+    acid_synth_render_slot(&b, 1, s1, CH);
+    acid_synth_render_layer(&b, 0, ly0, CH);
+    acid_synth_render_layer(&b, 1, ly1, CH);
+    acid_synth_render_src(&b, &src, CH);
+    acid_synth_render_drums(&b, &src, CH);
+    acid_synth_render_side(&b, &side, CH);
+    acid_synth_render_reverb(&b, b.rv_prev, wl, wr, CH);
+    acid_synth_render_mix_lr(&b, lb, rb, CH, s1, ly0, ly1, &src, &side, b.rv_prev, wl, wr);
+    int same = memcmp(la, lb, CH * sizeof(float)) == 0 && memcmp(ra, rb, CH * sizeof(float)) == 0;
+    same &= a.slot[1].type == b.slot[1].type && a.slot[1].switch_pending == b.slot[1].switch_pending;
+    same &= a.slot[1].fade == b.slot[1].fade;
+    same &= a.auto_half[0] == b.auto_half[0] && a.auto_half[1] == b.auto_half[1];
+    same &= a.layer[0].type == b.layer[0].type && a.layer[1].type == b.layer[1].type;
+    return same;
+}
+
+// slot[1] меняет тип на модель 22 с перегрузом 127, пока layer[0] включён и звучит.
+// Уход типа заканчивается внутри куска, но смена типа и Auto-Eco идут строго между кусками.
+TEST(test_split_type_switch_layer_active)
+{
+    static float la[CH], ra[CH], lb[CH], rb[CH];
+    acid_synth_t *ss[2] = {&a, &b};
+    for (int k = 0; k < 2; k++) {
+        acid_synth_t *s = ss[k];
+        acid_synth_init(s, SR);
+        acid_synth_set_knob(s, ACID_PAGE_LAYER1, 1, 21);     // layer0: MODAL
+        acid_synth_set_knob(s, ACID_PAGE_LAYER1, 13, 127);   // перегруз: 732 мкс
+        acid_synth_set_knob(s, ACID_PAGE_LAYER1 + 1, 1, 21); // layer1: MODAL без перегруза, 537 мкс
+        acid_synth_set_route(s, 1, ACID_ROUTE_OWN_TRACK);    // layer0 младше по приоритету Auto-Eco
+        acid_midi_event_t n4 = {.type = ACID_MIDI_NOTE_ON, .ch = 4, .d1 = 45, .d2 = 110};
+        acid_midi_event_t n5 = {.type = ACID_MIDI_NOTE_ON, .ch = 5, .d1 = 52, .d2 = 110};
+        acid_midi_event_t n7 = {.type = ACID_MIDI_NOTE_ON, .ch = 7, .d1 = 57, .d2 = 110};
+        acid_synth_midi(s, &n4); // slot0 и layer0
+        acid_synth_midi(s, &n5); // slot1
+        acid_synth_midi(s, &n7); // layer1 по своей дорожке
+        CHECK(s->auto_half[0] == 0 && s->auto_half[1] == 0);
+    }
+    int same = 1;
+    double energy = 0.0;
+    // Прогрев: слои выходят из OFF, slot[1] ещё на прежнем типе 11.
+    for (int k = 0; k < 12; k++) {
+        same &= switch_chunk_same(la, ra, lb, rb);
+        for (int i = 0; i < CH; i++) {
+            energy += (double)la[i] * la[i] + (double)ra[i] * ra[i];
+        }
+    }
+    CHECK(same);
+    CHECK(energy > 0.001);
+    CHECK(a.layer[0].type == 21 && a.layer[1].type == 21);
+    CHECK(a.layer[0].nheld > 0 && a.layer[1].nheld > 0);
+    CHECK(a.slot[1].type == 11 && a.slot[1].switch_pending == 0);
+    CHECK(a.auto_half[0] == 0 && a.auto_half[1] == 0);
+
+    // Модель 22 с перегрузом 127: сумма цен голосов ядра 0 переходит порог Auto-Eco.
+    acid_synth_set_knob(&a, 7, 1, 22);
+    acid_synth_set_knob(&a, 7, 13, 127);
+    acid_synth_set_knob(&b, 7, 1, 22);
+    acid_synth_set_knob(&b, 7, 13, 127);
+    CHECK(a.auto_half[0] == 1 && a.auto_half[1] == 0);
+    CHECK(b.auto_half[0] == 1 && b.auto_half[1] == 0);
+
+    // Уход 192 сэмпла и приход идут кусками по 32: смена типа только между кусками.
+    same = 1;
+    energy = 0.0;
+    for (int k = 0; k < 12; k++) {
+        same &= switch_chunk_same(la, ra, lb, rb);
+        for (int i = 0; i < CH; i++) {
+            energy += (double)la[i] * la[i] + (double)ra[i] * ra[i];
+        }
+    }
+    CHECK(same);
+    CHECK(energy > 0.001);
+    CHECK(a.slot[1].type == 22 && b.slot[1].type == 22);
+    CHECK(a.layer[0].type == 21 && a.layer[0].nheld > 0 && a.layer[0].half == 1);
+    CHECK(a.auto_half[0] == 1 && a.auto_half[1] == 0);
+}
+
+// clock_now растёт в неподвижном пути микса одинаково для цельного и раздельного рендера.
+TEST(test_split_clock_now_advances)
+{
+    float la[CH], ra[CH], lb[CH], rb[CH], s1[CH];
+    acid_synth_init(&a, SR);
+    acid_synth_init(&b, SR);
+    int same = 1;
+    for (int k = 0; k < 10; k++) {
+        acid_synth_render_lr(&a, la, ra, CH);
+        acid_synth_flush_switches(&b);
+        acid_synth_render_slot(&b, 1, s1, CH);
+        acid_synth_render_with_lr(&b, lb, rb, CH, s1);
+        same &= a.clock_now == b.clock_now;
+        same &= a.clock_now == (uint32_t)((k + 1) * CH);
+    }
+    CHECK(same);
+    CHECK(a.clock_now == 10 * CH);
+}
+
 // Выбор раскладки по измеренным ценам участков (мкс за кусок).
 TEST(test_split_choose)
 {
@@ -171,6 +346,9 @@ int main(void)
     RUN(test_split_stress_bit_exact);
     RUN(test_split_layout_demo_bit_exact);
     RUN(test_split_layout_stress_bit_exact);
+    RUN(test_split_noise_rng_bit_exact);
+    RUN(test_split_type_switch_layer_active);
+    RUN(test_split_clock_now_advances);
     RUN(test_split_choose);
     TEST_MAIN_END();
 }

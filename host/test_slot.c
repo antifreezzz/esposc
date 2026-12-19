@@ -231,6 +231,75 @@ TEST(test_slot_knob_memory)
     CHECK_NEAR(s.slot[1].pp.harmonics, 0.5f, 1e-6f); // синт 2 со своей памятью
 }
 
+// Смена типа не выполняется посреди рендера: уход ставит switch_pending, а type_switch идёт только в фазе событий.
+TEST(test_slot_switch_pending_out_of_render)
+{
+    live();
+    page(6);
+    on(BASS, 45, 127);
+    rms(960);
+    cc(2, FM2);
+    CHECK(s.slot[0].type == 0);
+    CHECK(s.slot[0].fade > 0);
+    CHECK(s.slot[0].switch_pending == 0);
+    static acid_synth_src_t src;
+    for (int i = 0; i < 3; i++) {
+        acid_synth_render_src(&s, &src, ACID_SPLIT_MAX); // уход 192 сэмпла
+    }
+    CHECK(s.slot[0].type == 0); // старый тип ещё не сменён рендером
+    CHECK(s.slot[0].fade == 0);
+    CHECK(s.slot[0].switch_pending == 1);
+    uint32_t now0 = s.slot[0].now;
+    acid_synth_render_src(&s, &src, ACID_SPLIT_MAX);
+    int zeros = 1;
+    for (int i = 0; i < ACID_SPLIT_MAX; i++) {
+        zeros &= src.y[i] == 0.0f;
+    }
+    CHECK(zeros); // пока висит смена, голос молчит
+    CHECK(s.slot[0].type == 0);
+    CHECK(s.slot[0].switch_pending == 1);
+    CHECK(s.slot[0].now == now0 + ACID_SPLIT_MAX); // время голоса идёт
+    acid_synth_flush_switches(&s);                 // фаза событий
+    CHECK(s.slot[0].switch_pending == 0);
+    CHECK(s.slot[0].type == FM2);
+    CHECK(s.slot[0].fade == -192);
+    for (int i = 0; i < 3; i++) {
+        acid_synth_render_src(&s, &src, ACID_SPLIT_MAX); // приход нового типа
+    }
+    CHECK(s.slot[0].type == FM2);
+    CHECK(s.slot[0].fade == 0);
+    CHECK(s.slot[0].switch_pending == 0);
+    acid_synth_render_slot(&s, 0, buf, 4800);
+    double sq = 0.0;
+    for (int i = 0; i < 4800; i++) {
+        sq += (double)buf[i] * buf[i];
+    }
+    CHECK(sq > 0.01); // новый тип после прихода звучит
+}
+
+// Смена типа на ещё не сброшенный switch_pending: flush берёт последний выбранный тип, без лишнего ухода.
+TEST(test_slot_switch_pending_retypes)
+{
+    live();
+    page(6);
+    on(BASS, 45, 127);
+    rms(960);
+    cc(2, FM2);
+    static acid_synth_src_t src;
+    for (int i = 0; i < 3; i++) {
+        acid_synth_render_src(&s, &src, ACID_SPLIT_MAX);
+    }
+    CHECK(s.slot[0].switch_pending == 1);
+    cc(2, 3); // передумали, пока смена висит
+    CHECK(s.slot[0].type == 0);
+    CHECK(s.slot[0].fade == 0);
+    CHECK(s.slot[0].switch_pending == 1);
+    acid_synth_flush_switches(&s);
+    CHECK(s.slot[0].type == 3);
+    CHECK(s.slot[0].switch_pending == 0);
+    CHECK(s.slot[0].fade == -192);
+}
+
 // Ручка сразу после смены типа (тип ещё уходит) - выбранному типу, как на экране, а не уходящему.
 TEST(test_slot_knob_during_switch)
 {
@@ -566,6 +635,8 @@ int main(void)
     RUN(test_plaits_slot_slide);
     RUN(test_slot_type_switch_no_click);
     RUN(test_slot_knob_memory);
+    RUN(test_slot_switch_pending_out_of_render);
+    RUN(test_slot_switch_pending_retypes);
     RUN(test_slot_knob_during_switch);
     RUN(test_slot_plaits_page);
     RUN(test_slot_idle_plaits_silent);

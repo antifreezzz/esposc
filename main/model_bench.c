@@ -55,6 +55,7 @@ static uint32_t bench_slot(int type, int drive)
     acid_synth_set_knob(&s_synth, 6, 1, type); // индекс ручки с 0: энкодер 2
     acid_synth_set_knob(&s_synth, 6, 13, drive); // энкодер 14
     for (int i = 0; i < 30; i++) {
+        acid_synth_flush_switches(&s_synth);
         acid_synth_render_slot(&s_synth, 0, out, 32); // смена типа: уход и приход
     }
     uint64_t cycles = 0;
@@ -64,6 +65,7 @@ static uint32_t bench_slot(int type, int drive)
             acid_midi_event_t e = {.type = ACID_MIDI_NOTE_ON, .ch = 4, .d1 = (uint8_t)(33 + (i / 6000) % 12), .d2 = 100};
             acid_synth_midi(&s_synth, &e);
         }
+        acid_synth_flush_switches(&s_synth);
         uint32_t t = esp_cpu_get_cycle_count();
         acid_synth_render_slot(&s_synth, 0, out, 32);
         cycles += esp_cpu_get_cycle_count() - t;
