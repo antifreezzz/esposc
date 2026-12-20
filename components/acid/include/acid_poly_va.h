@@ -42,8 +42,8 @@ typedef struct {
     float fenv;      // AD-огибающая фильтра 0..1
     float ic1, ic2;  // состояние TPT SVF
     float g, k, a1, a2, a3;
-    int ctrl;        // сэмплов до пересчёта коэффициентов/частот
-    int wave_mode;   // снимок формы на подкусок
+    int ctrl;        // сброшен в 0 при смене частоты/параметров (совместимость)
+    int wave_mode;   // снимок формы голоса
 } acid_poly_va_voice_t;
 
 typedef struct {
@@ -60,6 +60,7 @@ typedef struct {
     float dec_coef;  // коэффициент спада громкости
     float rel_coef;  // коэффициент отпускания
     float sus;       // уровень sustain 0..1
+    float base_a1, base_a2, base_a3; // кеш SVF при fenv = 0 (без exp2/tan/rcp)
     uint32_t age;    // счётчик нажатий
     acid_poly_va_voice_t v[ACID_POLY_VA_VOICES];
 } acid_poly_va_t;

@@ -321,6 +321,42 @@ TEST(test_poly_ep_nyquist_clamp)
     }
 }
 
+TEST(test_poly_ep_caches_pitch_and_rate)
+{
+    static acid_poly_ep_t e;
+    acid_poly_ep_init(&e, SR);
+    acid_poly_ep_set_param(&e, ACID_PEP_DETUNE, 127);
+    acid_poly_ep_note_on(&e, 57, 220.0f, 0.8f, 0);
+    acid_poly_ep_voice_t *v = NULL;
+    for (int k = 0; k < ACID_POLY_EP_VOICES; k++) {
+        if (e.v[k].active && e.v[k].note == 57) {
+            v = &e.v[k];
+        }
+    }
+    CHECK(v != NULL);
+    if (!v) {
+        return;
+    }
+    float inc1 = v->inc1, inc2 = v->inc2;
+    CHECK(inc1 > 0.0f && inc2 > inc1);
+    CHECK(v->incm <= 0.45f);
+
+    // retune пересчитывает приращения сразу, без рендера.
+    acid_poly_ep_retune(&e, 57, 440.0f);
+    CHECK_NEAR(v->inc1, inc1 * 2.0f, inc1 * 0.001f);
+    CHECK_NEAR(v->incm, v->inc1 * 14.0f, v->inc1 * 0.02f);
+
+    // set_param меняет расстройку второго слоя сразу.
+    float old_inc2 = v->inc2;
+    acid_poly_ep_set_param(&e, ACID_PEP_DETUNE, 0);
+    CHECK(v->inc2 < old_inc2 * 0.99f);
+
+    // set_rate пересчитывает частоты активных голосов сразу.
+    float before = v->inc1;
+    acid_poly_ep_set_rate(&e, 24000.0f);
+    CHECK_NEAR(v->inc1, before * 2.0f, before * 0.001f);
+}
+
 int main(void)
 {
     RUN(test_poly_ep_pitch_goertzel);
@@ -331,5 +367,6 @@ int main(void)
     RUN(test_poly_ep_half_rate_pitch);
     RUN(test_poly_ep_render_tail_returns_active);
     RUN(test_poly_ep_nyquist_clamp);
+    RUN(test_poly_ep_caches_pitch_and_rate);
     TEST_MAIN_END();
 }

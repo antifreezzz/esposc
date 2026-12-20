@@ -32,7 +32,6 @@ typedef struct {
     float phase1, phase2, mod_phase;
     float inc1, inc2, incm;
     float amp, tine_env, bark_env;
-    float lp;        // состояние tilt EQ
     int ctrl;
 } acid_poly_ep_voice_t;
 
@@ -40,9 +39,10 @@ typedef struct {
     float sr, inv_sr;
     uint8_t raw[16];
     float char_norm, tine_norm, bark_norm;
-    float bell_coef, bark_coef, decay_coef, rel_coef;
+    float bell_coef, bark_coef, decay_coef, rel_coef, att_rate;
     float trem_inc, trem_depth, trem_phase;
     float tilt, tilt_coef, detune;
+    float lp;        // состояние моно tilt EQ
     uint32_t age;
     acid_poly_ep_voice_t v[ACID_POLY_EP_VOICES];
 } acid_poly_ep_t;

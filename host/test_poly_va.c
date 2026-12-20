@@ -239,6 +239,74 @@ TEST(test_poly_va_render_tail_returns_active)
     }
 }
 
+TEST(test_poly_va_caches_pitch_wave_and_rate)
+{
+    static acid_poly_va_t e;
+    acid_poly_va_init(&e, SR);
+    acid_poly_va_set_param(&e, ACID_PVA_PW_DET, 127); // расстройка вверх
+    acid_poly_va_note_on(&e, 57, 220.0f, 0.8f, 0);
+    acid_poly_va_voice_t *v = NULL;
+    for (int k = 0; k < ACID_POLY_VA_VOICES; k++) {
+        if (e.v[k].active && e.v[k].note == 57) {
+            v = &e.v[k];
+        }
+    }
+    CHECK(v != NULL);
+    if (!v) {
+        return;
+    }
+    float inc1 = v->inc1, inc2 = v->inc2;
+    CHECK(inc1 > 0.0f && inc2 > inc1);
+    CHECK_NEAR(v->idt1 * inc1, 1.0f, 1e-4f);
+    CHECK_NEAR(v->idt2 * inc2, 1.0f, 1e-4f);
+
+    // retune пересчитывает inc/idt сразу, без рендера.
+    acid_poly_va_retune(&e, 57, 440.0f);
+    CHECK_NEAR(v->inc1, inc1 * 2.0f, inc1 * 0.001f);
+    CHECK_NEAR(v->idt1 * v->inc1, 1.0f, 1e-4f);
+
+    // set_param меняет расстройку и форму без ожидания рендера.
+    float old_inc2 = v->inc2;
+    acid_poly_va_set_param(&e, ACID_PVA_PW_DET, 0);
+    CHECK(v->inc2 < old_inc2 * 0.98f);
+    CHECK_NEAR(v->idt2 * v->inc2, 1.0f, 1e-4f);
+
+    acid_poly_va_set_param(&e, ACID_PVA_WAVE, 20);
+    CHECK(v->wave_mode == 0);
+    acid_poly_va_set_param(&e, ACID_PVA_WAVE, 120);
+    CHECK(v->wave_mode == 2);
+
+    // set_rate пересчитывает приращения активных голосов сразу.
+    float before = v->inc1;
+    acid_poly_va_set_rate(&e, 24000.0f);
+    CHECK_NEAR(v->inc1, before * 2.0f, before * 0.001f);
+    CHECK_NEAR(v->idt1 * v->inc1, 1.0f, 1e-4f);
+}
+
+TEST(test_poly_va_wave_modes_finite)
+{
+    static const uint8_t waves[3] = {0, 64, 127};
+    for (int w = 0; w < 3; w++) {
+        static acid_poly_va_t e;
+        acid_poly_va_init(&e, SR);
+        acid_poly_va_set_param(&e, ACID_PVA_WAVE, waves[w]);
+        acid_poly_va_set_param(&e, ACID_PVA_PW_DET, 40);
+        acid_poly_va_set_param(&e, ACID_PVA_CUTOFF, 100);
+        acid_poly_va_set_param(&e, ACID_PVA_FENV, 64);
+        acid_poly_va_note_on(&e, 57, 220.0f, 0.8f, 1);
+        float out[64];
+        double energy = 0.0;
+        int finite = 1;
+        CHECK(acid_poly_va_render(&e, out, 64) == 1);
+        for (int i = 0; i < 64; i++) {
+            finite &= isfinite(out[i]);
+            energy += (double)out[i] * out[i];
+        }
+        CHECK(finite);
+        CHECK(energy > 1e-6);
+    }
+}
+
 int main(void)
 {
     RUN(test_poly_va_pitch_goertzel);
@@ -246,5 +314,7 @@ int main(void)
     RUN(test_poly_va_sleeps_after_release);
     RUN(test_poly_va_half_rate_pitch);
     RUN(test_poly_va_render_tail_returns_active);
+    RUN(test_poly_va_caches_pitch_wave_and_rate);
+    RUN(test_poly_va_wave_modes_finite);
     TEST_MAIN_END();
 }

@@ -451,16 +451,16 @@ TEST(test_sched_slot_cost)
     memset(&v, 0, sizeof v);
     memset(v.knob, KNOB_NONE, sizeof v.knob);
     CHECK(ACID_CORE0_ECO_US == 1650);
-    CHECK(DRIVE_COST_US == 195);
-    CHECK(PETRI_COST_US == 350);
+    CHECK(DRIVE_COST_US == 260);
+    CHECK(PETRI_COST_US == 267);
     CHECK(DRAW_COST_US == 288);
-    CHECK(POLY_VA_COST_US == 661);
-    CHECK(POLY_EP_COST_US == 743);
+    CHECK(POLY_VA_COST_US == 392);
+    CHECK(POLY_EP_COST_US == 382);
     CHECK(PLAITS_COST_US[0] == 334 && PLAITS_COST_US[20] == 537 && PLAITS_COST_US[23] == 132);
 
     v.type = v.sel_type = 0;
     CHECK(acid_sched_slot_cost_us(&v) == ACID_303_COST_US);
-    CHECK(acid_sched_slot_cost_us(&v) == 146);
+    CHECK(acid_sched_slot_cost_us(&v) == 133);
     CHECK(acid_sched_table_chunk_us(&v) == (ACID_303_COST_US + 1) / 3);
     v.type = v.sel_type = ACID_TYPE_PETRI;
     CHECK(acid_sched_slot_cost_us(&v) == PETRI_COST_US);
@@ -474,7 +474,7 @@ TEST(test_sched_slot_cost)
     CHECK(table_ok);
     v.type = v.sel_type = 0;
     v.drv.drive = 1;
-    CHECK(acid_sched_slot_cost_us(&v) == 146 + DRIVE_COST_US);
+    CHECK(acid_sched_slot_cost_us(&v) == 133 + DRIVE_COST_US);
     v.drv.drive = 0;
     v.type = 0;
     v.sel_type = 21;
@@ -524,9 +524,9 @@ TEST(test_sched_auto_eco)
     const int def_routes[4] = {ACID_ROUTE_OWN, ACID_ROUTE_OWN, ACID_ROUTE_LAYER, ACID_ROUTE_LAYER};
     eco_reset(&s, def_routes);
     for (int k = 0; k < ACID_VOICES; k++) {
-        sched_slot_set(&s.voice[k], MODAL, 1);
+        sched_slot_set(&s.voice[k], 5, 1);
     }
-    s.sched_fx_us = 100;
+    s.sched_fx_us = 200;
     acid_sched_auto_eco(&s);
     CHECK(s.auto_half[0] == 0 && s.auto_half[1] == 0 && s.auto_half[2] == 1 && s.auto_half[3] == 0);
 

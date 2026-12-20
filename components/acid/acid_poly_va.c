@@ -6,7 +6,6 @@
 #include "acid_math.h"
 #include "acid_osc.h"
 
-#define PVA_CTRL_BLOCK 16
 #define PVA_SUS_EPS 1e-4f
 
 static const uint8_t PVA_DEFAULT[16] = {0, 0, 64, 64, 64, 64, 64, 67, 64, 64, 64, 64, 64, 0, 64, 0};
@@ -60,11 +59,50 @@ static void pva_recalc_param(acid_poly_va_t *e, int id)
     }
 }
 
+// Кеш SVF на fenv = 0: base-коэффициенты не зависят от огибающей фильтра.
+static void pva_recalc_base(acid_poly_va_t *e)
+{
+    float cutoff = e->cutoff_hz;
+    float max_fc = 0.45f * e->sr;
+    if (cutoff < 20.0f) {
+        cutoff = 20.0f;
+    } else if (cutoff > max_fc) {
+        cutoff = max_fc;
+    }
+    float g = acid_tan_fine(3.14159265f * cutoff * e->inv_sr);
+    float k = e->res_k;
+    float a1 = acid_rcp(1.0f + g * (g + k));
+    e->base_a1 = a1;
+    e->base_a2 = g * a1;
+    e->base_a3 = g * e->base_a2;
+}
+
 static void pva_recalc_all(acid_poly_va_t *e)
 {
     for (int i = 2; i <= 12; i++) {
         pva_recalc_param(e, i);
     }
+    pva_recalc_base(e);
+}
+
+// Приращения и idt кешируются на контрольных событиях, не в рендере.
+static void pva_voice_pitch(acid_poly_va_t *e, acid_poly_va_voice_t *v)
+{
+    float base = v->hz * e->inv_sr;
+    if (base < 1e-7f) {
+        base = 1e-7f;
+    } else if (base > 0.45f) {
+        base = 0.45f;
+    }
+    v->inc1 = base;
+    v->inc2 = base * e->detune;
+    if (v->inc2 > 0.45f) {
+        v->inc2 = 0.45f;
+    }
+    v->inc3 = base * 0.5f;
+    v->idt1 = acid_rcp(v->inc1);
+    v->idt2 = acid_rcp(v->inc2);
+    v->idt3 = acid_rcp(v->inc3);
 }
 
 void acid_poly_va_init(acid_poly_va_t *e, float sr)
@@ -104,7 +142,11 @@ void acid_poly_va_set_rate(acid_poly_va_t *e, float sr)
     e->inv_sr = acid_rcp(sr);
     pva_recalc_all(e);
     for (int k = 0; k < ACID_POLY_VA_VOICES; k++) {
-        e->v[k].ctrl = 0; // частоты и коэффициенты пересчитать на новой частоте
+        acid_poly_va_voice_t *v = &e->v[k];
+        if (v->active) {
+            pva_voice_pitch(e, v);
+        }
+        v->ctrl = 0; // частоты и коэффициенты пересчитать на новой частоте
     }
 }
 
@@ -167,6 +209,8 @@ void acid_poly_va_note_on(acid_poly_va_t *e, int note, float hz, float vel, int 
             v->accent = accent ? 1.35f : 1.0f;
             v->hz = hz;
             v->ctrl = 0;
+            pva_voice_pitch(e, v);
+            v->wave_mode = e->wave_mode;
             return;
         }
     }
@@ -187,6 +231,7 @@ void acid_poly_va_note_on(acid_poly_va_t *e, int note, float hz, float vel, int 
     v->ic1 = v->ic2 = 0.0f;
     v->ctrl = 0;
     v->wave_mode = e->wave_mode;
+    pva_voice_pitch(e, v);
 }
 
 void acid_poly_va_note_off(acid_poly_va_t *e, int note)
@@ -217,6 +262,7 @@ void acid_poly_va_retune(acid_poly_va_t *e, int note, float hz)
         acid_poly_va_voice_t *v = &e->v[k];
         if (v->active && v->gate && v->note == note) {
             v->hz = hz;
+            pva_voice_pitch(e, v);
             v->ctrl = 0;
         }
     }
@@ -230,75 +276,117 @@ void acid_poly_va_set_param(acid_poly_va_t *e, int param_id, uint8_t raw_val)
     e->raw[param_id] = raw_val;
     if (param_id >= 2 && param_id <= 12) {
         pva_recalc_param(e, param_id);
+        if (param_id == ACID_PVA_CUTOFF || param_id == ACID_PVA_RESO) {
+            pva_recalc_base(e);
+        }
         for (int k = 0; k < ACID_POLY_VA_VOICES; k++) {
-            e->v[k].ctrl = 0;
+            acid_poly_va_voice_t *v = &e->v[k];
+            v->ctrl = 0;
+            if (param_id == ACID_PVA_PW_DET) {
+                pva_voice_pitch(e, v);
+            } else if (param_id == ACID_PVA_WAVE) {
+                v->wave_mode = e->wave_mode;
+            }
         }
     }
 }
 
-static void pva_voice_ctrl(acid_poly_va_t *e, acid_poly_va_voice_t *v)
+// PolyBLEP с весом осциллятора: умножение на вес только в редкой ненулевой поправке.
+static inline float pva_blep_w(float t, float inc, float idt, float w)
 {
-    float base = v->hz * e->inv_sr;
-    if (base < 1e-7f) {
-        base = 1e-7f;
-    } else if (base > 0.45f) {
-        base = 0.45f;
+    if (t < inc) {
+        t *= idt;
+        return w * (t + t - t * t - 1.0f);
     }
-    v->inc1 = base;
-    v->inc2 = base * e->detune;
-    if (v->inc2 > 0.45f) {
-        v->inc2 = 0.45f;
+    if (t > 1.0f - inc) {
+        t = (t - 1.0f) * idt;
+        return w * (t * t + t + t + 1.0f);
     }
-    v->inc3 = base * 0.5f;
-    v->idt1 = acid_rcp(v->inc1);
-    v->idt2 = acid_rcp(v->inc2);
-    v->idt3 = acid_rcp(v->inc3);
-    float cutoff = e->cutoff_hz * acid_exp2_acc(e->fenv_oct * v->fenv);
-    float max_fc = 0.45f * e->sr;
-    if (cutoff < 20.0f) {
-        cutoff = 20.0f;
-    } else if (cutoff > max_fc) {
-        cutoff = max_fc;
-    }
-    float g = acid_tan_fine(3.14159265f * cutoff * e->inv_sr);
-    float k = e->res_k;
-    float a1 = acid_rcp(1.0f + g * (g + k));
-    v->g = g;
-    v->k = k;
-    v->a1 = a1;
-    v->a2 = g * a1;
-    v->a3 = g * v->a2;
-    v->ctrl = PVA_CTRL_BLOCK;
+    return 0.0f;
 }
 
-static inline float pva_blep_saw(float t, float inc, float idt)
+static inline float pva_blep_saw_w(float t, float inc, float idt, float wa, float wb, float w)
 {
-    float y = 2.0f * t - 1.0f - acid_osc_blep(t, inc, idt);
+    return wa * t + wb - pva_blep_w(t, inc, idt, w);
+}
+
+static inline float pva_blep_pulse_w(float t, float inc, float idt, float pw, float pwt, float pwb, float w)
+{
+    float d = t - pw;
+    float y;
+    if (d < 0.0f) {
+        y = pwt;
+        d += 1.0f;
+    } else {
+        y = pwb;
+    }
+    y += pva_blep_w(t, inc, idt, w);
+    y -= pva_blep_w(d, inc, idt, w);
     return y;
 }
 
-static inline float pva_blep_pulse(float t, float inc, float idt, float pw)
+// base^n раз за кусок: огибающая фильтра обновляется после цикла по сэмплам.
+static inline float pva_pow(float base, int n)
 {
-    float y = t < pw ? 1.0f : -1.0f;
-    y += acid_osc_blep(t, inc, idt);
-    float t2 = t + (1.0f - pw);
-    if (t2 >= 1.0f) {
-        t2 -= 1.0f;
+    float r = 1.0f;
+    while (n > 0) {
+        if (n & 1) {
+            r *= base;
+        }
+        base *= base;
+        n >>= 1;
     }
-    y -= acid_osc_blep(t2, inc, idt);
-    return y - (2.0f * pw - 1.0f); // без постоянной составляющей
+    return r;
 }
 
-static inline float pva_osc(int mode, float t, float inc, float idt, float pw)
-{
-    if (mode == 0) {
-        return pva_blep_saw(t, inc, idt);
-    }
-    if (mode == 1) {
-        return pva_blep_pulse(t, inc, idt, pw);
-    }
-    return 1.0f - 4.0f * fabsf(t - 0.5f);
-}
+#define PVA_RENDER_VOICE(OSC1, OSC2)                                                                          \
+    do {                                                                                                      \
+        for (int i = 0; i < n; i++) {                                                                         \
+            if (gate) {                                                                                       \
+                if (stage == 0) {                                                                             \
+                    amp += att_rate;                                                                          \
+                    if (amp >= 1.0f) {                                                                        \
+                        amp = 1.0f;                                                                           \
+                        stage = 1;                                                                            \
+                    }                                                                                         \
+                } else {                                                                                      \
+                    amp = sus + (amp - sus) * dec_coef;                                                        \
+                }                                                                                             \
+            } else {                                                                                          \
+                amp *= rel_coef;                                                                              \
+                if (amp < 1e-5f) {                                                                            \
+                    amp = 0.0f;                                                                               \
+                    active = 0;                                                                               \
+                    note = -1;                                                                                \
+                    gate = 0;                                                                                 \
+                    stage = 3;                                                                                \
+                    produced = i;                                                                             \
+                    break;                                                                                    \
+                }                                                                                             \
+            }                                                                                                 \
+            float o1 = (OSC1);                                                                                \
+            float o2 = (OSC2);                                                                                \
+            float in = o1 + o2 + (0.35f - 1.4f * fabsf(t3 - 0.5f));                                           \
+            float v3 = in - ic2;                                                                              \
+            float vv1 = a1 * ic1 + a2 * v3;                                                                   \
+            float vv2 = ic2 + a2 * ic1 + a3 * v3;                                                             \
+            ic1 = 2.0f * vv1 - ic1;                                                                           \
+            ic2 = 2.0f * vv2 - ic2;                                                                           \
+            out[i] += vv2 * amp * gain;                                                                       \
+            t1 += inc1;                                                                                       \
+            if (t1 >= 1.0f) {                                                                                 \
+                t1 -= 1.0f;                                                                                   \
+            }                                                                                                 \
+            t2 += inc2;                                                                                       \
+            if (t2 >= 1.0f) {                                                                                 \
+                t2 -= 1.0f;                                                                                   \
+            }                                                                                                 \
+            t3 += inc3;                                                                                       \
+            if (t3 >= 1.0f) {                                                                                 \
+                t3 -= 1.0f;                                                                                   \
+            }                                                                                                 \
+        }                                                                                                     \
+    } while (0)
 
 int acid_poly_va_render(acid_poly_va_t *e, float *out, int n)
 {
@@ -308,82 +396,86 @@ int acid_poly_va_render(acid_poly_va_t *e, float *out, int n)
         }
         return 0;
     }
-    if (!acid_poly_va_active(e)) {
-        memset(out, 0, (size_t)n * sizeof *out);
-        return 0;
-    }
+    memset(out, 0, (size_t)n * sizeof *out);
     int had = 0;
-    for (int i = 0; i < n; i++) {
-        float sum = 0.0f;
-        int any = 0;
-        for (int k = 0; k < ACID_POLY_VA_VOICES; k++) {
-            acid_poly_va_voice_t *v = &e->v[k];
-            if (!v->active) {
-                continue;
-            }
-            if (v->ctrl <= 0) {
-                pva_voice_ctrl(e, v);
-                v->wave_mode = e->wave_mode;
-            }
-            v->ctrl--;
-            if (v->gate) {
-                if (v->stage == 0) {
-                    v->amp += e->att_rate;
-                    if (v->amp >= 1.0f) {
-                        v->amp = 1.0f;
-                        v->stage = 1;
-                    }
-                } else {
-                    v->amp = e->sus + (v->amp - e->sus) * e->dec_coef;
-                    if (v->stage == 1 && fabsf(v->amp - e->sus) < PVA_SUS_EPS) {
-                        v->stage = 2;
-                    }
-                }
-            } else {
-                v->amp *= e->rel_coef;
-                if (v->amp < 1e-5f) {
-                    v->amp = 0.0f;
-                    v->active = 0;
-                    v->note = -1;
-                    v->gate = 0;
-                    v->stage = 3;
-                    continue;
-                }
-            }
-            v->fenv *= e->fdec_coef;
-            float t1 = v->phase1, t2 = v->phase2, t3 = v->phase3;
-            v->phase1 = t1 + v->inc1;
-            if (v->phase1 >= 1.0f) {
-                v->phase1 -= 1.0f;
-            }
-            v->phase2 = t2 + v->inc2;
-            if (v->phase2 >= 1.0f) {
-                v->phase2 -= 1.0f;
-            }
-            v->phase3 = t3 + v->inc3;
-            if (v->phase3 >= 1.0f) {
-                v->phase3 -= 1.0f;
-            }
-            float o1 = pva_osc(v->wave_mode, t1, v->inc1, v->idt1, e->pw);
-            float o2 = pva_osc(v->wave_mode, t2, v->inc2, v->idt2, e->pw);
-            float o3 = 1.0f - 4.0f * fabsf(t3 - 0.5f); // саб треугольник: меньше алиасинга
-            float in = (o1 + 0.55f * o2 + 0.35f * o3) * 0.58f;
-            float v3 = in - v->ic2;
-            float vv1 = v->a1 * v->ic1 + v->a2 * v3;
-            float vv2 = v->ic2 + v->a2 * v->ic1 + v->a3 * v3;
-            v->ic1 = 2.0f * vv1 - v->ic1;
-            v->ic2 = 2.0f * vv2 - v->ic2;
-            sum += vv2 * v->amp * v->vel * v->accent * 0.5f;
-            any |= v->active;
+    const float pw = e->pw;
+    const float poff = 1.0f - pw;
+    const float pwt = 2.0f * poff;
+    const float pwb = -2.0f * pw;
+    const float pwt2 = 0.55f * pwt;
+    const float pwb2 = 0.55f * pwb;
+    const float sus = e->sus;
+    const float att_rate = e->att_rate;
+    const float dec_coef = e->dec_coef;
+    const float rel_coef = e->rel_coef;
+    const float fdec_coef = e->fdec_coef;
+    const float fenv_oct = e->fenv_oct;
+    const float cutoff_hz = e->cutoff_hz;
+    const float inv_sr = e->inv_sr;
+    const float max_fc = 0.45f * e->sr;
+    const float pi_inv_sr = 3.14159265f * inv_sr;
+    for (int k = 0; k < ACID_POLY_VA_VOICES; k++) {
+        acid_poly_va_voice_t *v = &e->v[k];
+        if (!v->active) {
+            continue;
         }
-        out[i] = sum;
-        had |= any;
-        if (!any) {
-            if (i + 1 < n) {
-                memset(out + i + 1, 0, (size_t)(n - i - 1) * sizeof *out);
+        // Коэффициенты фильтра обновляются раз на кусок (n <= 32), не каждые 16 сэмплов.
+        float a1, a2, a3;
+        if (fenv_oct == 0.0f || v->fenv < 1e-4f) {
+            a1 = e->base_a1;
+            a2 = e->base_a2;
+            a3 = e->base_a3;
+        } else {
+            float cutoff = cutoff_hz * acid_exp2_acc(fenv_oct * v->fenv);
+            if (cutoff < 20.0f) {
+                cutoff = 20.0f;
+            } else if (cutoff > max_fc) {
+                cutoff = max_fc;
             }
-            return had;
+            float g = acid_tan_fine(pi_inv_sr * cutoff);
+            float kk = e->res_k;
+            a1 = acid_rcp(1.0f + g * (g + kk));
+            a2 = g * a1;
+            a3 = g * a2;
         }
+        float t1 = v->phase1, t2 = v->phase2, t3 = v->phase3;
+        const float inc1 = v->inc1, inc2 = v->inc2, inc3 = v->inc3;
+        const float idt1 = v->idt1, idt2 = v->idt2;
+        float amp = v->amp, ic1 = v->ic1, ic2 = v->ic2;
+        float gain = v->vel * v->accent * 0.29f; // 0.5 * 0.58: 0.58 внесён в усиление фильтра
+        int gate = v->gate, stage = v->stage, note = v->note, active = v->active;
+        int produced = n;
+        had = 1;
+        switch (v->wave_mode) {
+        case 0:
+            PVA_RENDER_VOICE(pva_blep_saw_w(t1, inc1, idt1, 2.0f, -1.0f, 1.0f),
+                             pva_blep_saw_w(t2, inc2, idt2, 1.1f, -0.55f, 0.55f));
+            break;
+        case 1:
+            PVA_RENDER_VOICE(pva_blep_pulse_w(t1, inc1, idt1, pw, pwt, pwb, 1.0f),
+                             pva_blep_pulse_w(t2, inc2, idt2, pw, pwt2, pwb2, 0.55f));
+            break;
+        default:
+            PVA_RENDER_VOICE(1.0f - 4.0f * fabsf(t1 - 0.5f), 0.55f - 2.2f * fabsf(t2 - 0.5f));
+            break;
+        }
+        if (stage == 1 && active && fabsf(amp - sus) < PVA_SUS_EPS) {
+            stage = 2;
+        }
+        v->fenv = v->fenv * pva_pow(fdec_coef, produced);
+        v->phase1 = t1;
+        v->phase2 = t2;
+        v->phase3 = t3;
+        v->amp = amp;
+        v->ic1 = ic1;
+        v->ic2 = ic2;
+        v->a1 = a1;
+        v->a2 = a2;
+        v->a3 = a3;
+        v->active = active;
+        v->gate = gate;
+        v->stage = stage;
+        v->note = note;
     }
     return had;
 }

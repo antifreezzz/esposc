@@ -20,6 +20,7 @@
 #define DRAW_GAIN 0.6f     // уровень DRAW: как out_gain 0.6 прежнего движка Plaits
 #define POLY_VA_GAIN 0.9f  // уровень суммы POLY VA относительно 303
 #define POLY_EP_GAIN 0.85f // уровень суммы POLY EP относительно 303
+#define PVA_CHUNK 32       // максимальный кусок рендера POLY VA/EP (коэффициенты фильтра - раз на кусок)
 #define PETRI_MOD_K 0.022f // сглаживание модуляций за CTRL_BLOCK: ~15 мс
 #define MIX_CHUNK ACID_SPLIT_MAX // кусок буфера слота 1 в общем рендере
 
@@ -708,9 +709,9 @@ static void poly_va_run(acid_synth_t *s, acid_voice_t *v, float *out, int n)
 {
     (void)s;
     int done = 0;
-    float tmp[CTRL_BLOCK];
+    float tmp[PVA_CHUNK];
     while (done < n) {
-        int sub = n - done < CTRL_BLOCK ? n - done : CTRL_BLOCK;
+        int sub = n - done < PVA_CHUNK ? n - done : PVA_CHUNK;
         int on = acid_poly_va_render(&v->poly.va, tmp, sub);
         if (!on && voice_drive_asleep(v)) {
             v->gain_s = v->gain;
@@ -779,9 +780,9 @@ static void poly_ep_run(acid_synth_t *s, acid_voice_t *v, float *out, int n)
 {
     (void)s;
     int done = 0;
-    float tmp[CTRL_BLOCK];
+    float tmp[PVA_CHUNK];
     while (done < n) {
-        int sub = n - done < CTRL_BLOCK ? n - done : CTRL_BLOCK;
+        int sub = n - done < PVA_CHUNK ? n - done : PVA_CHUNK;
         int on = acid_poly_ep_render(&v->poly.ep, tmp, sub);
         if (!on && voice_drive_asleep(v)) {
             v->gain_s = v->gain;
