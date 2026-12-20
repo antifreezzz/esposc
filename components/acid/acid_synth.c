@@ -2472,39 +2472,70 @@ static void mix_voices_impl(acid_synth_t *s, float *l, float *r, size_t n, const
     acid_pump_run(&s->pump, pump, (int)n);
     const float *v2p = vb[2], *v3p = vb[3];
     // Слитый цикл 4 шин: L, R, посыл дилэя и посыл реверба за один проход по куску.
-    for (size_t i = 0; i < n; i++) {
-        for (int k = 0; k < ACID_VOICES; k++) {
-            g[k] += dg[k];
-            plv[k] += dplv[k];
-            prv[k] += dprv[k];
-            dlv[k] += ddlv[k];
-            rvv[k] += drvv[k];
+    if (!moving) {
+        const float g0 = g[0], g1 = g[1], g2 = g[2], g3 = g[3];
+        const float pl0 = plv[0], pl1 = plv[1], pl2 = plv[2], pl3 = plv[3];
+        const float pr0 = prv[0], pr1 = prv[1], pr2 = prv[2], pr3 = prv[3];
+        const float dl0 = dlv[0], dl1 = dlv[1], dl2 = dlv[2], dl3 = dlv[3];
+        const float rv0 = rvv[0], rv1 = rvv[1], rv2 = rvv[2], rv3 = rvv[3];
+        const float phl = pl[ACID_PAN_HAT], pcl = pl[ACID_PAN_CLAP], psl = pl[ACID_PAN_SNARE];
+        const float phr = pr[ACID_PAN_HAT], pcr = pr[ACID_PAN_CLAP], psr = pr[ACID_PAN_SNARE];
+        const float *v0p = vb[0], *v1p = vb[1];
+        for (size_t i = 0; i < n; i++) {
+            float x0 = v0p[i] * g0;
+            float x1 = v1p[i] * g1;
+            float x2 = v2p ? v2p[i] * g2 : 0.0f;
+            float x3 = v3p ? v3p[i] * g3 : 0.0f;
+            float dl = dl0 * x0 + dl1 * x1 + dl2 * x2 + dl3 * x3;
+            float rv = rv0 * x0 + rv1 * x1 + rv2 * x2 + rv3 * x3;
+            float mix_l = pl0 * x0 + pl1 * x1 + pl2 * x2 + pl3 * x3;
+            float mix_r = pr0 * x0 + pr1 * x1 + pr2 * x2 + pr3 * x3;
+            float kick = src->kick[i], hat = src->hat[i], clap = src->clap[i], snare = src->snare[i];
+            float cl = side->cyl[i], cr = side->cyr[i]; // уже стерео с балансом
+            float ql = side->pcl[i], qr = side->pcr[i]; // перкуссия, уже с панорамой
+            float dr = hat + clap + snare + 0.5f * (cl + cr + ql + qr);
+            // Посылы до пампинга и панорамы: повторы не качаются вместе с сухим звуком. Бочка в ревёрб не идёт.
+            send[i] = dl + sd * dr;
+            rv_send[i] = rv + rsd * dr;
+            float p = pump[i];
+            l[i] = kick + p * (mix_l + phl * hat + pcl * clap + psl * snare + cl + ql);
+            r[i] = kick + p * (mix_r + phr * hat + pcr * clap + psr * snare + cr + qr);
         }
-        for (int k = 0; k < ACID_PANS; k++) {
-            pl[k] += dpl[k];
-            pr[k] += dpr[k];
+    } else {
+        for (size_t i = 0; i < n; i++) {
+            for (int k = 0; k < ACID_VOICES; k++) {
+                g[k] += dg[k];
+                plv[k] += dplv[k];
+                prv[k] += dprv[k];
+                dlv[k] += ddlv[k];
+                rvv[k] += drvv[k];
+            }
+            for (int k = 0; k < ACID_PANS; k++) {
+                pl[k] += dpl[k];
+                pr[k] += dpr[k];
+            }
+            sd += dsd;
+            rsd += drsd;
+            float x0 = vb[0][i] * g[0];
+            float x1 = vb[1][i] * g[1];
+            float x2 = v2p ? v2p[i] * g[2] : 0.0f;
+            float x3 = v3p ? v3p[i] * g[3] : 0.0f;
+            float dl = dlv[0] * x0 + dlv[1] * x1 + dlv[2] * x2 + dlv[3] * x3;
+            float rv = rvv[0] * x0 + rvv[1] * x1 + rvv[2] * x2 + rvv[3] * x3;
+            float mix_l = plv[0] * x0 + plv[1] * x1 + plv[2] * x2 + plv[3] * x3;
+            float mix_r = prv[0] * x0 + prv[1] * x1 + prv[2] * x2 + prv[3] * x3;
+            float kick = src->kick[i], hat = src->hat[i], clap = src->clap[i], snare = src->snare[i];
+            float cl = side->cyl[i], cr = side->cyr[i]; // уже стерео с балансом
+            float ql = side->pcl[i], qr = side->pcr[i]; // перкуссия, уже с панорамой
+            float dr = hat + clap + snare + 0.5f * (cl + cr + ql + qr);
+            // Посылы до пампинга и панорамы: повторы не качаются вместе с сухим звуком. Бочка в ревёрб не идёт.
+            send[i] = dl + sd * dr;
+            rv_send[i] = rv + rsd * dr;
+            l[i] = kick + pump[i] * (mix_l + pl[ACID_PAN_HAT] * hat + pl[ACID_PAN_CLAP] * clap +
+                                     pl[ACID_PAN_SNARE] * snare + cl + ql);
+            r[i] = kick + pump[i] * (mix_r + pr[ACID_PAN_HAT] * hat + pr[ACID_PAN_CLAP] * clap +
+                                     pr[ACID_PAN_SNARE] * snare + cr + qr);
         }
-        sd += dsd;
-        rsd += drsd;
-        float x0 = vb[0][i] * g[0];
-        float x1 = vb[1][i] * g[1];
-        float x2 = v2p ? v2p[i] * g[2] : 0.0f;
-        float x3 = v3p ? v3p[i] * g[3] : 0.0f;
-        float dl = dlv[0] * x0 + dlv[1] * x1 + dlv[2] * x2 + dlv[3] * x3;
-        float rv = rvv[0] * x0 + rvv[1] * x1 + rvv[2] * x2 + rvv[3] * x3;
-        float mix_l = plv[0] * x0 + plv[1] * x1 + plv[2] * x2 + plv[3] * x3;
-        float mix_r = prv[0] * x0 + prv[1] * x1 + prv[2] * x2 + prv[3] * x3;
-        float kick = src->kick[i], hat = src->hat[i], clap = src->clap[i], snare = src->snare[i];
-        float cl = side->cyl[i], cr = side->cyr[i]; // уже стерео с балансом
-        float ql = side->pcl[i], qr = side->pcr[i]; // перкуссия, уже с панорамой
-        float dr = hat + clap + snare + 0.5f * (cl + cr + ql + qr);
-        // Посылы до пампинга и панорамы: повторы не качаются вместе с сухим звуком. Бочка в ревёрб не идёт.
-        send[i] = dl + sd * dr;
-        rv_send[i] = rv + rsd * dr;
-        l[i] = kick + pump[i] * (mix_l + pl[ACID_PAN_HAT] * hat + pl[ACID_PAN_CLAP] * clap +
-                                 pl[ACID_PAN_SNARE] * snare + cl + ql);
-        r[i] = kick + pump[i] * (mix_r + pr[ACID_PAN_HAT] * hat + pr[ACID_PAN_CLAP] * clap +
-                                 pr[ACID_PAN_SNARE] * snare + cr + qr);
     }
     for (int k = 0; k < ACID_VOICES; k++) {
         acid_voice_bus_t *b = &s->voice[k].bus;

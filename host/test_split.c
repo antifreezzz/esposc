@@ -453,7 +453,9 @@ TEST(test_sched_slot_cost)
     CHECK(ACID_CORE0_ECO_US == 1650);
     CHECK(DRIVE_COST_US == 195);
     CHECK(PETRI_COST_US == 350);
-    CHECK(DRAW_COST_US == 180);
+    CHECK(DRAW_COST_US == 288);
+    CHECK(POLY_VA_COST_US == 661);
+    CHECK(POLY_EP_COST_US == 743);
     CHECK(PLAITS_COST_US[0] == 334 && PLAITS_COST_US[20] == 537 && PLAITS_COST_US[23] == 132);
 
     v.type = v.sel_type = 0;

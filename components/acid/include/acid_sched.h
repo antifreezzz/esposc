@@ -25,10 +25,10 @@ acid_split_t acid_sched_choose(const acid_synth_t *s, const acid_sched_cost_t *c
 #define ACID_CORE0_ECO_US 1650 // старый порог ядра 0 (3 * 550 мкс) для справки
 #define ACID_303_COST_US 146   // встроенный 303
 #define DRIVE_COST_US 195      // перегруз голоса за блок 96 сэмплов
-#define PETRI_COST_US 350      // чашка Петри за блок 96 сэмплов
-#define DRAW_COST_US 180       // DRAW за блок 96 сэмплов
-#define POLY_VA_COST_US 330    // POLY VA (6 голосов) за блок 96 сэмплов, уточняется на стенде
-#define POLY_EP_COST_US 360    // POLY EP (6 голосов) за блок 96 сэмплов, уточняется на стенде
+#define PETRI_COST_US 350      // чашка Петри за блок 96 сэмплов (одна нота на стенде 267)
+#define DRAW_COST_US 288       // DRAW за блок 96 сэмплов (замер build-modelbench)
+#define POLY_VA_COST_US 661    // POLY VA (6 голосов) за блок 96 сэмплов (замер build-modelbench)
+#define POLY_EP_COST_US 743    // POLY EP (6 голосов) за блок 96 сэмплов (замер build-modelbench)
 extern const uint16_t PLAITS_COST_US[24];
 
 // Защита от запаздывания замера: после note-on измеренная цена спящего голоса мала, поэтому

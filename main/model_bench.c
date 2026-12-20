@@ -47,9 +47,10 @@ static uint32_t bench_model(acid_plaits_t *p, int model)
 }
 
 // Слот синта 1 целиком (тип type, 0 - 303): нота держится, новая каждые 125 мс.
-static uint32_t bench_slot(int type, int drive)
+static uint32_t bench_slot_n(int type, int drive, int chord_n)
 {
     static float out[32];
+    static const uint8_t chord[6] = {45, 48, 52, 55, 57, 60};
     acid_synth_init(&s_synth, (float)SR);
     acid_synth_notes_off(&s_synth);
     acid_synth_set_knob(&s_synth, 6, 1, type); // индекс ручки с 0: энкодер 2
@@ -62,8 +63,15 @@ static uint32_t bench_slot(int type, int drive)
     int n = SR * SECONDS;
     for (int i = 0; i + 32 <= n; i += 32) {
         if (i % 6000 < 32) {
-            acid_midi_event_t e = {.type = ACID_MIDI_NOTE_ON, .ch = 4, .d1 = (uint8_t)(33 + (i / 6000) % 12), .d2 = 100};
-            acid_synth_midi(&s_synth, &e);
+            if (chord_n <= 1) {
+                acid_midi_event_t e = {.type = ACID_MIDI_NOTE_ON, .ch = 4, .d1 = (uint8_t)(33 + (i / 6000) % 12), .d2 = 100};
+                acid_synth_midi(&s_synth, &e);
+            } else {
+                for (int k = 0; k < chord_n && k < 6; k++) {
+                    acid_midi_event_t e = {.type = ACID_MIDI_NOTE_ON, .ch = 4, .d1 = chord[k], .d2 = 100};
+                    acid_synth_midi(&s_synth, &e);
+                }
+            }
         }
         acid_synth_flush_switches(&s_synth);
         uint32_t t = esp_cpu_get_cycle_count();
@@ -71,6 +79,11 @@ static uint32_t bench_slot(int type, int drive)
         cycles += esp_cpu_get_cycle_count() - t;
     }
     return us_per_block(cycles, n);
+}
+
+static uint32_t bench_slot(int type, int drive)
+{
+    return bench_slot_n(type, drive, 1);
 }
 
 static uint32_t bench_pcm(void)
@@ -195,9 +208,24 @@ static void bench_task(void *arg)
         vTaskDelay(1);
         uint32_t fm = bench_slot(11, 0);
         vTaskDelay(1);
+        uint32_t petri = bench_slot(ACID_TYPE_PETRI, 0);
+        vTaskDelay(1);
+        uint32_t draw = bench_slot(ACID_TYPE_DRAW, 0);
+        vTaskDelay(1);
+        uint32_t pva1 = bench_slot_n(ACID_TYPE_POLY_VA, 0, 1);
+        vTaskDelay(1);
+        uint32_t pva6 = bench_slot_n(ACID_TYPE_POLY_VA, 0, 6);
+        vTaskDelay(1);
+        uint32_t pep1 = bench_slot_n(ACID_TYPE_POLY_EP, 0, 1);
+        vTaskDelay(1);
+        uint32_t pep6 = bench_slot_n(ACID_TYPE_POLY_EP, 0, 6);
+        vTaskDelay(1);
         ESP_LOGI(TAG, "pass %d slot us/block: 303 %lu, 303+drive %lu, fm2 slot %lu; pcm %lu; reverb %lu", pass,
                  (unsigned long)v303, (unsigned long)v303d, (unsigned long)fm, (unsigned long)bench_pcm(),
                  (unsigned long)bench_reverb());
+        ESP_LOGI(TAG, "pass %d new engines us/block: petri %lu, draw %lu, pva 1v %lu 6v %lu, pep 1v %lu 6v %lu", pass,
+                 (unsigned long)petri, (unsigned long)draw, (unsigned long)pva1, (unsigned long)pva6,
+                 (unsigned long)pep1, (unsigned long)pep6);
         vTaskDelay(pdMS_TO_TICKS(500));
     }
 }
