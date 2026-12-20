@@ -237,6 +237,21 @@ static float steal_level(const acid_voice_t *v)
             }
         }
     }
+    if (v->type == ACID_TYPE_POLY_VA) {
+        for (int i = 0; i < ACID_POLY_VA_VOICES; i++) {
+            const acid_poly_va_voice_t *pv = &v->poly.va.v[i];
+            if (pv->active && pv->amp > l) {
+                l = pv->amp;
+            }
+        }
+    } else if (v->type == ACID_TYPE_POLY_EP) {
+        for (int i = 0; i < ACID_POLY_EP_VOICES; i++) {
+            const acid_poly_ep_voice_t *pv = &v->poly.ep.v[i];
+            if (pv->active && pv->amp > l) {
+                l = pv->amp;
+            }
+        }
+    }
     return l;
 }
 
@@ -604,9 +619,21 @@ void acid_router_drone_retune(acid_synth_t *s)
         }
         int top = v->held[v->nheld - 1];
         float target = acid_voice_note_log2(s, acid_voice_slot_note(s, v, top));
-        for (int k = 0; v->type == ACID_TYPE_PETRI && v->pet && k < v->nheld; k++) {
-            int n = v->held[k];
-            acid_petri_retune(v->pet, n, acid_voice_note_hz(s, acid_voice_slot_note(s, v, n)));
+        if (v->type == ACID_TYPE_PETRI && v->pet) {
+            for (int k = 0; k < v->nheld; k++) {
+                int n = v->held[k];
+                acid_petri_retune(v->pet, n, acid_voice_note_hz(s, acid_voice_slot_note(s, v, n)));
+            }
+        } else if (v->type == ACID_TYPE_POLY_VA) {
+            for (int k = 0; k < v->nheld; k++) {
+                int n = v->held[k];
+                acid_poly_va_retune(&v->poly.va, n, acid_voice_note_hz(s, acid_voice_slot_note(s, v, n)));
+            }
+        } else if (v->type == ACID_TYPE_POLY_EP) {
+            for (int k = 0; k < v->nheld; k++) {
+                int n = v->held[k];
+                acid_poly_ep_retune(&v->poly.ep, n, acid_voice_note_hz(s, acid_voice_slot_note(s, v, n)));
+            }
         }
         if (target == v->target_log2) {
             if (s->tonal.held_mode != 1 && v->gliding) {

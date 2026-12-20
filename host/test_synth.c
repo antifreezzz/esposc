@@ -211,6 +211,21 @@ TEST(test_knob_curves)
     }
 }
 
+TEST(test_mix_zero_samples_leaves_state)
+{
+    static acid_synth_t z;
+    acid_synth_init(&z, SR);
+    z.pan_l_s[0] = 0.5f;
+    z.pan_l[0] = 0.5f + 1e-6f; // меньше порога округления рампы: старый путь без n==0 снапал цель
+    float slot1[32] = {0}, layer0[32] = {0}, layer1[32] = {0};
+    acid_synth_src_t src = {0};
+    acid_synth_side_t side = {0};
+    float l[1] = {0}, r[1] = {0}, send[1] = {0}, wl[1] = {0}, wr[1] = {0};
+    acid_synth_render_mix_lr(&z, l, r, 0, slot1, layer0, layer1, &src, &side, send, wl, wr);
+    CHECK(z.pan_l_s[0] == 0.5f);
+    CHECK(l[0] == 0.0f && r[0] == 0.0f && send[0] == 0.0f);
+}
+
 int main(void)
 {
     RUN(test_bsp_page_mapping);
@@ -222,5 +237,6 @@ int main(void)
     RUN(test_pcm_lr);
     RUN(test_pcm_gain);
     RUN(test_knob_curves);
+    RUN(test_mix_zero_samples_leaves_state);
     TEST_MAIN_END();
 }

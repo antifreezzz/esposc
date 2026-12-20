@@ -270,6 +270,57 @@ TEST(test_poly_ep_half_rate_pitch)
     CHECK(hi < a220 * 0.25);
 }
 
+TEST(test_poly_ep_render_tail_returns_active)
+{
+    static acid_poly_ep_t e;
+    acid_poly_ep_init(&e, SR);
+    acid_poly_ep_note_on(&e, 57, 220.0f, 0.8f, 0);
+    acid_poly_ep_voice_t *v = NULL;
+    for (int k = 0; k < ACID_POLY_EP_VOICES; k++) {
+        if (e.v[k].active && e.v[k].note == 57) {
+            v = &e.v[k];
+        }
+    }
+    CHECK(v != NULL);
+    if (v) {
+        // Голос затухает на втором сэмпле куска: первый ещё звучит и не должен пропасть.
+        v->gate = 0;
+        v->stage = 3;
+        v->amp = 2.5e-5f;
+        v->phase1 = 0.25f;
+        v->phase2 = 0.6f;
+        v->mod_phase = 0.1f;
+        e.rel_coef = 0.5f;
+        static float out[16];
+        CHECK(acid_poly_ep_render(&e, out, 16) == 1);
+        CHECK(!v->active);
+        CHECK(out[0] != 0.0f);
+        for (int i = 1; i < 16; i++) {
+            CHECK(out[i] == 0.0f);
+        }
+        CHECK(acid_poly_ep_render(&e, out, 16) == 0);
+    }
+}
+
+TEST(test_poly_ep_nyquist_clamp)
+{
+    static acid_poly_ep_t e;
+    acid_poly_ep_init(&e, SR);
+    acid_poly_ep_set_param(&e, ACID_PEP_DETUNE, 127);
+    acid_poly_ep_note_on(&e, 120, SR * 0.5f, 0.8f, 0);
+    acid_poly_ep_voice_t *v = NULL;
+    for (int k = 0; k < ACID_POLY_EP_VOICES; k++) {
+        if (e.v[k].active && e.v[k].note == 120) {
+            v = &e.v[k];
+        }
+    }
+    CHECK(v != NULL);
+    if (v) {
+        CHECK(v->inc1 <= 0.45f);
+        CHECK(v->inc2 <= 0.45f);
+    }
+}
+
 int main(void)
 {
     RUN(test_poly_ep_pitch_goertzel);
@@ -278,5 +329,7 @@ int main(void)
     RUN(test_poly_ep_tremolo);
     RUN(test_poly_ep_sleeps_after_release);
     RUN(test_poly_ep_half_rate_pitch);
+    RUN(test_poly_ep_render_tail_returns_active);
+    RUN(test_poly_ep_nyquist_clamp);
     TEST_MAIN_END();
 }

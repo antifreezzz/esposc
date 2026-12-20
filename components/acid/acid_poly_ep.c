@@ -188,6 +188,9 @@ static void ep_voice_pitch(acid_poly_ep_t *e, acid_poly_ep_voice_t *v, int note)
     }
     v->inc1 = base;
     v->inc2 = base * e->detune;
+    if (v->inc2 > 0.45f) {
+        v->inc2 = 0.45f;
+    }
     v->incm = base * 14.0f;
     if (v->incm > 0.45f) {
         v->incm = 0.45f;
@@ -261,6 +264,17 @@ void acid_poly_ep_notes_off(acid_poly_ep_t *e)
     }
 }
 
+void acid_poly_ep_retune(acid_poly_ep_t *e, int note, float hz)
+{
+    for (int k = 0; k < ACID_POLY_EP_VOICES; k++) {
+        acid_poly_ep_voice_t *v = &e->v[k];
+        if (v->active && v->gate && v->note == note) {
+            v->hz = hz;
+            v->ctrl = 0;
+        }
+    }
+}
+
 void acid_poly_ep_set_param(acid_poly_ep_t *e, int param_id, uint8_t raw_val)
 {
     if (param_id < 0 || param_id >= 16 || raw_val > 127) {
@@ -293,7 +307,7 @@ int acid_poly_ep_render(acid_poly_ep_t *e, float *out, int n)
         memset(out, 0, (size_t)n * sizeof *out);
         return 0;
     }
-    int active = 0;
+    int had = 0;
     float att_rate = acid_rcp(0.002f * e->sr);
     if (att_rate > 1.0f) {
         att_rate = 1.0f;
@@ -367,13 +381,13 @@ int acid_poly_ep_render(acid_poly_ep_t *e, float *out, int n)
             any |= v->active;
         }
         out[i] = sum;
-        active = any;
+        had |= any;
         if (!any) {
             if (i + 1 < n) {
                 memset(out + i + 1, 0, (size_t)(n - i - 1) * sizeof *out);
             }
-            return 0;
+            return had;
         }
     }
-    return active;
+    return had;
 }

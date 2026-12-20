@@ -207,11 +207,44 @@ TEST(test_poly_va_half_rate_pitch)
     CHECK(hi < a220 * 0.25);
 }
 
+TEST(test_poly_va_render_tail_returns_active)
+{
+    static acid_poly_va_t e;
+    acid_poly_va_init(&e, SR);
+    acid_poly_va_note_on(&e, 57, 220.0f, 0.8f, 0);
+    acid_poly_va_voice_t *v = NULL;
+    for (int k = 0; k < ACID_POLY_VA_VOICES; k++) {
+        if (e.v[k].active && e.v[k].note == 57) {
+            v = &e.v[k];
+        }
+    }
+    CHECK(v != NULL);
+    if (v) {
+        // Голос затухает на втором сэмпле куска: первый ещё звучит и не должен пропасть.
+        v->gate = 0;
+        v->stage = 3;
+        v->amp = 2.5e-5f;
+        v->phase1 = 0.25f;
+        v->phase2 = 0.25f;
+        v->phase3 = 0.0f;
+        e.rel_coef = 0.5f;
+        static float out[16];
+        CHECK(acid_poly_va_render(&e, out, 16) == 1);
+        CHECK(!v->active);
+        CHECK(out[0] != 0.0f);
+        for (int i = 1; i < 16; i++) {
+            CHECK(out[i] == 0.0f);
+        }
+        CHECK(acid_poly_va_render(&e, out, 16) == 0);
+    }
+}
+
 int main(void)
 {
     RUN(test_poly_va_pitch_goertzel);
     RUN(test_poly_va_polyphony_six_and_stealing);
     RUN(test_poly_va_sleeps_after_release);
     RUN(test_poly_va_half_rate_pitch);
+    RUN(test_poly_va_render_tail_returns_active);
     TEST_MAIN_END();
 }

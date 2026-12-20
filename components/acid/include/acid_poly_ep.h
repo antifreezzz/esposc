@@ -53,6 +53,8 @@ void acid_poly_ep_set_rate(acid_poly_ep_t *e, float sr);
 void acid_poly_ep_note_on(acid_poly_ep_t *e, int note, float hz, float vel, int accent);
 void acid_poly_ep_note_off(acid_poly_ep_t *e, int note);
 void acid_poly_ep_notes_off(acid_poly_ep_t *e);
+// Перестройка удерживаемого голоса ноты note на новую частоту без перезапуска.
+void acid_poly_ep_retune(acid_poly_ep_t *e, int note, float hz);
 void acid_poly_ep_set_param(acid_poly_ep_t *e, int param_id, uint8_t raw_val);
 int acid_poly_ep_render(acid_poly_ep_t *e, float *out, int n);
 int acid_poly_ep_active(const acid_poly_ep_t *e);

@@ -70,8 +70,10 @@ void acid_poly_va_set_rate(acid_poly_va_t *e, float sr);
 void acid_poly_va_note_on(acid_poly_va_t *e, int note, float hz, float vel, int accent);
 void acid_poly_va_note_off(acid_poly_va_t *e, int note);
 void acid_poly_va_notes_off(acid_poly_va_t *e);
+// Перестройка удерживаемого голоса ноты note на новую частоту без перезапуска.
+void acid_poly_va_retune(acid_poly_va_t *e, int note, float hz);
 void acid_poly_va_set_param(acid_poly_va_t *e, int param_id, uint8_t raw_val);
-// Заполняет out[n] суммой голосов; возвращает 1, если хоть один голос ещё активен в конце.
+// Заполняет out[n] суммой голосов; возвращает 1, если в куске был хоть один активный голос (0 - тишина с начала).
 int acid_poly_va_render(acid_poly_va_t *e, float *out, int n);
 int acid_poly_va_active(const acid_poly_va_t *e);
 int acid_poly_va_voices_active(const acid_poly_va_t *e);

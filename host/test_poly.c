@@ -341,6 +341,121 @@ TEST(test_poly_seq_chord)
     CHECK(held == 0);
 }
 
+TEST(test_poly_steal_level_poly_engine)
+{
+    static const int types[2] = {ACID_TYPE_POLY_VA, ACID_TYPE_POLY_EP};
+    for (int ti = 0; ti < 2; ti++) {
+        init();
+        acid_synth_set_route(&s, 1, ACID_ROUTE_POLY, 0);
+        acid_synth_set_knob(&s, 6, 1, types[ti]);
+        render(20);
+        CHECK(s.voice[0].type == types[ti] && s.voice[1].type == types[ti]);
+        for (int k = 0; k < 2; k++) {
+            acid_voice_t *v = &s.voice[k];
+            if (types[ti] == ACID_TYPE_POLY_VA) {
+                acid_poly_va_reset(&v->poly.va);
+                v->poly.va.v[0].active = 1;
+                v->poly.va.v[0].note = 48;
+                v->poly.va.v[0].amp = k == 0 ? 0.8f : 0.05f;
+            } else {
+                acid_poly_ep_reset(&v->poly.ep);
+                v->poly.ep.v[0].active = 1;
+                v->poly.ep.v[0].note = 48;
+                v->poly.ep.v[0].amp = k == 0 ? 0.8f : 0.05f;
+            }
+            v->amp.value = 0.25f;
+            v->wvf.amp.value = 0.0f;
+            v->pp.level = 0.0f;
+            v->nheld = 0;
+            v->pend_note = -1;
+            v->release_at = 7;
+        }
+        // Огибающие движков различаются: тише voice1, его и крадём.
+        note_on(BASS, 62, 100);
+        CHECK(s.voice[1].nheld == 1 && s.voice[1].held[0] == 62);
+        CHECK(s.voice[0].nheld == 0);
+    }
+}
+
+TEST(test_poly_router_drone_retune)
+{
+    static const int types[2] = {ACID_TYPE_POLY_VA, ACID_TYPE_POLY_EP};
+    for (int ti = 0; ti < 2; ti++) {
+        init();
+        acid_synth_set_knob(&s, 6, 1, types[ti]);
+        render(12);
+        CHECK(s.voice[0].type == types[ti]);
+        acid_synth_set_drone(&s, 1);
+        render(40);
+        float hz = 0.0f, inc = 0.0f;
+        int found = 0;
+        if (types[ti] == ACID_TYPE_POLY_VA) {
+            for (int k = 0; k < ACID_POLY_VA_VOICES; k++) {
+                acid_poly_va_voice_t *v = &s.voice[0].poly.va.v[k];
+                if (v->active && v->gate && v->note == ACID_DRONE_NOTE) {
+                    hz = v->hz;
+                    inc = v->inc1;
+                    found = 1;
+                }
+            }
+        } else {
+            for (int k = 0; k < ACID_POLY_EP_VOICES; k++) {
+                acid_poly_ep_voice_t *v = &s.voice[0].poly.ep.v[k];
+                if (v->active && v->gate && v->note == ACID_DRONE_NOTE) {
+                    hz = v->hz;
+                    inc = v->inc1;
+                    found = 1;
+                }
+            }
+        }
+        CHECK(found && hz > 0.0f && inc > 0.0f);
+        int trans = types[ti] == ACID_TYPE_POLY_VA ? ACID_PVA_TRANS : ACID_PEP_TRANS;
+        acid_synth_set_knob(&s, 6, trans, 76); // E9 TRANS +12
+        found = 0;
+        if (types[ti] == ACID_TYPE_POLY_VA) {
+            for (int k = 0; k < ACID_POLY_VA_VOICES; k++) {
+                acid_poly_va_voice_t *v = &s.voice[0].poly.va.v[k];
+                if (v->active && v->gate && v->note == ACID_DRONE_NOTE) {
+                    CHECK_NEAR(v->hz, hz * 2.0f, hz * 0.01f);
+                    CHECK(v->ctrl == 0);
+                    found = 1;
+                }
+            }
+        } else {
+            for (int k = 0; k < ACID_POLY_EP_VOICES; k++) {
+                acid_poly_ep_voice_t *v = &s.voice[0].poly.ep.v[k];
+                if (v->active && v->gate && v->note == ACID_DRONE_NOTE) {
+                    CHECK_NEAR(v->hz, hz * 2.0f, hz * 0.01f);
+                    CHECK(v->ctrl == 0);
+                    found = 1;
+                }
+            }
+        }
+        CHECK(found);
+        render(1);
+        found = 0;
+        if (types[ti] == ACID_TYPE_POLY_VA) {
+            for (int k = 0; k < ACID_POLY_VA_VOICES; k++) {
+                acid_poly_va_voice_t *v = &s.voice[0].poly.va.v[k];
+                if (v->active && v->gate && v->note == ACID_DRONE_NOTE) {
+                    CHECK_NEAR(v->inc1, inc * 2.0f, inc * 0.02f);
+                    found = 1;
+                }
+            }
+        } else {
+            for (int k = 0; k < ACID_POLY_EP_VOICES; k++) {
+                acid_poly_ep_voice_t *v = &s.voice[0].poly.ep.v[k];
+                if (v->active && v->gate && v->note == ACID_DRONE_NOTE) {
+                    CHECK_NEAR(v->inc1, inc * 2.0f, inc * 0.02f);
+                    found = 1;
+                }
+            }
+        }
+        CHECK(found);
+        acid_synth_set_drone(&s, 0);
+    }
+}
+
 int main(void)
 {
     RUN(test_poly_group_allocates_voices);
@@ -349,5 +464,7 @@ int main(void)
     RUN(test_poly_chord_dispatch);
     RUN(test_poly_petri_limit);
     RUN(test_poly_seq_chord);
+    RUN(test_poly_steal_level_poly_engine);
+    RUN(test_poly_router_drone_retune);
     TEST_MAIN_END();
 }

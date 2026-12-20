@@ -211,6 +211,17 @@ void acid_poly_va_notes_off(acid_poly_va_t *e)
     }
 }
 
+void acid_poly_va_retune(acid_poly_va_t *e, int note, float hz)
+{
+    for (int k = 0; k < ACID_POLY_VA_VOICES; k++) {
+        acid_poly_va_voice_t *v = &e->v[k];
+        if (v->active && v->gate && v->note == note) {
+            v->hz = hz;
+            v->ctrl = 0;
+        }
+    }
+}
+
 void acid_poly_va_set_param(acid_poly_va_t *e, int param_id, uint8_t raw_val)
 {
     if (param_id < 0 || param_id >= 16 || raw_val > 127) {
@@ -301,7 +312,7 @@ int acid_poly_va_render(acid_poly_va_t *e, float *out, int n)
         memset(out, 0, (size_t)n * sizeof *out);
         return 0;
     }
-    int active = 0;
+    int had = 0;
     for (int i = 0; i < n; i++) {
         float sum = 0.0f;
         int any = 0;
@@ -366,13 +377,13 @@ int acid_poly_va_render(acid_poly_va_t *e, float *out, int n)
             any |= v->active;
         }
         out[i] = sum;
-        active = any;
+        had |= any;
         if (!any) {
             if (i + 1 < n) {
                 memset(out + i + 1, 0, (size_t)(n - i - 1) * sizeof *out);
             }
-            return 0;
+            return had;
         }
     }
-    return active;
+    return had;
 }

@@ -2408,6 +2408,9 @@ static void mix_voices_impl(acid_synth_t *s, float *l, float *r, size_t n, const
                             const acid_synth_src_t *src, const acid_synth_side_t *side, float *rv_send,
                             const float *rv_wl, const float *rv_wr)
 {
+    if (n == 0) {
+        return;
+    }
     ACID_PROF_T(t);
     s->clock_now += (uint32_t)n; // время клока идёт в неподвижном пути ядра 1, не в рендере V1
     uint32_t tp = ACID_PROF_NOW(); // отметка для разбивки fx
