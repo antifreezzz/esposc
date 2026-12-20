@@ -399,6 +399,14 @@ int acid_poly_ep_render(acid_poly_ep_t *e, float *out, int n)
                     }
                 } else {
                     amp *= decay_coef;
+                    if (amp < 1e-5f) {
+                        amp = 0.0f;
+                        active = 0;
+                        note = -1;
+                        gate = 0;
+                        stage = 3;
+                        break;
+                    }
                 }
             } else {
                 amp *= rel_coef;

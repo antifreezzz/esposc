@@ -240,6 +240,21 @@ TEST(test_poly_ep_sleeps_after_release)
     CHECK(zeros);
 }
 
+TEST(test_poly_ep_held_note_sleeps_after_decay)
+{
+    init_ep(PAGE_SYNTH1, 0);
+    render_chunks(12);
+    set_param(&s, PAGE_SYNTH1, 6, 1); // DECAY короткий
+    note_on(BASS, 57, 110);
+    int chunks = 0;
+    while (acid_poly_ep_active(&s.voice[0].poly.ep) && chunks < 4000) {
+        render_chunks(1);
+        chunks++;
+    }
+    CHECK(!acid_poly_ep_active(&s.voice[0].poly.ep));
+    CHECK(chunks < 4000);
+}
+
 TEST(test_poly_ep_half_rate_pitch)
 {
     acid_synth_init(&s, SR);
@@ -364,6 +379,7 @@ int main(void)
     RUN(test_poly_ep_keytracking);
     RUN(test_poly_ep_tremolo);
     RUN(test_poly_ep_sleeps_after_release);
+    RUN(test_poly_ep_held_note_sleeps_after_decay);
     RUN(test_poly_ep_half_rate_pitch);
     RUN(test_poly_ep_render_tail_returns_active);
     RUN(test_poly_ep_nyquist_clamp);
