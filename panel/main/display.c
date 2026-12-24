@@ -35,7 +35,7 @@
 #define PIN_BL 38
 #define PIN_TP_SDA 19
 #define PIN_TP_SCL 45
-#define DRAW_LINES 48   // буфер отрисовки LVGL во внутренней памяти
+#define DRAW_LINES 24   // буфер отрисовки LVGL во внутренней памяти (x2 с буфером sw_rotate = прежние 46 КБ)
 // Строки буфера во внутренней памяти: кадр из PSRAM идёт на экран через него, прерывание дозаполняет его раз в
 // BOUNCE_LINES строк (строка 46 мкс). При 10 строках опоздание прерывания на ~0.4 мс уже показывало старые полосы
 // (на кадр - несколько копий картинки со сдвигом); 20 строк сглаживают всплески, цена - ещё 19 КБ внутренней RAM.
@@ -260,12 +260,13 @@ int display_touch2(int *x1, int *y1, int *x2, int *y2)
         i1 = 0;
         s_prim_id = p[0].track_id;
     }
-    *x1 = p[i1].x;
-    *y1 = p[i1].y;
+    // Поворот экрана на 90° против часовой (LV_DISPLAY_ROTATION_90): lx = (LCD_W - 1) - py, ly = px.
+    *x1 = (LCD_W - 1) - p[i1].y;
+    *y1 = p[i1].x;
     if (n >= 2) {
         int i2 = i1 == 0 ? 1 : 0;
-        *x2 = p[i2].x;
-        *y2 = p[i2].y;
+        *x2 = (LCD_W - 1) - p[i2].y;
+        *y2 = p[i2].x;
         return 2;
     }
     return 1;
@@ -326,7 +327,7 @@ static esp_err_t screen_start(void)
         // а 46 КБ внутренней памяти нужны буферу экрана и чашке Петри.
         .io_handle = io, .panel_handle = panel, .buffer_size = LCD_W * DRAW_LINES, .double_buffer = 0,
         .hres = LCD_W, .vres = LCD_H, .color_format = LV_COLOR_FORMAT_RGB565,
-        .flags = {.buff_dma = 1},
+        .flags = {.buff_dma = 1, .sw_rotate = 1},
     };
     lvgl_port_display_rgb_cfg_t rgb_cfg = {.flags = {.bb_mode = 1}};
     lv_display_t *d = lvgl_port_add_disp_rgb(&disp, &rgb_cfg);
@@ -337,6 +338,7 @@ static esp_err_t screen_start(void)
     const esp_lcd_rgb_panel_event_callbacks_t scan_cbs = {.on_vsync = scan_vsync, .on_frame_buf_complete = scan_frame};
     ESP_RETURN_ON_ERROR(esp_lcd_rgb_panel_register_event_callbacks(panel, &scan_cbs, NULL), TAG, "scan callbacks");
     lvgl_port_lock(0);
+    lv_display_set_rotation(d, LV_DISPLAY_ROTATION_90);
     lv_display_add_event_cb(d, refr_cb, LV_EVENT_REFR_START, NULL);
     lv_display_add_event_cb(d, refr_cb, LV_EVENT_REFR_READY, NULL);
     lvgl_port_unlock();
