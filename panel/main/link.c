@@ -1,4 +1,5 @@
 #include "link.h"
+#include "ui_lid.h"
 
 #include <string.h>
 
@@ -57,7 +58,9 @@ void link_poll(pl_model_t *m, uint32_t ms)
             size_t len;
             int got = pl_rx_feed(&s_rx, buf[i], &type, &p, &len);
             while (got) {
-                if (type == PL_LOG) {
+                if (type == PL_LID_STATE && len == sizeof(pl_lid_state_t)) {
+                    ul_receive(m, p, ms);
+                } else if (type == PL_LOG) {
                     char text[PL_LOG_CHUNK];
                     size_t n = pl_log_unpack(p, len, text, sizeof text);
                     if (s_log_cb && n > 0) {

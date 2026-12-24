@@ -1,0 +1,651 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>esposc · Клавиши и энкодеры</title>
+<style>
+@font-face{font-family:Space;src:url(fonts/SpaceGrotesk.ttf)}
+@font-face{font-family:Barlow;src:url(fonts/BarlowCondensed-SemiBold.ttf)}
+@font-face{font-family:Jet;src:url(fonts/JetBrainsMono.ttf)}
+*{box-sizing:border-box}
+:root{color-scheme:dark;--ink:#eeece5;--dim:#a4a8aa;--fire:#ff9056;--sea:#79e3cd;--line:#393b3e}
+body{margin:0;background:#131416;color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main{width:min(1040px,96%);margin:0 auto;padding:24px 0 42px}
+button,select{cursor:pointer;color:inherit;font:inherit;border:0;border-radius:6px;touch-action:manipulation}
+button{background:#2b2d30;padding:.42em .8em;user-select:none}
+button:focus-visible,select:focus-visible{outline:2px solid white;outline-offset:2px}
+button:hover{filter:brightness(1.16)}
+header,nav,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{margin-bottom:20px}
+h1{font:700 29px Space,system-ui;margin:0;letter-spacing:-1px}
+h1 span{font:500 17px system-ui;letter-spacing:0;border-left:1px solid #515359;padding-left:14px;margin-left:10px}
+small,.hint,p{color:var(--dim)}
+nav{justify-content:flex-start;gap:6px}
+nav button,.tag,.mono,kbd{font:600 12px Jet,monospace}
+nav button{padding:9px 13px}
+.tag{color:var(--dim);font-size:11px;letter-spacing:1px}
+button:disabled{opacity:.5;cursor:default}
+nav .active{background:var(--ink);color:#161719}
+#panel{container-type:inline-size;margin:18px 0 22px;display:grid;grid-template-columns:16% 46% 32%;gap:3%;align-items:center;
+background:linear-gradient(165deg,#3b3e41,#26282b 52%,#202225);padding:3% 3.6% 3.3% 2%;
+border:1px solid #494c50;box-shadow:0 6px #101114,0 8px 0 #343638,0 14px 30px #0005,inset 0 1px #ffffff18;
+border-radius:2cqw;user-select:none;touch-action:none}
+#knobs{height:100%;display:flex;flex-direction:column;justify-content:space-around;align-items:center}
+.enc{display:flex;flex-direction:column;align-items:center;gap:.85cqw;color:#d7d9d9;font:1.28cqw Jet,monospace}
+.knob{width:9.1cqw;aspect-ratio:1;border-radius:50%;border:.42cqw solid #101113;background:repeating-conic-gradient(#101113 0deg 3deg,#414245 3deg 6deg);
+box-shadow:0 5px 8px #000a,0 -1px 2px #ffffff70;position:relative;touch-action:none;cursor:ns-resize}
+.knob:before,.knob:after{content:"";position:absolute}
+.knob:before{inset:7%;border-radius:100%;background:linear-gradient(160deg,#45484b,#18191b 80%);box-shadow:inset 0 1px #737579}
+.knob:after{width:5%;height:28%;left:47.5%;top:10%;background:var(--fire);transform-origin:50% 143%;transform:rotate(var(--angle));border-radius:3px}
+.knob.down{box-shadow:0 0 0 .22cqw var(--fire);transform:translateY(.3cqw)}
+#screen{aspect-ratio:1;min-width:0;background:#121313;border:.8cqw solid #0b0c0d;box-shadow:0 0 0 1px #545658,0 -4px 8px #0005;
+border-radius:1.2cqw;display:grid;grid-template-rows:11% 1fr 12%;padding:1cqw;gap:1cqw;font:2cqw Barlow,sans-serif}
+#screen .row{flex-wrap:nowrap;gap:.45cqw}
+#screen button{padding:.35cqw .65cqw;border-radius:.5cqw;font:inherit}
+#screen button.active,.run{color:var(--sea)}
+#screen #mode{color:var(--fire);letter-spacing:.08em}
+#middle{min-height:0;display:grid;grid-template-columns:34% 1fr;gap:1cqw}
+#meters{display:grid;grid-template-rows:repeat(3,1fr);gap:.6cqw}
+#meters button{display:flex;flex-direction:column;justify-content:space-around;align-items:stretch;text-align:left;background:#232625}
+#meters b{font:3.1cqw/1 Barlow,sans-serif;color:var(--sea)}
+#meters i{height:.42cqw;background:linear-gradient(to right,var(--sea) var(--value),#464a49 var(--value))}
+#map,#keys{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(4,1fr);gap:.55cqw}
+#screen #map button{font-size:1.9cqw;padding:0;background:#292c30;color:#eee}
+#map button[data-kind=drum]{color:var(--sea)!important}
+#map button[data-kind=fx],#map button[data-kind=scene]{color:var(--fire)!important}
+#map button.picked{box-shadow:inset 0 0 0 .16cqw var(--sea)}
+#screen #map .down{background:var(--fire);color:#171717!important}
+#screen footer{font:1.53cqw Jet,monospace;border-top:1px solid #38393a;padding-top:.7cqw;display:flex;align-items:center;justify-content:space-between;gap:.3cqw}
+#status{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+
+#keys{height:94%;gap:1.3cqw 1cqw}
+#keys button{display:flex;flex-direction:column;align-items:center;justify-content:space-between;
+border-radius:1cqw;padding:.7cqw 1cqw .9cqw;
+background:linear-gradient(145deg,#eeebe1,#d4d0c6);color:#252629;box-shadow:0 .55cqw #a29f98,0 .85cqw .3cqw #101114,inset 0 0 0 .16cqw #fff6;touch-action:none}
+#keys button[data-kind=drum]{background:linear-gradient(145deg,#b2e8de,#7ccab9);box-shadow:0 .55cqw #528979,0 .85cqw .3cqw #101114}
+#keys button[data-kind=fx]{background:#ff985d;box-shadow:0 .55cqw #be592d,0 .85cqw .3cqw #101114}
+#keys b{font:2.55cqw Barlow,sans-serif}
+#keys span{display:flex;justify-content:space-between;width:100%;font:1.3cqw Jet,monospace;color:#414449}
+#keys button.down{box-shadow:0 .1cqw #000;background:var(--fire);transform:translateY(.48cqw)}
+.hint{font-size:14px;margin:0 0 20px}
+kbd{padding:1px 5px;border:1px solid #4e5053;border-radius:4px;color:#ddd;white-space:nowrap}
+.guide{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;margin-top:22px}
+.guide section{border-top:1px solid var(--line);padding-top:12px}
+h2{font-size:16px;margin:0}
+em{font:1em Jet,monospace;color:var(--fire);margin-right:6px}
+p{margin:6px 0;font-size:14px}
+#about{margin-top:16px;color:#ccc}
+@media(max-width:720px){.guide{grid-template-columns:1fr;gap:10px}main{padding-top:12px}nav button{font-size:11px;padding:7px}.tag{font-size:10px}header{gap:4px;margin-bottom:12px}.row{gap:8px}#panel{border-radius:10px}h1 span{font-size:15px}}
+#screen{position:relative}
+#screen #edit{color:var(--fire)}
+#screen #map .muted{background:#a6442e;color:white!important}
+#screen #map [data-kind=nav]{color:var(--sea)!important}
+#keys button[data-kind=nav]{background:#b3cbc9}
+#keys button.muted{background:#eb7558;box-shadow:0 .55cqw #953d26,0 .85cqw .3cqw #101114}
+#screen #overlay{position:absolute;inset:0;background:#141617;z-index:1;display:grid;grid-template-rows:5cqw 1fr 5cqw;gap:1cqw;padding:1cqw}
+#screen #overlay:empty{display:none}
+#overlay .title{display:flex;justify-content:space-between;align-items:center;color:var(--sea);font-size:2cqw}
+#overlay .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(4,1fr);gap:.6cqw}
+#overlay .grid button{font:1.75cqw/1.12 Barlow,system-ui;padding:.25cqw;overflow-wrap:anywhere}
+#overlay .grid .wide{grid-column:1/-1;color:var(--sea)}
+#overlay .bar{display:flex;align-items:stretch;justify-content:space-between;gap:.6cqw}
+#overlay .bar button{flex:1}
+#overlay .bar button:last-child{background:var(--sea);color:#15211f}
+#overlay .grid .sel{background:#66432c;color:var(--fire)}
+#screen #overlay button:disabled{opacity:.42;cursor:default}
+#keys b{font-size:2.26cqw;line-height:1.04}
+#meters span{font-size:1.85cqw}
+#screen #map button{font-size:1.74cqw;line-height:1.05;overflow-wrap:anywhere}
+#panel .enc{font-size:1.18cqw}
+#screen footer{font-size:1.42cqw}
+#screen #status{font-family:Barlow,system-ui;font-size:1.85cqw}
+#screen #overlay .title strong{font:1.6cqw Jet,system-ui}
+#screen #overlay .grid button small{display:block;color:#a6bab9;font-size:1.42cqw}
+@media(max-width:650px){
+  #panel{grid-template-columns:20% 77%;row-gap:5cqw;padding:3%}
+  #keys{grid-column:1/-1;width:74%;height:78cqw;justify-self:center;gap:2.4cqw}
+  #keys b{font-size:4cqw}#keys span{font-size:2.7cqw}#keys button{padding:1.4cqw 2cqw}
+  #screen{container-type:inline-size;font-size:3.6cqw;grid-template-rows:11% 1fr 12%;gap:1.5cqw}
+  #screen #overlay{grid-template-rows:12cqw 1fr 12cqw;gap:2cqw;padding:2cqw}
+  #screen #overlay .grid button,#screen #map button,#meters span,#screen #status{font-size:4cqw}
+  #screen #overlay .title,#screen #overlay .title strong{font-size:4cqw}
+  #screen #overlay .grid button small,#screen footer{font-size:3.3cqw}
+  #meters b{font-size:6cqw}#panel .enc{font-size:2.2cqw}.knob{width:15cqw}
+}
+</style>
+<main>
+<header><h1>esposc <span>Своя раскладка</span></h1><span class="tag">МАКЕТ КРЫШКИ · БЕЗ ЗВУКА</span></header>
+<div class="row"><nav id="layouts" aria-label="Клавиши"></nav><nav id="banks" aria-label="Энкодеры"></nav></div>
+<div id="panel">
+  <div id="knobs"></div>
+  <div id="screen">
+    <div class="row"><button id="mode"></button><button id="bank"></button><button id="voice"></button><button id="transport"></button></div>
+    <div id="middle"><div id="meters"></div><div id="map"></div></div>
+    <footer><span id="status" role="status"></span><button id="edit">EDIT</button></footer>
+    <div id="overlay"></div>
+  </div>
+  <div id="keys"></div>
+</div>
+<p class="hint">Вращайте колесом мыши или потяните ручку по вертикали. Для поворота с нажатием сначала подержите её до подсветки подписи. На клавиатуре <kbd>F G H</kbd> нажимают энкодеры, <kbd>↑ ↓</kbd> поворачивают нажатый. Клавиши расположены рядами <kbd>1 2 3</kbd> / <kbd>Q W E</kbd> / <kbd>A S D</kbd> / <kbd>Z X C</kbd>.</p>
+<div class="row"><h2 id="tip"></h2><nav><button id="undo">Отменить правку</button><button id="reset">Сбросить назначения</button></nav></div>
+<p id="about"></p>
+<div class="guide">
+<section><h2><em>01</em> Назначьте клавишу</h2><p>Нажмите EDIT на дисплее и любую физическую клавишу. Выберите ACTION, категорию и команду. Например, PARAM → MASTER → DJ Filter → HOLD. Выберите значение и нажмите SAVE.</p></section>
+<section><h2><em>02</em> Добавьте три ручки</h2><p>В том же меню задайте для клавиши ENC1, ENC2 и ENC3. Пока держите её, ручки управляют этими параметрами. Поворот отменяет одиночный клик для команд с подсказкой TAP.</p></section>
+<section><h2><em>03</em> Измените энкодер</h2><p>Нажмите EDIT и нужную ручку. TURN меняет её цель в текущем банке. CLICK, HOLD и PRESS + TURN общие для всех банков. Любую привязку можно убрать.</p></section>
+</div>
+<p><b>Назначение от параметра.</b> В EDIT → LEARN выберите параметр, затем поверните энкодер или нажмите клавишу и подтвердите назначение. Цели FOLLOW зависят от выбранного голоса. V1–V4 привязаны к конкретному голосу.</p>
+<p id="storage"></p>
+<p>Кнопки выбора над корпусом дублируют верхнюю строку дисплея. Подписи на кейкапах добавлены для наглядности. Макет показывает команды и состояния, без подключения к синтезатору.</p>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const clamp=(x,lo,hi)=>Math.min(hi,Math.max(lo,x));
+const range=n=>Array.from({length:n},(_,i)=>i);
+const layouts=['JAM','MUTE','PAT','SCENE','DRUMS','NOTES','FX','USER'];
+const banks=['FX','SOUND','MIX','GRIDS','MACRO','USER'];
+const codes=['Digit1','Digit2','Digit3',...'QWEASDZXC'].map(c=>c.length===1?'Key'+c:c);
+const buttons=['KeyF','KeyG','KeyH'];
+const drums=['CRASH','RIDE','BELL','TOM L','TOM M','TOM H','CLAP','RIM','OPEN','KICK','SNARE','HAT','COWBELL'];
+const tracks=['V1','V2','V3','V4','TOMS','CYM','CLAP','RIM','BELL','KICK','SNARE','HATS'];
+const voices=['303','Plaits','VA','EP'];
+const tone=[['Cutoff','Reso','Env'],['Harmonics','Timbre','Morph'],['Cutoff','Reso','F Env'],['Tine','Bark','Decay']];
+const notes=['C','C♯','D','E♭','E','F','F♯','G','A♭','A','B♭','B'];
+const noteLabel=n=>notes[n%12]+(Math.floor(n/12)-1);
+const examples=[
+ ['JAM · выступление','Нажмите Z для отключения бочки. Зажмите Z и поверните верхнюю ручку — изменится уровень бочки, а отключения не будет. Зажмите G для быстрого выбора раскладки.'],
+ ['MUTE · 4 голоса и 8 групп ударных','Короткое нажатие отключает партию. Удерживайте любую клавишу для доступа к её параметрам. Кнопки с приглушёнными партиями подсвечены красным.'],
+ ['PAT · запуск паттернов','Два верхних ряда и две клавиши третьего выбирают паттерн A–H. Остальные меняют цель. В макете выбор мгновенный, без отсчёта тактов.'],
+ ['SCENE · переходы и сбивки','Вызывайте сцены 1–8. На время удержания доступны FILL и три деления повтора. Макет отображает номер сцены без загрузки её параметров.'],
+ ['DRUMS · 12 инструментов','Все двенадцать клавиш можно использовать для ударных. Для замены любого удара нажмите EDIT и соответствующую клавишу.'],
+ ['NOTES · хроматика','Нижняя левая клавиша — C3. Это одна из редактируемых раскладок. Если ноты не нужны, замените страницу целиком через EDIT → TEMPLATE.'],
+ ['FX · временные изменения','Удерживайте несколько эффектов. После отпускания вернётся исходное значение или значение другой удерживаемой клавиши. Нажмите EDIT для настройки глубины и поведения.'],
+ ['USER · свободные назначения','Начните с чистого листа или скопируйте готовую страницу через EDIT → TEMPLATE. Остальные раскладки можно менять так же свободно.']
+];
+const macros=range(15).map(i=>'Macro '+(i+1));
+const common=['Level','Pan','Send'];
+const master=['DJ Filter','Pump','Feedback','Reverb','Drive','Master','Delay Tone','DJ Reso','Delay Mix'];
+const grids=['Map X','Map Y','Chaos','Kick Dens','Snr Dens','Hat Dens','Swing','Roll'];
+const special={BPM:[60,200,124],MorphBars:[0,8,1],Velocity:[1,127,100],Octave:[0,7,3]};
+const local=['@ Tone 1','@ Tone 2','@ Tone 3','@ Level','@ Pan','@ Send'];
+const groups={
+ 'FOLLOW':local,'MASTER':master,'GRIDS':grids,'MACRO':macros,'SYSTEM':Object.keys(special)
+};
+voices.forEach((v,i)=>groups['V'+(i+1)+' '+v]=[...tone[i],...common].map(n=>'V'+(i+1)+' '+n));
+groups.DRUMS=tracks.slice(4).flatMap(d=>[d+' Lvl',d==='KICK'?'KICK Tune':d+' Pan',d+' Dec']);
+const act=(kind,id)=>({kind,id});
+const param=(id,value,behavior='HOLD')=>({kind:'param',id,value,behavior});
+const mute=t=>act('mute',t);
+const sc=i=>act('scene',i+1);
+const fx=t=>act('fx',t);
+const live=[...range(8).map(sc),...['FILL','1/8','1/16','1/32'].map(fx)];
+const drum=t=>act('drum',t);
+const nav=t=>act('nav',t);
+const empty=()=>act('off','—');
+const actionGroups={
+ 'MUTE':tracks.map(mute),'SOLO':tracks.map(t=>act('solo',t)),
+ 'SCENE':range(8).map(sc),'PATTERN':[...'ABCDEFGH'].map(t=>act('pat',t)),
+ 'FX':['FILL','1/4','1/8','1/16','1/32','GRIDS'].map(fx),
+ 'DRUM':drums.map(drum),'TARGET':['V1','V2','V3','V4','DRUMS'].map(t=>act('target',t)),
+ 'CONTROL':['PLAY','STOP','PLAY/STOP','TAP BPM','NEXT V','LAST','BANK +','BANK −','OCT +','OCT −','PANIC'].map(nav),
+ 'PAGE':layouts.map(t=>act('page',t)),'BANK':banks.map(t=>act('bank',t))
+};
+function defaults(){
+  const pages=[
+    [sc(0),sc(1),sc(2),act('pat','A'),act('pat','B'),fx('FILL'),mute('V1'),mute('V2'),fx('1/16'),mute('KICK'),mute('SNARE'),mute('HATS')],
+    tracks.map(mute),
+    [...actionGroups.PATTERN,act('target','DRUMS'),...actionGroups.TARGET.slice(0,3)],
+    live,drums.slice(0,12).map(drum),
+    range(12).map(k=>act('note',9-3*Math.floor(k/3)+k%3)),
+    [param('DJ Filter',25),param('DJ Filter',64),param('DJ Filter',103),param('Pump',110),param('Feedback',90),param('Reverb',98),
+     param('Macro 1',127),param('Macro 2',127),fx('FILL'),fx('1/8'),fx('1/16'),fx('1/32')],
+    range(12).map(empty)
+  ].map(row=>row.map(action=>{
+    let enc=[null,null,null];
+    if(action.kind==='mute'){
+      const d=action.id;
+      enc=d.startsWith('V') ? common.map(n=>d+' '+n) : [d+' Lvl',d+' Dec',d==='KICK'?'KICK Tune':d+' Pan'];
+    }
+    return {action,enc};
+  }));
+  return {
+    pages,turn:[['DJ Filter','Feedback','Reverb'],local.slice(0,3),local.slice(3),grids.slice(0,3),macros.slice(0,3),['Master','Pump','Drive']],
+    click:[nav('NEXT V'),nav('LAST'),nav('PLAY/STOP')],hold:['MUTE','MENU','SCENE'],push:['Master','BANK','BPM']
+  };
+}
+const storageKey='esposc.lid.design.v2';
+let cfg=defaults(),undo=null,canStore=true;
+try{
+  const data=JSON.parse(localStorage.getItem(storageKey));
+  if(data?.pages?.length===layouts.length) cfg=data;
+}catch{canStore=false;}
+function store(){
+  try{localStorage.setItem(storageKey,JSON.stringify(cfg));canStore=true;}catch{canStore=false;}
+}
+const keyEls=[],mapEls=[],knobs=[],meters=[];
+let mode=0,last=1,bank=0,voice=0,target='V1',running=false,scene=0,solo='',gridsOn=false;
+let modifier=null,editing=false,learn=null,message='JAM · READY',taps=[];
+const held=new Map(), muted=new Set(), pats={}, values={'V1 Cutoff':69,'V1 Reso':111,'V1 Env':64};
+const menu=[...layouts.slice(0,6).map(t=>act('page',t)),...banks.map(t=>act('bank',t))];
+function label(a){
+  switch(a.kind){
+    case 'mute':return 'M '+a.id;
+    case 'solo':return 'S '+a.id;
+    case 'scene':return 'SC '+a.id;
+    case 'pat':return 'PAT '+a.id;
+    case 'param':return a.id+' '+a.value;
+    case 'note':return noteLabel(12*(base('Octave')+1)+a.id);
+    default:return a.id;
+  }
+}
+function resolve(t){
+  if(!t?.startsWith('@')) return t;
+  const n=t.slice(2);
+  return 'V'+(voice+1)+' '+(n.startsWith('Tone')?tone[voice][Number(n.at(-1))-1]:n);
+}
+function base(t){return values[t]??special[t]?.[2]??64;}
+function current(t){
+  const overlay=[...held.values()].reverse().find(p=>p.active&&p.a.kind==='param'&&p.a.behavior==='HOLD'&&p.a.id===t);
+  return overlay?overlay.a.value:base(t);
+}
+function choosePage(i){
+  if(i!==mode){last=mode;mode=i;}
+  message='KEYS · '+layouts[i];
+}
+function chooseBank(i){bank=i;message='KNOBS · '+banks[i];}
+function select(t){
+  target=t;
+  if(t!=='DRUMS') voice=Number(t[1])-1;
+  message='TARGET · '+t;
+}
+function layer(){
+  return (modifier&&!modifier.turned&&cfg.hold[modifier.id])||layouts[mode];
+}
+function binding(k){
+  if(layer()==='MENU') return {action:menu[k],enc:[]};
+  return cfg.pages[layouts.indexOf(layer())][k];
+}
+function targets(){
+  const ctx=[...held.values()].reverse().find(p=>p.enc.some(Boolean));
+  return cfg.turn[bank].map((t,i)=>ctx?.enc[i]||resolve(t));
+}
+function command(a){
+  const t=a.id;
+  message=label(a);
+  if(a.kind==='page') choosePage(layouts.indexOf(t));
+  if(a.kind==='bank') chooseBank(banks.indexOf(t));
+  if(a.kind==='target') select(t);
+  if(a.kind==='scene'){scene=t;message='SCENE '+t+' · '+base('MorphBars')+' BAR';}
+  if(a.kind==='pat'){pats[target]=t;message=target+' · PAT '+t;}
+  if(a.kind==='mute'){
+    if(muted.has(t)) muted.delete(t);else muted.add(t);
+    message=t+(muted.has(t)?' · MUTED':' · ON');
+  }
+  if(a.kind==='solo'){solo=solo===t?'':t;message=solo?'SOLO · '+t:'SOLO OFF';}
+  if(a.kind==='fx'&&t==='GRIDS'){gridsOn=!gridsOn;message='GRIDS '+(gridsOn?'ON':'OFF');}
+  if(a.kind==='param'){
+    if(a.behavior==='SET') values[t]=a.value;
+    if(a.behavior==='TOGGLE') values[t]=base(t)===a.value?a.low:a.value;
+    message=t+' · '+(a.behavior==='HOLD'?a.value:base(t));
+  }
+  if(a.kind==='note') message='V'+(voice+1)+' · '+label(a)+' · '+base('Velocity');
+  if(a.kind==='nav') switch(t){
+    case 'NEXT V':select('V'+((voice+1)%4+1));break;
+    case 'LAST':choosePage(last);break;
+    case 'BANK +':case 'BANK −':chooseBank((bank+(t==='BANK +'?1:-1)+banks.length)%banks.length);break;
+    case 'PLAY':case 'STOP':case 'PLAY/STOP':
+      running=t==='PLAY'||(t==='PLAY/STOP'&&!running);message=running?'PLAY':'STOP';break;
+    case 'TAP BPM':{
+      const now=performance.now();
+      if(now-taps.at(-1)>1100) taps=[];
+      taps.push(now);taps=taps.slice(-5);
+      if(taps.length>1) values.BPM=clamp(Math.round(60000*(taps.length-1)/(now-taps[0])),60,200);
+      message='TAP · '+base('BPM');break;
+    }
+    case 'OCT +':case 'OCT −':values.Octave=clamp(base('Octave')+(t==='OCT +'?1:-1),0,7);break;
+    case 'PANIC':held.clear();modifier=null;break;
+  }
+}
+function momentary(a){
+  return a.kind==='note'||a.kind==='drum'||(a.kind==='fx'&&a.id!=='GRIDS')||(a.kind==='param'&&a.behavior==='HOLD');
+}
+function press(k){
+  if(editing){editKey(k);return;}
+  if(held.has(k)) return;
+  if(modifier){modifier.used=true;modifier.preview=false;}
+  const b=binding(k),a={...b.action};
+  if(a.kind==='param') a.id=resolve(a.id);
+  const enc=b.enc.map(resolve);
+  const p={a,enc,active:momentary(a)||!enc.some(Boolean),used:false,origin:'V'+(voice+1)+' · '+label(a)};
+  held.set(k,p);
+  if(p.active) command(a); else message='TAP · '+label(a);
+  render();
+}
+function release(k,cancel=false){
+  const p=held.get(k);
+  if(!p) return;
+  held.delete(k);
+  if(!p.active&&!p.used&&!cancel) command(p.a);
+  if(p.a.kind==='note') message=p.origin+' OFF';
+  if(p.a.kind==='param'&&p.a.behavior==='HOLD') message=p.a.id+' · '+current(p.a.id);
+  if(p.a.kind==='fx'&&p.a.id!=='GRIDS') message=p.a.id+' OFF';
+  render();
+}
+function down(id){
+  if(editing){editKnob(id);return;}
+  if(modifier) return;
+  const hold=modifier={id,used:false,turned:false};
+  setTimeout(()=>{
+    if(modifier!==hold||hold.used) return;
+    hold.used=hold.preview=true;render();
+  },350);
+  render();
+}
+function up(id,click=true){
+  if(modifier?.id!==id) return;
+  const tap=click&&!modifier.used;
+  modifier=null;
+  if(tap) command(cfg.click[id]);
+  render();
+}
+function turn(id,delta){
+  if(!delta) return;
+  if(editing){if(learn) editKnob(id);return;}
+  let t=targets()[id];
+  if(modifier){
+    modifier.used=true;modifier.preview=false;
+    if(modifier.id===id){
+      modifier.turned=true;t=resolve(cfg.push[id]);
+    }
+  }
+  for(const p of held.values()) if(!p.active) p.used=true;
+  if(t==='BANK') chooseBank(clamp(bank+delta,0,banks.length-1));
+  else if(t){
+    const [lo,hi]=special[t]||[0,127];
+    values[t]=clamp(base(t)+delta,lo,hi);message=t+' · '+values[t];
+  }
+  render();
+}
+function make(parent,text,action){
+  const b=document.createElement('button');
+  b.textContent=text;
+  if(action) b.onclick=action;
+  parent.append(b);
+  return b;
+}
+function closeEditor(){
+  learn=null;editing=false;$('overlay').replaceChildren();render();
+}
+function save(change){
+  undo=structuredClone(cfg);change();store();message='SAVED';closeEditor();
+}
+function panel(title,entries,back=closeEditor,done=null,page=0){
+  const o=$('overlay');
+  o.innerHTML='<div class="title"><span></span><strong></strong></div><div class="grid"></div><div class="bar"></div>';
+  const [head,grid,bar]=o.children;
+  head.firstChild.textContent=title;
+  head.lastChild.textContent=entries.length>12?(page+1)+' / '+Math.ceil(entries.length/12):'';
+  entries.slice(page*12,page*12+12).forEach(([name,fn,selected,detail])=>{
+    const b=make(grid,name,fn);
+    if(selected) b.className='sel';
+    if(detail){
+      const hint=document.createElement('small');hint.textContent=detail;b.append(hint);
+    }
+    b.disabled=!fn;
+  });
+  make(bar,back===closeEditor?'CANCEL':'BACK',back);
+  if(entries.length>12){
+    make(bar,'◀',()=>panel(title,entries,back,done,page-1)).disabled=!page;
+    make(bar,'▶',()=>panel(title,entries,back,done,page+1)).disabled=12*(page+1)>=entries.length;
+  }
+  if(done) make(bar,'SAVE',done);
+}
+function pickTarget(prev,callback,back,options={}){
+  const pick=()=>panel('PARAMETER',[
+    ...Object.entries(groups).filter(([g])=>!options.param||g!=='SYSTEM').map(([g,list])=>[
+      g,()=>panel(g,list.map(t=>[t,()=>callback(t),t===prev]),pick),list.includes(prev)
+    ]),
+    ...(options.bank?[['BANK',()=>callback('BANK'),prev==='BANK']]:[]),
+    ...(options.param?[]:[['OFF',()=>callback(null),!prev]])
+  ],back);
+  pick();
+}
+function paramEditor(id,old,callback,back,instant){
+  let value=old.kind==='param'?old.value:100,low=old.low??0;
+  let behavior=instant?'SET':'HOLD';
+  if(old.kind==='param'&&(!instant||old.behavior!=='HOLD')) behavior=old.behavior;
+  let high=true;
+  function adjust(d){
+    if(high) value=clamp(value+d,0,127);else low=clamp(low+d,0,127);
+    draw();
+  }
+  function draw(){
+    const row=['HOLD','SET','TOGGLE'].map(s=>[s,instant&&s==='HOLD'?null:()=>{behavior=s;high=true;draw();},behavior===s]);
+    panel(id+' · '+(high?value:low),[
+      ...row,...[-16,-4,-1,1,4,16].map(d=>[(d>0?'+':'')+d,()=>adjust(d)]),
+      ['LO '+low,behavior==='TOGGLE'?()=>{high=false;draw();}:null,!high],
+      ['HI '+value,()=>{high=true;draw();},high],
+      ['OK',()=>callback({...param(id,value,behavior),low})]
+    ],back);
+  }
+  draw();
+}
+function pickAction(old,callback,back,instant=false){
+  function categories(){
+    const items=[];
+    for(const [name,list] of Object.entries(actionGroups)){
+      const choices=list.filter(a=>!instant||!momentary(a)||a.kind==='drum');
+      if(!choices.length) continue;
+      items.push([name,()=>panel(name,choices.map(a=>[label(a),()=>callback(a),old.kind===a.kind&&old.id===a.id]),categories)]);
+    }
+    if(!instant) items.push(['NOTE',()=>panel('NOTE · OCT '+base('Octave'),range(12).map(i=>[label(act('note',i)),()=>callback(act('note',i))]),categories)]);
+    const parameters=()=>pickTarget(old.id,t=>paramEditor(t,old,callback,parameters,instant),categories,{param:true});
+    panel(instant?'CLICK':'ACTION',[['PARAM',parameters],...items,['OFF',()=>callback(empty())]],back);
+  }
+  categories();
+}
+function editKey(k){
+  const draft=structuredClone(cfg.pages[mode][k]);
+  const source=learn;learn=null;
+  const name=layouts[mode]+' · K'+String(k+1).padStart(2,'0');
+  function draw(){
+    const a=draft.action,delayed=draft.enc.some(Boolean)&&!momentary(a);
+    panel(name,[
+      ['ACTION',()=>pickAction(a,v=>{draft.action=v;draw();},draw),true,label(a)],
+      [a.kind==='param'?a.behavior:a.kind.toUpperCase(),null,false,delayed?'TAP':'PRESS'],
+      ['CLEAR',()=>{draft.action=empty();draft.enc.fill(null);draw();}],
+      ...draft.enc.map((t,i)=>['ENC'+(i+1),()=>pickTarget(t,v=>{draft.enc[i]=v;draw();},draw),!!t,t||'—']),
+      ['COPY FROM',()=>panel('COPY KEY',cfg.pages[mode].map((p,j)=>['K'+(j+1),()=>{Object.assign(draft,structuredClone(p));draw();},false,label(p.action)]),draw)],
+      ['NO KNOBS',()=>{draft.enc.fill(null);draw();}],
+      ['KEYS',editHome]
+    ],editHome,()=>save(()=>cfg.pages[mode][k]=draft));
+  }
+  if(source) paramEditor(source,empty(),a=>{draft.action=a;draw();},editHome,false);
+  else draw();
+}
+function editKnob(i){
+  const d={turn:learn||cfg.turn[bank][i],click:cfg.click[i],hold:cfg.hold[i],push:cfg.push[i]};
+  learn=null;
+  function draw(){
+    panel('ENC'+(i+1)+' · '+banks[bank],[
+      ['TURN',()=>pickTarget(d.turn,t=>{d.turn=t;draw();},draw),true,d.turn||'—'],
+      ['CLICK',()=>pickAction(d.click,a=>{d.click=a;draw();},draw,true),false,label(d.click)],
+      ['HOLD',()=>panel('HOLD · LAYER',[...layouts,'MENU',null].map(t=>[t||'OFF',()=>{d.hold=t;draw();},t===d.hold]),draw),false,d.hold||'—'],
+      ['PRESS + TURN',()=>pickTarget(d.push,t=>{d.push=t;draw();},draw,{bank:true}),false,d.push||'—']
+    ],editHome,()=>save(()=>{
+      cfg.turn[bank][i]=d.turn;cfg.click[i]=d.click;cfg.hold[i]=d.hold;cfg.push[i]=d.push;
+    }));
+  }
+  draw();
+}
+function learnParam(){
+  pickTarget(null,t=>{
+    learn=t;
+    panel('LEARN · '+t,[
+      ...range(3).map(i=>['ENC'+(i+1),()=>editKnob(i)]),
+      ['KEYS',()=>panel('SELECT KEY',cfg.pages[mode].map((p,k)=>['K'+(k+1),()=>editKey(k),false,label(p.action)]),editHome)]
+    ],editHome);
+  },editHome,{param:true});
+}
+function editHome(){
+  learn=null;editing=true;modifier=null;held.clear();render();
+  panel('EDIT · '+layouts[mode]+' / '+banks[bank],[
+    ['KEYS',()=>panel('SELECT KEY',cfg.pages[mode].map((p,k)=>['K'+(k+1),()=>editKey(k),false,label(p.action)]),editHome)],
+    ['TEMPLATE',()=>copyPage(true)],['COPY PAGE',()=>copyPage(false)],
+    ...range(3).map(i=>['ENC'+(i+1),()=>editKnob(i),false,cfg.turn[bank][i]||'—']),
+    ['LEARN',learnParam],['UNDO',undo?undoChange:null],['RESET',resetPrompt],['EXIT',closeEditor]
+  ]);
+}
+function copyPage(factory){
+  panel(factory?'TEMPLATE → '+layouts[mode]:'COPY TO '+layouts[mode],layouts.map((name,i)=>[
+    name,()=>panel(name+' → '+layouts[mode]+' ?',[
+      ['REPLACE',()=>save(()=>cfg.pages[mode]=structuredClone((factory?defaults():cfg).pages[i]))]
+    ],()=>copyPage(factory))
+  ]),editHome);
+}
+function undoChange(){
+  if(!undo)return;
+  held.clear();modifier=null;
+  cfg=undo;undo=null;store();message='UNDO';closeEditor();
+}
+function resetPrompt(){
+  learn=null;editing=true;held.clear();modifier=null;render();
+  panel('RESET ALL ?',[
+    ['RESET',()=>save(()=>{cfg=defaults();mode=bank=0;last=1;})]
+  ]);
+}
+function selectScreen(items,active,title,fn){
+  learn=null;editing=true;held.clear();modifier=null;render();
+  panel(title,items.map((name,i)=>[name,()=>{fn(i);closeEditor();},active===i]));
+}
+function render(){
+  const l=layer();
+  [...$('layouts').children].forEach((b,i)=>b.classList.toggle('active',i===mode));
+  [...$('banks').children].forEach((b,i)=>b.classList.toggle('active',i===bank));
+  $('mode').textContent=l;
+  $('voice').textContent=target==='DRUMS'?'DR / V'+(voice+1):target+' '+voices[voice];
+  $('bank').textContent=banks[bank];
+  $('transport').textContent=(running?'■ ':'▶ ')+base('BPM');
+  $('transport').classList.toggle('run',running);
+  $('undo').disabled=!undo;
+  $('storage').textContent=canStore?'Назначения сохраняются в этом браузере. Последнюю правку можно отменить до перезагрузки.':'Браузер запретил локальное хранение. Назначения действуют до перезагрузки.';
+  $('tip').textContent=layouts[mode]+' · '+banks[bank];
+  const changed=JSON.stringify(cfg.pages[mode])!==JSON.stringify(factoryPages[mode]);
+  if(!changed) $('tip').textContent=examples[mode][0];
+  $('about').textContent=changed?'Своя раскладка. Через EDIT можно заменить любую команду, скопировать страницу или восстановить шаблон.':examples[mode][1];
+  const fxHeld=[...held.values()].filter(p=>p.a.kind==='fx'&&p.a.id!=='GRIDS').map(p=>p.a.id);
+  const repeat=fxHeld.filter(t=>t!=='FILL').at(-1);
+  const preview=modifier?.preview?'HOLD · '+(cfg.hold[modifier.id]||'—'):'';
+  $('status').textContent=[fxHeld.includes('FILL')?'FILL':'',repeat].filter(Boolean).join(' + ')||preview||message;
+  targets().forEach((t,i)=>{
+    const value=t?current(t):0;
+    const [lo,hi]=special[t]||[0,127];
+    const pos=(value-lo)/(hi-lo);
+    knobs[i].style.setProperty('--angle',(pos*270-135)+'deg');
+    knobs[i].classList.toggle('down',modifier?.id===i);
+    knobs[i].parentElement.style.color=modifier?.id===i&&modifier.preview?'var(--fire)':'';
+    knobs[i].nextSibling.textContent=buttons[i].slice(-1)+' · '+label(cfg.click[i]);
+    meters[i].style.setProperty('--value',(100*pos)+'%');
+    meters[i].children[0].textContent=t||'—';
+    meters[i].children[1].textContent=t?value:'—';
+  });
+  for(let k=0;k<12;k++){
+    const {action:a}=binding(k);
+    const {kind,id}=a;
+    const picked=(kind==='page'&&layouts[mode]===id)||(kind==='bank'&&banks[bank]===id)||
+      (kind==='scene'&&scene===id)||(kind==='target'&&target===id)||(kind==='pat'&&pats[target]===id)||
+      (kind==='solo'&&solo===id)||(kind==='fx'&&id==='GRIDS'&&gridsOn)||
+      (kind==='param'&&current(resolve(id))===a.value);
+    for(const b of [keyEls[k],mapEls[k]]){
+      b.dataset.kind=kind;
+      b.classList.toggle('down',held.has(k));
+      b.classList.toggle('picked',picked);
+      b.classList.toggle('muted',kind==='mute'&&muted.has(id));
+    }
+    keyEls[k].lastElementChild.textContent=label(a);
+    mapEls[k].textContent=label(a);
+  }
+}
+function bindPad(b,k){
+  b.onpointerdown=e=>{
+    if(e.button!==0) return;
+    b.setPointerCapture(e.pointerId);
+    press(k);
+  };
+  b.onpointerup=()=>release(k);
+  b.onlostpointercapture=()=>release(k,true);
+  b.onclick=e=>{if(e.detail===0){press(k);release(k);}};
+}
+const factoryPages=defaults().pages;
+layouts.forEach((name,i)=>make($('layouts'),name,()=>{choosePage(i);closeEditor();}));
+banks.forEach((name,i)=>make($('banks'),name,()=>{chooseBank(i);closeEditor();}));
+for(let k=0;k<12;k++){
+  const b=make($('keys'),''), m=make($('map'),'');
+  b.innerHTML='<span>K'+String(k+1).padStart(2,'0')+'<strong>'+codes[k].slice(-1)+'</strong></span><b></b>';
+  keyEls.push(b);
+  mapEls.push(m);
+  bindPad(b,k);bindPad(m,k);
+}
+range(3).forEach(i=>{
+  const div=document.createElement('div');
+  div.className='enc';
+  div.innerHTML='<button class="knob" aria-label="ENC'+(i+1)+'"></button>ENC';
+  $('knobs').append(div);
+  const b=div.firstElementChild;
+  knobs.push(b);
+  const m=make($('meters'),'',()=>{editHome();editKnob(i);});
+  m.innerHTML='<span></span><b></b><i></i>';
+  meters.push(m);
+  let y=null,drag=false,own=false;
+  b.onpointerdown=e=>{
+    if(e.button!==0) return;
+    if(editing){editKnob(i);return;}
+    b.setPointerCapture(e.pointerId);
+    y=e.clientY;drag=false;own=!modifier;
+    if(own) down(i);
+  };
+  b.onpointermove=e=>{
+    if(y===null) return;
+    const d=Math.trunc((y-e.clientY)/5);
+    if(!d) return;
+    if(own&&!drag&&!modifier?.used) {up(i,false);own=false;}
+    drag=true; y-=d*5;
+    turn(i,d);
+  };
+  b.onlostpointercapture=()=>{
+    if(own) up(i,false);
+    y=null;own=false;
+  };
+  b.onpointerup=()=>{if(own) up(i,!drag);own=false;y=null;};
+  b.onclick=e=>{if(e.detail===0){down(i);up(i);}};
+  b.onwheel=e=>{e.preventDefault();turn(i,-Math.sign(e.deltaY));};
+});
+$('mode').onclick=()=>selectScreen(layouts,mode,'KEYS',choosePage);
+$('bank').onclick=()=>selectScreen(banks,bank,'KNOBS',chooseBank);
+$('voice').onclick=()=>selectScreen([...voices.map((n,i)=>'V'+(i+1)+' '+n),'DRUMS'],target==='DRUMS'?4:voice,'TARGET',i=>select(i===4?'DRUMS':'V'+(i+1)));
+$('transport').onclick=()=>{command(nav('PLAY/STOP'));render();};
+$('edit').onclick=editHome;
+$('reset').onclick=resetPrompt;
+$('undo').onclick=undoChange;
+document.onkeydown=e=>{
+  if(e.altKey||e.ctrlKey||e.metaKey) return;
+  if(e.key==='Escape'){closeEditor();return;}
+  if(modifier&&['ArrowUp','ArrowDown'].includes(e.code)){
+    e.preventDefault();turn(modifier.id,e.code==='ArrowUp'?1:-1);return;
+  }
+  if(e.repeat) return;
+  const k=codes.indexOf(e.code),i=buttons.indexOf(e.code);
+  if(k>=0) press(k);
+  else if(i>=0) down(i);
+};
+document.onkeyup=e=>{
+  const k=codes.indexOf(e.code),i=buttons.indexOf(e.code);
+  if(k>=0) release(k);
+  if(i>=0) up(i);
+};
+window.onblur=()=>{held.clear();modifier=null;message='READY';render();};
+render();
+</script>
+</html>

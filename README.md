@@ -6,6 +6,8 @@
 Arturia BeatStep Pro over USB MIDI (the board is the USB host) and an optional 4" touch panel. Audio goes out
 through a PCM5102A I2S DAC at 48 kHz stereo. With nothing plugged in it plays a built-in demo song.
 
+**[Lid controls](docs/design/lid-controls.md)** support eight editable key layouts and six independent encoder banks. Open SETTINGS → CONTROLS to remap the hardware, or tap JAM in the header to switch layouts. Update both the synth and panel firmware.
+
 **Sound**
 
 - Two synths, each one of: a TB-303 style bass voice, any of the 24 Mutable Instruments Plaits models,

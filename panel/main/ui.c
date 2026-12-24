@@ -26,6 +26,7 @@
 #include "pstore.h"
 #include "sys_cfg.h"
 #include "ui_priv.h"
+#include "ui_lid.h"
 
 // Каркас по инструментам: шапка 40 px (группа и сводка, PLAY с темпом, режим, загрузка ядер),
 // полоса вкладок 36 px, рабочая область 356 px (у PERF без вкладок - 392 px), док 48 px внизу.
@@ -104,7 +105,7 @@ static struct {
     int play_touch, bpm_drag, bpm0;
     int nav_touch; // касание переключило экран по нажатию: до отпускания оно больше ничего не делает
     uint8_t xy_view; // бит своей страницы: вместо сетки XY-пэд
-    lv_obj_t *bar, *tabs, *dock, *grid, *pick, *qmod_btn, *drum_bar;
+    lv_obj_t *bar, *tabs, *dock, *grid, *pick, *qmod_btn, *learn_btn, *drum_bar;
     knob_t knob[KNOBS];
     lv_obj_t *big_box, *big, *big_val, *big_name, *big_sub, *bsp_mark;
     uint32_t big_color;
@@ -533,6 +534,7 @@ static void overlay_title(const pl_model_t *m, char nav[40], uint32_t *nc, const
         *nc = pl_view_page_color(u.sub);
     } else if (u.overlay == OVL_SYS) {
         snprintf(nav, 40, "SETTINGS");
+        *act = "CONTROLS";
         *nc = C_ACCENT;
     } else {
         snprintf(nav, 40, "%s", ud_picking() ? "DRUM SEQ" : "SEQ");
@@ -613,6 +615,10 @@ static void bar_draw(lv_event_t *e)
     int t0, t1;
     pl_nav_title(PL_BAR_MAIN, &t0, &t1);
     main_title(m, &title, sub);
+    int lx, rx;
+    pl_nav_rect(PL_BAR_MAIN, PL_NAV_LID, &lx, &rx);
+    lv_area_t lid = {lx, 6, rx - 1, TOP_H - 7};
+    draw_pill(layer, &lid, ul_page(), 1, C_ACCENT, 8);
     l.font = &bc_22;
     l.align = LV_TEXT_ALIGN_LEFT;
     l.color = lv_color_hex(group_color(u.group));
@@ -626,7 +632,7 @@ static void bar_draw(lv_event_t *e)
         l.color = lv_color_hex(C_DIM);
         l.text = sub;
         lv_area_t sa = {t0 + sz.x + 8, 11, t1 - 1, TOP_H - 1};
-        lv_draw_label(layer, &l, &sa);
+        if (sa.x1 < sa.x2) lv_draw_label(layer, &l, &sa);
     }
 
     int px0, px1;
@@ -1764,6 +1770,14 @@ static void build(void)
     lv_obj_center(qml);
     ui_show(u.qmod_btn, 0);
 
+    u.learn_btn = ui_box(u.grid, 8, 6, 84, 40, C_TILE);
+    lv_obj_set_style_radius(u.learn_btn, 10, 0);
+    lv_obj_set_style_border_width(u.learn_btn, 2, 0);
+    lv_obj_set_style_border_color(u.learn_btn, lv_color_hex(C_BSP), 0);
+    lv_obj_t *learn = ui_label(u.learn_btn, &bc_17, C_BSP);
+    lv_label_set_text(learn, "LEARN");
+    lv_obj_center(learn);
+    ui_show(u.learn_btn, 0);
     uc_build(scr);
     ug_build(scr);
     us_build(scr);
@@ -1801,6 +1815,7 @@ static void build(void)
         lv_obj_set_pos(u.chip_val[i], 16 + i * cw, 64);
     }
     u.toast_tall = 1;
+    ul_build(scr);
 
     u.group = PL_GRP_PERF;
     u.cur_proj = -1;
@@ -1836,6 +1851,7 @@ static void layout_cards(void)
     }
     lv_obj_set_pos(u.big_box, PL_CENTER - BIG_BOX / 2, (WORK_H - BIG_BOX) / 2 + (sound ? DRUM_H / 2 : 0));
     lv_obj_set_pos(u.qmod_btn, 388, 6 + (sound ? DRUM_H : 0));
+    lv_obj_set_pos(u.learn_btn, 8, 6 + (sound ? DRUM_H : 0));
 }
 
 static void style_knob_grab(knob_t *k, int grabbed)
@@ -2686,6 +2702,11 @@ static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap
         return;
     }
     if (u.overlay == OVL_SYS) {
+        if (tap && nav == PL_NAV_ACTION) {
+            u.overlay = OVL_NONE;
+            ul_open(1);
+            return;
+        }
         if (tap && y0 < TOP_H) {
             if (nav == PL_NAV_CLOSE) {
                 u.sys_bl_drag = 0;
@@ -2836,6 +2857,14 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
         u.nav_touch = down;
         return;
     }
+    if (ul_preview(ms) && began) {
+        u.nav_touch = down;
+        return;
+    }
+    if (ul_active()) {
+        if (tap) ul_tap(x0, y0, x1, y1);
+        return;
+    }
     int bar = bar_kind();
     int nav = tap ? pl_nav_tap(bar, x0, y0, x1, y1) : PL_NAV_NONE;
 
@@ -2883,7 +2912,10 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
             } else {
                 int dragged = u.bpm_drag;
                 u.play_touch = u.bpm_drag = 0;
-                if (nav == PL_NAV_PLAY && !dragged) {
+                if (nav == PL_NAV_LID) {
+                    release_all(m);
+                    ul_open(0);
+                } else if (nav == PL_NAV_PLAY && !dragged) {
                     toggle_seq_play(m);
                 } else if (nav == PL_NAV_MODE) {
                     release_all(m);
@@ -3074,7 +3106,7 @@ static void check_bar_redraw(const pl_model_t *m, uint32_t ms)
         int linked = pl_model_linked(m, ms);
         const char *st = pl_view_status(m, linked);
         int ld_ok = m->have_load && (int32_t)(ms - m->load_ms) <= LOAD_STALE_MS;
-        snprintf(key, sizeof key, "M:%d:%s:%s:%d:%d:%d:%d:%s:%d:%d:%d:%d:%d:%d:%d", u.group, title, sub, seq_running(m),
+        snprintf(key, sizeof key, "M:%d:%s:%s:%s:%d:%d:%d:%d:%s:%d:%d:%d:%d:%d:%d:%d", u.group, ul_page(), title, sub, seq_running(m),
                  bpm, ext, u.bpm_drag, st, linked, ld_ok, ld_ok ? m->load.guard : 0, ld_ok ? m->load.c1_worst : 0,
                  ld_ok ? m->load.c0_worst : 0, u.cur_proj, pl_proj_sync_active(&u.psync));
     }
@@ -3250,6 +3282,17 @@ void ui_step2(pl_model_t *m, int n_touch, int x1, int y1, int x2, int y2, uint32
     int tap2 = down2 && !was2;
     was2 = down2;
     int qy = WORK_Y + (in_drums_sound_view() ? DRUM_H : 0);
+    if (tap2 && !ul_active() && !editing() && u.grab >= 0 && x2 >= 8 && x2 < 92 && y2 >= qy + 6 && y2 < qy + 46) {
+        int p, e, tp, te;
+        if (view_slot(u.grab, &p, &e)) {
+            if (pl_view_mix(m, p, e, &tp, &te)) { p=tp; e=te; }
+            if (pl_lid_target_ok((pl_lid_target_t){p, e})) {
+                ul_learn(p, e);
+                u.grab = -1;
+                u.nav_touch = 1;
+            }
+        }
+    }
     if (tap2 && !overlay_on() && u.grab >= 0 && x2 >= 388 && x2 < 472 && y2 >= qy + 6 && y2 < qy + 46) {
         int gp, ge, tp, te;
         if (view_slot(u.grab, &gp, &ge) && pl_qmod_resolve(m, gp, ge, &tp, &te)) {
@@ -3259,6 +3302,30 @@ void ui_step2(pl_model_t *m, int n_touch, int x1, int y1, int x2, int y2, uint32
     }
     u.now = ms;
     input(m, n_touch > 0, x1, y1, ms);
+    int dest = ul_nav();
+    if (dest >= 0 && dest < PL_GROUPS && !overlay_on() && !ul_active() && !n_touch)
+        select_tab(m, dest, u.tab[dest], ms, 0);
+    pl_lid_target_t ctx[3] = {0};
+    const pl_tab_t *tab = cur_tab();
+    if (u.group == PL_GRP_PERF) {
+        ctx[0]=(pl_lid_target_t){0,11};
+        ctx[1]=(pl_lid_target_t){0,9};
+        ctx[2]=(pl_lid_target_t){8,15};
+    } else if (tab && tab->kind == PL_TAB_GRIDS) {
+        for (int i=0;i<3;i++) ctx[i]=(pl_lid_target_t){PL_PAGE_GRIDS,i==2?7:i+2};
+    } else if (tab && tab->kind == PL_TAB_SEQ) {
+        int sp = tab->page<2 ? 6+tab->page : 8+tab->page;
+        for (int i=0;i<3;i++) ctx[i]=(pl_lid_target_t){sp,i+2};
+    } else {
+        for (int j=0, i=0; j<KNOBS && i<3; j++) {
+            int p,e,tp,te;
+            if (!view_slot(j,&p,&e)) continue;
+            if (pl_view_mix(m,p,e,&tp,&te)) {p=tp;e=te;}
+            pl_lid_target_t target={p,e};
+            if (pl_lid_target_ok(target)) ctx[i++]=target;
+        }
+    }
+    ul_step(m,ms,ctx);
     if (pl_proj_sync_active(&u.psync)) {
         pl_proj_sync_step(&u.psync, emit_proj_frame, NULL);
     }
@@ -3298,6 +3365,17 @@ void ui_step2(pl_model_t *m, int n_touch, int x1, int y1, int x2, int y2, uint32
     int gp = -1, ge = -1;
     int qmod_vis = show_grid && !ovl && u.grab >= 0 && view_slot(u.grab, &gp, &ge) &&
                    pl_qmod_resolve(m, gp, ge, &(int){0}, &(int){0});
+    int learn_page, learn_enc;
+    int learn_visible = show_grid && !editing() && u.grab >= 0 && view_slot(u.grab, &learn_page, &learn_enc);
+    if (learn_visible) {
+        int tp, te;
+        if (pl_view_mix(m, learn_page, learn_enc, &tp, &te)) {
+            learn_page = tp;
+            learn_enc = te;
+        }
+        learn_visible = pl_lid_target_ok((pl_lid_target_t){learn_page, learn_enc});
+    }
+    ui_show(u.learn_btn, learn_visible);
     if (qmod_vis != u.drawn_qmod_btn) {
         u.drawn_qmod_btn = qmod_vis;
         ui_show(u.qmod_btn, qmod_vis);
@@ -3357,6 +3435,7 @@ void ui_step2(pl_model_t *m, int n_touch, int x1, int y1, int x2, int y2, uint32
 
     check_bars_redraw(m, ms);
     draw_toast(m, ms);
+    ul_draw(m, ms);
     lvgl_port_unlock();
 }
 

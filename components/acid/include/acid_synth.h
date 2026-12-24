@@ -256,6 +256,8 @@ typedef struct acid_synth {
     int grids_swing;     // свинг текущего шага: ручку SWING берём на границе шага, иначе шаг сыграл бы дважды или пропал
     acid_seq_t *seq;     // встроенный секвенсер (живёт вне синта), NULL - нет (демо, дрон)
     acid_dseq_t *dseq;   // 8-дорожечный секвенсер ударки (живёт вне синта), NULL - нет
+    uint16_t lid_mute; // биты 0..3 голосов и 4..11 барабанов в порядке PL_DRUM_*
+    uint32_t lid_held[ACID_SEQ_SYNTHS][4];
     uint32_t bsp_held[ACID_SEQ_SYNTHS][4]; // ноты, зажатые BSP на синтах 0..3 (бит ноты): общую ноту отпускает последний
     acid_voice_route_t route[ACID_VOICES]; // маршрутизация нот каждого голоса (mode, target)
     uint8_t duo_rr[ACID_VOICES];           // счётчик round-robin для DUO группы лидера

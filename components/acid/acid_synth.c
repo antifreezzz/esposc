@@ -273,6 +273,8 @@ void acid_synth_init(acid_synth_t *s, float sr)
     s->mix_coef = 1.0f - expf(-1.0f / (MIX_SMOOTH_S * sr));
     s->seq = NULL;
     s->dseq = NULL;
+    s->lid_mute = 0;
+    memset(s->lid_held, 0, sizeof s->lid_held);
     memset(s->bsp_held, 0, sizeof s->bsp_held);
     memset(s->lock_base, KNOB_NONE, sizeof s->lock_base);
     memset(s->lock_mask, 0, sizeof s->lock_mask);
@@ -525,7 +527,7 @@ static void drum_on(acid_synth_t *s, int note, int vel)
         s->trig |= ACID_TRIG_KICK;
         acid_kick_trigger_vel(&s->kick, v);
         s->kick_vel = v;
-        acid_pump_hit(&s->pump, v); // от ноты: при бочке в нуле тоже качает
+        if (!(s->lid_mute & 0x10)) acid_pump_hit(&s->pump, v); // от ноты: при бочке в нуле тоже качает
     } else if (note == 38 || note == 40) {
         s->trig |= ACID_TRIG_SNARE;
         acid_snare_trigger(&s->snare);
@@ -2335,6 +2337,11 @@ void acid_synth_render_side(acid_synth_t *s, acid_synth_side_t *side, size_t n)
     ACID_PROF_T(t);
     acid_cym_render(&s->cym, side->cyl, side->cyr, (int)n);
     ACID_PROF_ADD(ACID_PROF_CYM, t);
+    if (s->lid_mute & 0x100) {
+        memset(side->cyl, 0, n * sizeof(float));
+        memset(side->cyr, 0, n * sizeof(float));
+    }
+    s->perc.muted = s->lid_mute >> 9;
     acid_perc_render(&s->perc, side->pcl, side->pcr, (int)n);
     ACID_PROF_ADD(ACID_PROF_PERC, t);
 }
@@ -2353,6 +2360,12 @@ void acid_synth_render_drums(acid_synth_t *s, acid_synth_src_t *src, size_t n)
     acid_hat_run(&s->hat, s->hat_gain * s->hat_vel, src->hat, (int)n);
     acid_clap_run(&s->clap, s->clap_gain * s->clap_vel, src->clap, (int)n);
     acid_snare_run(&s->snare, s->snare_gain * s->snare_vel, src->snare, (int)n);
+    if (s->lid_mute & 0xf0) {
+        if (s->lid_mute & 0x10) memset(src->kick, 0, n * sizeof(float));
+        if (s->lid_mute & 0x20) memset(src->snare, 0, n * sizeof(float));
+        if (s->lid_mute & 0x40) memset(src->clap, 0, n * sizeof(float));
+        if (s->lid_mute & 0x80) memset(src->hat, 0, n * sizeof(float));
+    }
     ACID_PROF_ADD(ACID_PROF_DRUMS, t);
 }
 
@@ -2384,6 +2397,11 @@ static inline float mix_ramp_end(float cur, float target, float drop)
     return fabsf(target - end) < 1e-5f ? target : end;
 }
 
+static float bus_gain(const acid_synth_t *s, int k)
+{
+    return s->lid_mute & (1u << k) ? 0.0f : s->voice[k].bus.gain;
+}
+
 static int mix_moving(const acid_synth_t *s)
 {
     if (s->send_drums_s != s->send_drums || s->rv_send_drums_s != s->rv_send_drums) {
@@ -2396,7 +2414,7 @@ static int mix_moving(const acid_synth_t *s)
     }
     for (int k = 0; k < ACID_VOICES; k++) {
         const acid_voice_bus_t *b = &s->voice[k].bus;
-        if (b->gain_s != b->gain || b->pan_l_s != b->pan_l || b->pan_r_s != b->pan_r || b->delay_s != b->delay_send ||
+        if (b->gain_s != bus_gain(s, k) || b->pan_l_s != b->pan_l || b->pan_r_s != b->pan_r || b->delay_s != b->delay_send ||
             b->reverb_s != b->reverb_send) {
             return 1;
         }
@@ -2434,7 +2452,7 @@ static void mix_voices_impl(acid_synth_t *s, float *l, float *r, size_t n, const
     for (int k = 0; k < ACID_VOICES; k++) {
         const acid_voice_bus_t *b = &s->voice[k].bus;
         g[k] = b->gain_s;
-        g_end[k] = mix_ramp_end(b->gain_s, b->gain, drop);
+        g_end[k] = mix_ramp_end(b->gain_s, bus_gain(s, k), drop);
         dg[k] = (g_end[k] - g[k]) * inv_n;
         plv[k] = b->pan_l_s;
         pl_end[k] = mix_ramp_end(b->pan_l_s, b->pan_l, drop);

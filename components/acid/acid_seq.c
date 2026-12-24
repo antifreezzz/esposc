@@ -272,6 +272,7 @@ void acid_seq_set_row(acid_seq_t *q, int synth, int row, const uint8_t cells[ACI
 void acid_seq_set_edit(acid_seq_t *q, int synth, int pat)
 {
     if (in(synth, 0, ACID_SEQ_SYNTHS - 1) && in(pat, 0, ACID_SEQ_PATS - 1)) {
+        q->t[synth].live_pat = 0;
         q->t[synth].edit = (uint8_t)pat;
     }
 }
@@ -309,7 +310,7 @@ static int row_from(const acid_seq_track_t *t, int from)
 // Такт на позиции; позиция уже указывает на непустую ячейку или песня пуста.
 static void latch(acid_seq_track_t *t)
 {
-    int r = row_from(t, t->row);
+    int r = t->live_pat ? -1 : row_from(t, t->row);
     if (r < 0) {
         t->cur_pat = t->edit;
         return;
@@ -412,7 +413,7 @@ typedef struct {
 
 static void cursor_latch(const acid_seq_track_t *t, song_cursor_t *cur)
 {
-    int r = row_from(t, cur->row);
+    int r = t->live_pat ? -1 : row_from(t, cur->row);
     if (r < 0) {
         cur->cur_pat = t->edit;
         return;

@@ -1,3 +1,4 @@
+#include "pl_lid.h"
 #include "pl_proto.h"
 
 #include "pl_load.h"
@@ -99,6 +100,9 @@ static int payload_len(uint8_t type)
     case PL_WT: return (int)sizeof(pl_wt_frame_t);
     case PL_REC_STATE: return (int)sizeof(pl_rec_state_t);
     case PL_REC_CTL: return 1;
+    case PL_LID_PART: return sizeof(pl_lid_part_t);
+    case PL_LID_CMD: return sizeof(pl_lid_cmd_t);
+    case PL_LID_STATE: return sizeof(pl_lid_state_t);
     default: return -1;
     }
 }

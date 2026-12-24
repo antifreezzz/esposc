@@ -6,6 +6,7 @@
 // Задача чтения работает на ядре 0 и кладёт события в неблокирующую очередь для synth_task.
 
 typedef enum {
+    LID_EV_STATE = 4, // сверка после SYNC или потери связи
     LID_EV_KEY = 1, // клавиша матрицы K01..K12: id 1..12, val 1=нажата / 0=отпущена
     LID_EV_BTN = 2, // кнопка энкодера SW1..SW3: id 1..3,  val 1=нажата / 0=отпущена
     LID_EV_ENC = 3, // поворот энкодера ENC1..3: id 1..3,  val дельта щелчков (+/-)
@@ -15,6 +16,7 @@ typedef struct {
     uint8_t type;
     uint8_t id;
     int8_t val;
+    uint16_t keys;
 } lid_ev_t;
 
 esp_err_t lid_uart_start(void);

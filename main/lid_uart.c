@@ -21,8 +21,25 @@
 static const char *TAG = "lid";
 static QueueHandle_t s_q;
 static volatile int s_online;
+static TickType_t s_last_rx;
 static int s_rx_pin = LID_PIN_A;
 static int s_tx_pin = LID_PIN_B;
+
+// Диагностика входа до маппинга. Счётчики читает и меняет только задача UART.
+static struct {
+    unsigned plus[3], minus[3], down[3], up[3];
+    unsigned keys, states, held, drops, losses;
+} stats;
+
+static void log_inputs(void)
+{
+    ESP_LOGI(TAG, "online=%d STATE=%u SW=%x K=%u drops=%u losses=%u", s_online, stats.states, stats.held,
+             stats.keys, stats.drops, stats.losses);
+    ESP_LOGI(TAG, "E1 +%u -%u B1 %u/%u | E2 +%u -%u B2 %u/%u | E3 +%u -%u B3 %u/%u",
+             stats.plus[0], stats.minus[0], stats.down[0], stats.up[0],
+             stats.plus[1], stats.minus[1], stats.down[1], stats.up[1],
+             stats.plus[2], stats.minus[2], stats.down[2], stats.up[2]);
+}
 
 static void push_ev(uint8_t type, int id, int val)
 {
@@ -34,13 +51,36 @@ static void push_ev(uint8_t type, int id, int val)
     } else if (val > 127) {
         val = 127;
     }
+    if (type == LID_EV_ENC) {
+        if (val > 0) stats.plus[id - 1] += val;
+        else stats.minus[id - 1] += -val;
+    } else if (type == LID_EV_BTN) {
+        if (val) stats.down[id - 1]++;
+        else stats.up[id - 1]++;
+    } else if (val) {
+        stats.keys++;
+    }
     lid_ev_t ev = {.type = type, .id = (uint8_t)id, .val = (int8_t)val};
-    (void)xQueueSend(s_q, &ev, 0);
+    if (xQueueSend(s_q, &ev, 0) != pdTRUE) stats.drops++;
 }
 
 static void parse_line(const char *line)
 {
     if (!line[0]) {
+        return;
+    }
+    if (strncmp(line, "STATE ", 6) == 0) {
+        char *end;
+        long keys = strtol(line + 6, &end, 16);
+        if (end == line + 6 || *end != ' ' || keys < 0 || keys > 4095) return;
+        char *b = end + 1;
+        long btn = strtol(b, &end, 16);
+        if (end == b || *end || btn < 0 || btn > 7) return;
+        stats.states++;
+        stats.held = btn;
+        lid_ev_t ev = {.type = LID_EV_STATE, .keys = keys, .id = btn};
+        if (xQueueSend(s_q, &ev, 0) != pdTRUE) stats.drops++;
+        s_online = 1;
         return;
     }
     if (strncmp(line, "READY", 5) == 0 || strncmp(line, "PONG", 4) == 0) {
@@ -63,13 +103,10 @@ static void parse_line(const char *line)
         long val = strtol(p1 + 1, NULL, 10);
         s_online = 1;
         if (kind == 'K' && id >= 1 && id <= 12) {
-            ESP_LOGI(TAG, "key K%02ld %s", id, val ? "DN" : "UP");
             push_ev(LID_EV_KEY, (int)id, val ? 1 : 0);
         } else if (kind == 'B' && id >= 1 && id <= 3) {
-            ESP_LOGI(TAG, "enc%ld btn %s", id, val ? "DN" : "UP");
             push_ev(LID_EV_BTN, (int)id, val ? 1 : 0);
         } else if (kind == 'E' && id >= 1 && id <= 3 && val != 0) {
-            ESP_LOGI(TAG, "enc%ld %+ld", id, val);
             push_ev(LID_EV_ENC, (int)id, (int)val);
         }
         return;
@@ -87,13 +124,18 @@ static void lid_task(void *arg)
     static const char ping_cmd[] = "PING\n";
     uart_write_bytes(LID_UART_NUM, ping_cmd, sizeof(ping_cmd) - 1);
     TickType_t last_ping = xTaskGetTickCount();
+    TickType_t last_report = last_ping;
     int tries = 1;
 
     for (;;) {
-        int n = uart_read_bytes(LID_UART_NUM, rx, sizeof(rx), pdMS_TO_TICKS(50));
+        // Ждём только первый байт. Короткие команды не должны ждать заполнения буфера.
+        int n = uart_read_bytes(LID_UART_NUM, rx, 1, pdMS_TO_TICKS(50));
         if (n > 0) {
+            int extra = uart_read_bytes(LID_UART_NUM, rx + 1, sizeof(rx) - 1, 0);
+            if (extra > 0) n += extra;
+            s_last_rx = xTaskGetTickCount();
             if (!s_online) {
-                ESP_LOGI(TAG, "rx %d raw bytes (first=0x%02x)", n, rx[0]);
+                ESP_LOGD(TAG, "rx %d raw bytes (first=0x%02x)", n, rx[0]);
             }
             for (int i = 0; i < n; i++) {
                 char c = (char)rx[i];
@@ -105,6 +147,29 @@ static void lid_task(void *arg)
                     line[len++] = c;
                 }
             }
+        }
+        TickType_t now = xTaskGetTickCount();
+        if (now - last_report >= pdMS_TO_TICKS(10000)) {
+            last_report = now;
+            log_inputs();
+            // Повторно запросить версию после старта моста AGENT.
+            if (s_online) uart_write_bytes(LID_UART_NUM, ping_cmd, sizeof(ping_cmd) - 1);
+        }
+        if (s_online && now - last_ping >= pdMS_TO_TICKS(160)) {
+            uart_write_bytes(LID_UART_NUM, "SYNC\n", 5);
+            last_ping = now;
+            if (now - s_last_rx >= pdMS_TO_TICKS(650)) {
+                lid_ev_t ev = {.type=LID_EV_STATE};
+                if (xQueueSend(s_q, &ev, 0)==pdTRUE) {
+                    s_online = 0;
+                    stats.losses++;
+                    tries = 6; // после успешного обмена не переставляем линии
+                }
+            }
+        }
+        if (!s_online && tries >= 6 && now-last_ping >= pdMS_TO_TICKS(1000)) {
+            uart_write_bytes(LID_UART_NUM, ping_cmd, sizeof(ping_cmd)-1);
+            last_ping = now;
         }
         // Если RP2040 не отвечает, пробуем поменять TX/RX местами с полным сбросом GPIO-матрицы.
         if (!s_online && tries < 6 && (xTaskGetTickCount() - last_ping) >= pdMS_TO_TICKS(2000)) {

@@ -53,6 +53,7 @@ typedef struct {
     uint8_t swing[ACID_DSEQ_PATS];
     uint8_t cell[ACID_DSEQ_ROWS][ACID_DSEQ_CELLS];
     uint8_t rep[ACID_DSEQ_ROWS];
+    uint8_t live_pat; // выбор с крышки вместо песни, 1..8, в проект не пишется
     uint8_t run, edit;
     // Позиция: строка, проход строки, ячейка, шаг, тик в шаге, играющий такт.
     uint8_t row, n, c, step, tick, cur_pat, armed, step_ticks;

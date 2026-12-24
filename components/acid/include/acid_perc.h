@@ -55,6 +55,7 @@ typedef struct {
     float sr;
     float click_coef, exc_coef; // спад щелчка и возбудителя на сэмпл
     uint32_t seed;
+    uint8_t muted; // TOMS, RIM, COW
     int limit;          // звучащих голосов не больше (перегруз - меньше)
     uint32_t hard_cuts; // слышный голос стёрт без ухода (для тестов, должно быть 0)
 } acid_perc_t;

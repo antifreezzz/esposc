@@ -84,3 +84,5 @@ int acid_link_step(acid_link_t *l, acid_synth_t *s, acid_link_ev_t *out);
 // На панели открыта страница (штатная, своя или вкладка MIX): энкодеры 2-16 BSP крутят её, пока не тронут энкодер 1. В демо не звать
 // (демо само листает страницы). Возвращает 0 или 1 событие (смена страницы) в out.
 int acid_link_panel_page(acid_link_t *l, acid_synth_t *s, int page, acid_link_ev_t *out);
+
+int acid_link_set_lock(acid_link_t *l, int enc, int val);

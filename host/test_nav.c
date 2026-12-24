@@ -9,6 +9,8 @@
 TEST(test_main_bar)
 {
     CHECK(pl_nav_at(PL_BAR_MAIN, 200) == PL_NAV_PROJ);
+    CHECK(pl_nav_at(PL_BAR_MAIN, 230) == PL_NAV_LID);
+    CHECK(pl_nav_tap(PL_BAR_MAIN, 220, 10, 260, 10) == PL_NAV_NONE);
     CHECK(pl_nav_at(PL_BAR_MAIN, 270) == PL_NAV_PLAY);
     CHECK(pl_nav_at(PL_BAR_MAIN, 360) == PL_NAV_MODE);
     CHECK(pl_nav_at(PL_BAR_MAIN, 40) == PL_NAV_NONE);  // имя группы - надпись

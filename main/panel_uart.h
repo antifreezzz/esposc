@@ -84,3 +84,8 @@ void panel_uart_dseq_pos_due(void);
 #define PANEL_DSEQ_MAX 10
 int panel_uart_receive_dseq(uint8_t *type, uint8_t p[PANEL_DSEQ_MAX]);
 int panel_uart_receive_dseq_pat(pl_dseq_pat_drum_t *out);
+
+#include "pl_lid.h"
+int panel_uart_lid_part(pl_lid_part_t *p);
+int panel_uart_lid_cmd(pl_lid_cmd_t *c);
+void panel_uart_lid_status(const pl_lid_state_t *s);

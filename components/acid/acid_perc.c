@@ -106,6 +106,7 @@ void acid_perc_set(acid_perc_t *p, int inst, int knob, int v)
 void acid_perc_init(acid_perc_t *p, float sr)
 {
     memset(p, 0, sizeof *p);
+    p->muted = 0;
     p->sr = sr;
     p->seed = 0x2545f491u;
     p->limit = ACID_PERC_SOUNDING;
@@ -388,7 +389,7 @@ static void render_voice(acid_perc_t *p, acid_perc_voice_t *v, float *l, float *
         pos = pos < 0.0f ? 0.0f : pos > 127.0f ? 127.0f : pos;
     }
     acid_pan(pos, &c.gl, &c.gr);
-    float out_gain = v->amp * in->gain;
+    float out_gain = (p->muted & (1u << v->inst)) ? 0.0f : v->amp * in->gain;
     c.gl *= out_gain;
     c.gr *= out_gain;
     c.body_gain = MODEL_GAIN[model];

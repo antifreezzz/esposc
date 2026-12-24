@@ -474,8 +474,9 @@ void acid_router_midi_on(acid_synth_t *s, int synth, int note, int vel)
 
 void acid_router_midi_off(acid_synth_t *s, int synth, int note)
 {
+    if (synth < 0 || synth >= ACID_SEQ_SYNTHS) return;
     s->bsp_held[synth][(note >> 5) & 3] &= ~(1u << (note & 31));
-    if (!s->seq || s->seq->t[synth].sounding != note) { // ту же ноту держит секвенсер: отпустит он
+    if (!acid_router_bsp_held(s, synth, note) && (!s->seq || s->seq->t[synth].sounding != note)) { // ту же ноту держит секвенсер: отпустит он
         acid_router_note(s, synth, 0, note, 0);
     }
 }
@@ -485,7 +486,8 @@ int acid_router_bsp_held(const acid_synth_t *s, int synth, int note)
     if (synth < 0 || synth >= ACID_SEQ_SYNTHS) {
         return 0;
     }
-    return (int)((s->bsp_held[synth][(note >> 5) & 3] >> (note & 31)) & 1u);
+    int word = (note >> 5) & 3;
+    return (int)(((s->bsp_held[synth][word] | s->lid_held[synth][word]) >> (note & 31)) & 1u);
 }
 
 // Страница синта: выключенный слой не считается и время его стоит: при включении он берёт стек нот и время у синта.
@@ -590,6 +592,7 @@ int acid_router_route_target(const acid_synth_t *s, int voice)
 void acid_router_notes_off(acid_synth_t *s)
 {
     // Звучащие ноты отпускаются, хвосты доигрывают без щелчка.
+    memset(s->lid_held, 0, sizeof s->lid_held);
     memset(s->bsp_held, 0, sizeof s->bsp_held);
     for (int k = 0; k < ACID_VOICES; k++) {
         acid_voice_t *v = &s->voice[k];

@@ -57,6 +57,7 @@ typedef struct {
     uint16_t locked_mask;
     uint8_t lock_due, lock_pat, lock_step;
     uint8_t cell[ACID_SEQ_ROWS][ACID_SEQ_CELLS], rep[ACID_SEQ_ROWS];
+    uint8_t live_pat; // выбор с крышки вместо песни, 1..8, в проект не пишется
     uint8_t run, edit; // edit - такт на экране, играет при пустой песне
     // Позиция: строка, проход строки (0..rep-1), ячейка, шаг, тик в шаге, играющий такт.
     uint8_t row, n, c, step, tick, cur_pat;

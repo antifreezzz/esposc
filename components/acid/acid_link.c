@@ -283,6 +283,36 @@ static int mix_midi(acid_link_t *l, acid_synth_t *s, int enc, int v, int src, ac
     return 1;
 }
 
+int acid_link_set_lock(acid_link_t *l, int enc, int val)
+{
+    if (!l->seq || l->hold_step < 0) return 0;
+    if (acid_seq_set_lock(l->seq, l->hold_synth, l->hold_pat, l->hold_step, enc, val)) {
+        l->seq_save = 1;
+        acid_link_lock_ev_t item = {l->hold_synth, l->hold_pat, (uint8_t)l->hold_step, (uint8_t)enc, val};
+        int found = -1;
+        for (int i = 0; i < l->lock_n; i++) {
+            int idx = (l->lock_head + i) % ACID_LINK_LOCKS;
+            const acid_link_lock_ev_t *q = &l->lock_q[idx];
+            if (q->synth == item.synth && q->pat == item.pat && q->step == item.step && q->enc == item.enc) {
+                found = idx;
+                break;
+            }
+        }
+        if (found >= 0) {
+            l->lock_q[found].val = item.val;
+        } else {
+            if (l->lock_n == ACID_LINK_LOCKS) {
+                l->lock_head = (uint8_t)((l->lock_head + 1) % ACID_LINK_LOCKS);
+                l->lock_n--;
+            }
+            l->lock_q[(l->lock_head + l->lock_n) % ACID_LINK_LOCKS] = item;
+            l->lock_n++;
+        }
+        return 1;
+    }
+    return 0;
+}
+
 int acid_link_midi(acid_link_t *l, acid_synth_t *s, const acid_midi_event_t *ev, int src, acid_link_ev_t *out)
 {
     int enc = ev->type == ACID_MIDI_CC ? enc_of(ev->d1) : -1;
@@ -300,29 +330,7 @@ int acid_link_midi(acid_link_t *l, acid_synth_t *s, const acid_midi_event_t *ev,
         if (ev->d2 != acid_synth_user_knob(s, tpage, enc)) {
             l->held[tpage][enc] = 1; // ручка на BSP ушла от базы: ждём подхвата после выхода из шага
         }
-        if (acid_seq_set_lock(l->seq, l->hold_synth, l->hold_pat, l->hold_step, enc, ev->d2)) {
-            l->seq_save = 1;
-            acid_link_lock_ev_t item = {l->hold_synth, l->hold_pat, (uint8_t)l->hold_step, (uint8_t)enc, ev->d2};
-            int found = -1;
-            for (int i = 0; i < l->lock_n; i++) {
-                int idx = (l->lock_head + i) % ACID_LINK_LOCKS;
-                const acid_link_lock_ev_t *q = &l->lock_q[idx];
-                if (q->synth == item.synth && q->pat == item.pat && q->step == item.step && q->enc == item.enc) {
-                    found = idx;
-                    break;
-                }
-            }
-            if (found >= 0) {
-                l->lock_q[found].val = item.val;
-            } else {
-                if (l->lock_n == ACID_LINK_LOCKS) {
-                    l->lock_head = (uint8_t)((l->lock_head + 1) % ACID_LINK_LOCKS);
-                    l->lock_n--;
-                }
-                l->lock_q[(l->lock_head + l->lock_n) % ACID_LINK_LOCKS] = item;
-                l->lock_n++;
-            }
-        }
+        acid_link_set_lock(l, enc, ev->d2);
         return report(l, s, tpage, enc, ACID_SRC_PANEL, out);
     }
     if (enc < 0) {

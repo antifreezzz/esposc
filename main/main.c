@@ -19,6 +19,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "lid_uart.h"
+#include "acid_lid.h"
 #include "midi_in.h"
 #include "nvs.h"
 #include "panel_log.h"
@@ -93,6 +94,7 @@ static int s_draw_save;          // правили форму MOD: записа�
 static acid_wt_t s_wt;           // 2D-вейвтейбл 4x4 типа DRAW: во flash (STORE_WT)
 static int s_wt_save;            // правили вейвтейбл DRAW: записать в тишине
 static uint8_t s_wt_osc[ACID_WT_OSC_SIZE] __attribute__((aligned(4))); // 16 интегрированных волн DRAW
+static acid_lid_t s_lid;
 static acid_scene_t s_scene;     // сцены: так же
 static const acid_bank_t *s_bank; // тарелки из флэша, NULL - молчат
 
@@ -272,6 +274,7 @@ static int s_proj_finalize;
 
 static void reset_project_state(void)
 {
+    acid_lid_release(&s_lid);
     acid_synth_notes_off(&s_synth);
     acid_synth_init(&s_synth, (float)SR);
     acid_synth_set_bank(&s_synth, s_bank);
@@ -501,96 +504,60 @@ static void dseq_frames(void)
     }
 }
 
-// Обработка событий аппаратной крышки RP2040 (12 клавиш + 3 энкодера с кнопками SW).
-// Без логов и блокировок: зовётся из фазы событий synth_task.
+// Все изменения крышки применяются на ядре синта между кусками рендера.
 static void lid_events(void)
 {
-    static const uint8_t DRUM_NOTES[8] = {36, 38, 39, 42, 46, 49, 51, 53};
-    static int s_lid_mode;   // 0 = ноты (C..B), 1 = барабаны (K01..K08) + сервисные (K09..K12)
-    static int s_lid_voice;  // 0 = V1 (ch 5, page 6), 1 = V2 (ch 6, page 7)
-    static int s_lid_oct = 4; // базовая октава: 4 -> C3..B3 (MIDI 48..59)
-    static int s_sw3_held;
-    static int s_sw3_used;
-    static uint8_t s_key_note[12]; // запомненная нота при нажатии, чтобы отпускание не залипало при смене октавы/режима
-    static uint8_t s_key_ch[12];
-
-    lid_ev_t ev;
-    acid_link_ev_t lev;
-    while (lid_uart_receive(&ev)) {
-        if (ev.type == LID_EV_KEY && ev.id >= 1 && ev.id <= 12) {
-            int k = ev.id - 1;
-            if (ev.val) {
-                if (s_lid_mode == 0) {
-                    int note = s_lid_oct * 12 + k;
-                    if (note < 12) note = 12;
-                    if (note > 108) note = 108;
-                    uint8_t ch = (uint8_t)(5 + s_lid_voice);
-                    s_key_note[k] = (uint8_t)note;
-                    s_key_ch[k] = ch;
-                    acid_midi_event_t mev = {.type = ACID_MIDI_NOTE_ON, .ch = ch, .d1 = (uint8_t)note, .d2 = 100};
-                    to_panel(acid_link_midi(&s_link, &s_synth, &mev, ACID_SRC_BSP, &lev), &lev);
-                } else if (k < 8) {
-                    s_key_note[k] = DRUM_NOTES[k];
-                    s_key_ch[k] = 9;
-                    acid_midi_event_t mev = {.type = ACID_MIDI_NOTE_ON, .ch = 9, .d1 = DRUM_NOTES[k], .d2 = 110};
-                    to_panel(acid_link_midi(&s_link, &s_synth, &mev, ACID_SRC_BSP, &lev), &lev);
-                } else if (k == 8) {
-                    if (s_lid_oct > 1) s_lid_oct--;
-                } else if (k == 9) {
-                    if (s_lid_oct < 7) s_lid_oct++;
-                } else if (k == 10) {
-                    s_lid_voice ^= 1;
-                } else if (k == 11) {
-                    acid_synth_notes_off(&s_synth);
-                }
-            } else if (s_key_note[k]) {
-                acid_midi_event_t mev = {.type = ACID_MIDI_NOTE_OFF, .ch = s_key_ch[k], .d1 = s_key_note[k], .d2 = 0};
-                s_key_note[k] = 0;
-                to_panel(acid_link_midi(&s_link, &s_synth, &mev, ACID_SRC_BSP, &lev), &lev);
+    static pl_lid_sync_t rx;
+    static uint32_t last;
+    static pl_lid_part_t part;
+    uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+    acid_lid_t *l = &s_lid;
+    if (panel_uart_lid_part(&part)) {
+        if (pl_lid_accept(&rx, &part)) {
+            static int installed;
+            int first = !installed;
+            installed = 1;
+            acid_lid_sync(l, 0, 0);
+            l->cfg = rx.next;
+            if (first) {
+                l->state.page = l->cfg.banks.start_page;
+                l->state.bank = l->cfg.banks.start_bank;
             }
-        } else if (ev.type == LID_EV_BTN) {
-            if (ev.id == 1 && ev.val) {
-                s_lid_voice ^= 1; // SW1: переключение V1 <-> V2
-            } else if (ev.id == 2 && ev.val) {
-                s_lid_mode ^= 1; // SW2: переключение Ноты <-> Барабаны
-            } else if (ev.id == 3) {
-                if (ev.val) {
-                    s_sw3_held = 1;
-                    s_sw3_used = 0;
-                } else {
-                    if (s_sw3_held && !s_sw3_used && !s_demo_on) {
-                        int any_run = seq_run_mask(&s_seq) || s_dseq.run;
-                        int nxt = any_run ? 0 : 1;
-                        for (int i = 0; i < ACID_SEQ_SYNTHS; i++) {
-                            acid_synth_seq_run(&s_synth, i, nxt);
-                        }
-                        acid_synth_dseq_run(&s_synth, nxt);
-                        panel_uart_seq_pos_due();
-                        panel_uart_dseq_pos_due();
-                    }
-                    s_sw3_held = 0;
-                }
-            }
-        } else if (ev.type == LID_EV_ENC && ev.id >= 1 && ev.id <= 3) {
-            if (ev.id == 3 && s_sw3_held) {
-                // Удержание SW3 + ENC3: темп BPM (60..200)
-                s_sw3_used = 1;
-                int bpm = (int)s_seq.bpm + ev.val;
-                if (bpm < 60) bpm = 60;
-                if (bpm > 200) bpm = 200;
-                acid_seq_set_bpm(&s_seq, bpm);
-                s_seq_save = 1;
-            } else {
-                // ENC1..3 -> главные ручки тембра текущего голоса (page 6=V1, 7=V2; enc 2, 3, 4)
-                int page = 6 + s_lid_voice;
-                int enc = 1 + ev.id; // ENC1->2, ENC2->3, ENC3->4
-                int cur = acid_synth_knob(&s_synth, page, enc);
-                int nxt = cur + ev.val * 4;
-                if (nxt < 0) nxt = 0;
-                if (nxt > 127) nxt = 127;
-                to_panel(acid_link_panel_set(&s_link, &s_synth, page, enc, nxt, &lev), &lev);
-            }
+            acid_lid_cmd(l, &(pl_lid_cmd_t){.op=LC_SELECT, .arg=l->state.page}, now);
         }
+        l->state.rev = rx.rev;
+        l->state.next = rx.count;
+        l->dirty = 1;
+    }
+    pl_lid_cmd_t cmd;
+    while (panel_uart_lid_cmd(&cmd)) acid_lid_cmd(l, &cmd, now);
+    l->ext = s_seq_clk.ext_left > 0;
+    acid_lid_tick(l, now);
+    lid_ev_t ev;
+    for (int n = 0; n < 4 && lid_uart_receive(&ev); n++) {
+        int before = l->temporary;
+        if (ev.type == LID_EV_STATE) acid_lid_sync(l, ev.keys, ev.id);
+        else if (!s_proj_loading) acid_lid_input(l, ev.type, ev.id, ev.val, now);
+        if (l->temporary != before) break; // разнести сложные макросы по кускам рендера
+    }
+    if (l->seq_save) {
+        s_seq_save = 1;
+        l->seq_save = 0;
+        panel_uart_seq_pos_due();
+    }
+    if (l->dseq_save) {
+        s_dseq_save = 1;
+        l->dseq_save = 0;
+        panel_uart_dseq_pos_due();
+    }
+    if (l->dirty || now-last >= 250) {
+        l->state.online = lid_uart_online();
+        l->state.bpm = s_seq.bpm;
+        for (int i=0; i<4; i++) l->state.pat[i] = s_seq.t[i].edit;
+        l->state.pat[4] = s_dseq.edit;
+        panel_uart_lid_status(&l->state);
+        last = now;
+        l->dirty = 0;
     }
 }
 
@@ -988,6 +955,8 @@ static void synth_task(void *arg)
     int wt_pending = 0;
     int quiet = 0;
 
+    acid_lid_init(&s_lid, &s_synth, &s_link, &s_seq, &s_dseq, &s_scene);
+    s_lid.report = panel_uart_send_knob;
     s_bank = samples_part_open();
     // blob - ручки пользователя: из flash и после каждого сохранения. Демо их не трогает.
     acid_synth_init(&s_synth, (float)SR);
@@ -1060,6 +1029,7 @@ static void synth_task(void *arg)
         render_block(out_l, out_r);
         if (fade > 0) {
             block_fade(out_l, out_r, (float)fade / FADE_BLOCKS, (float)(fade - 1) / FADE_BLOCKS);
+            if (fade == 1) acid_lid_release(&s_lid);
             if (fade == 1 && blob) {
                 keep_user_knobs(blob, &blob_ok, &save_pending); // звук ушёл: синт сейчас начнётся с нуля
             }
@@ -1140,7 +1110,7 @@ static void synth_task(void *arg)
             __atomic_store_n(&s_ota_confirm_due, 1, __ATOMIC_RELAXED);
             __atomic_store_n(&s_ota_pending, 0, __ATOMIC_RELAXED);
         }
-        if (!BENCH && !s_proj_loading && quiet >= QUIET_BLOCKS) {
+        if (!BENCH && !s_proj_loading && !s_lid.temporary && quiet >= QUIET_BLOCKS) {
             if (save_pending && blob) {
                 store_save(STORE_KNOBS, blob, acid_synth_export(&s_synth, blob, ACID_SYNTH_BLOB));
                 blob_ok = 1;

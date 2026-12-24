@@ -108,6 +108,7 @@ enum {
     PL_WT = 52,            // обе стороны: ячейка 2D-вейвтейбла DRAW (pl_wt_frame_t), после PL_HELLO все 16
     PL_REC_STATE = 53,     // синт -> панель: состояние USB-записи WAV (pl_rec_state_t)
     PL_REC_CTL = 54,       // панель -> синт: команда записи (1 байт, PL_REC_CMD_*)
+    PL_LID_PART = 55, PL_LID_CMD = 56, PL_LID_STATE = 57,
 };
 
 enum {

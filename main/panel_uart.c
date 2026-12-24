@@ -364,6 +364,11 @@ void panel_uart_rec_due(void)
     s_rec_due = 1;
 }
 
+static QueueHandle_t s_lid_parts, s_lid_cmds, s_lid_status;
+int panel_uart_lid_part(pl_lid_part_t *p) { return xQueueReceive(s_lid_parts, p, 0) == pdTRUE; }
+int panel_uart_lid_cmd(pl_lid_cmd_t *c) { return xQueueReceive(s_lid_cmds, c, 0) == pdTRUE; }
+void panel_uart_lid_status(const pl_lid_state_t *s) { xQueueOverwrite(s_lid_status, s); }
+
 static void send(uint8_t type, const void *p, size_t n)
 {
     uint8_t f[PL_FRAME_MAX];
@@ -604,6 +609,10 @@ static void link_task(void *arg)
                     pl_wt_frame_t wt;
                     memcpy(&wt, p, sizeof wt);
                     rx_push(s_wt_q, RX_WT, &wt);
+                } else if (type == PL_LID_PART) {
+                    xQueueSend(s_lid_parts, p, 0);
+                } else if (type == PL_LID_CMD) {
+                    xQueueSend(s_lid_cmds, p, 0);
                 } else if (type == PL_HELLO) {
                     seq_frame_t hf = {.type = PL_SEQ_HOLD, .p = {0xFF, 0, 0}};
                     rx_push(s_seq_q, RX_SEQ, &hf);
@@ -618,6 +627,8 @@ static void link_task(void *arg)
                 got = pl_rx_next(&rx, &type, &p, &len);
             }
         }
+        pl_lid_state_t lid;
+        if (xQueueReceive(s_lid_status, &lid, 0) == pdTRUE) send(PL_LID_STATE, &lid, sizeof lid);
         uint8_t l_synth, l_pat, l_step, l_enc, l_val;
         while (acid_link_lock_take((acid_link_t *)s_link, &l_synth, &l_pat, &l_step, &l_enc, &l_val)) {
             uint8_t lbuf[5];
@@ -909,6 +920,10 @@ esp_err_t panel_uart_start(const acid_synth_t *s, const acid_link_t *l, const ac
     ESP_RETURN_ON_ERROR(uart_param_config(PORT, &cfg), TAG, "uart config");
     ESP_RETURN_ON_ERROR(uart_set_pin(PORT, PIN_TX, PIN_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE), TAG, "uart pins");
     gpio_pullup_en(PIN_RX); // панель без питания: вход в покое единица, меньше мусора
+    s_lid_parts = xQueueCreate(2, sizeof(pl_lid_part_t));
+    s_lid_cmds = xQueueCreate(8, sizeof(pl_lid_cmd_t));
+    s_lid_status = xQueueCreate(1, sizeof(pl_lid_state_t));
+    if (!s_lid_parts || !s_lid_cmds || !s_lid_status) return ESP_ERR_NO_MEM;
     s_set_q = xQueueCreate(SET_QUEUE, sizeof(pl_set_t));
     s_knob_q = xQueueCreate(KNOB_QUEUE, sizeof(acid_link_ev_t));
     s_page_q = xQueueCreate(4, 1);
