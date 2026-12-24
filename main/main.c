@@ -18,6 +18,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "lid_uart.h"
 #include "midi_in.h"
 #include "nvs.h"
 #include "panel_log.h"
@@ -500,6 +501,99 @@ static void dseq_frames(void)
     }
 }
 
+// Обработка событий аппаратной крышки RP2040 (12 клавиш + 3 энкодера с кнопками SW).
+// Без логов и блокировок: зовётся из фазы событий synth_task.
+static void lid_events(void)
+{
+    static const uint8_t DRUM_NOTES[8] = {36, 38, 39, 42, 46, 49, 51, 53};
+    static int s_lid_mode;   // 0 = ноты (C..B), 1 = барабаны (K01..K08) + сервисные (K09..K12)
+    static int s_lid_voice;  // 0 = V1 (ch 5, page 6), 1 = V2 (ch 6, page 7)
+    static int s_lid_oct = 4; // базовая октава: 4 -> C3..B3 (MIDI 48..59)
+    static int s_sw3_held;
+    static int s_sw3_used;
+    static uint8_t s_key_note[12]; // запомненная нота при нажатии, чтобы отпускание не залипало при смене октавы/режима
+    static uint8_t s_key_ch[12];
+
+    lid_ev_t ev;
+    acid_link_ev_t lev;
+    while (lid_uart_receive(&ev)) {
+        if (ev.type == LID_EV_KEY && ev.id >= 1 && ev.id <= 12) {
+            int k = ev.id - 1;
+            if (ev.val) {
+                if (s_lid_mode == 0) {
+                    int note = s_lid_oct * 12 + k;
+                    if (note < 12) note = 12;
+                    if (note > 108) note = 108;
+                    uint8_t ch = (uint8_t)(5 + s_lid_voice);
+                    s_key_note[k] = (uint8_t)note;
+                    s_key_ch[k] = ch;
+                    acid_midi_event_t mev = {.type = ACID_MIDI_NOTE_ON, .ch = ch, .d1 = (uint8_t)note, .d2 = 100};
+                    to_panel(acid_link_midi(&s_link, &s_synth, &mev, ACID_SRC_BSP, &lev), &lev);
+                } else if (k < 8) {
+                    s_key_note[k] = DRUM_NOTES[k];
+                    s_key_ch[k] = 9;
+                    acid_midi_event_t mev = {.type = ACID_MIDI_NOTE_ON, .ch = 9, .d1 = DRUM_NOTES[k], .d2 = 110};
+                    to_panel(acid_link_midi(&s_link, &s_synth, &mev, ACID_SRC_BSP, &lev), &lev);
+                } else if (k == 8) {
+                    if (s_lid_oct > 1) s_lid_oct--;
+                } else if (k == 9) {
+                    if (s_lid_oct < 7) s_lid_oct++;
+                } else if (k == 10) {
+                    s_lid_voice ^= 1;
+                } else if (k == 11) {
+                    acid_synth_notes_off(&s_synth);
+                }
+            } else if (s_key_note[k]) {
+                acid_midi_event_t mev = {.type = ACID_MIDI_NOTE_OFF, .ch = s_key_ch[k], .d1 = s_key_note[k], .d2 = 0};
+                s_key_note[k] = 0;
+                to_panel(acid_link_midi(&s_link, &s_synth, &mev, ACID_SRC_BSP, &lev), &lev);
+            }
+        } else if (ev.type == LID_EV_BTN) {
+            if (ev.id == 1 && ev.val) {
+                s_lid_voice ^= 1; // SW1: переключение V1 <-> V2
+            } else if (ev.id == 2 && ev.val) {
+                s_lid_mode ^= 1; // SW2: переключение Ноты <-> Барабаны
+            } else if (ev.id == 3) {
+                if (ev.val) {
+                    s_sw3_held = 1;
+                    s_sw3_used = 0;
+                } else {
+                    if (s_sw3_held && !s_sw3_used && !s_demo_on) {
+                        int any_run = seq_run_mask(&s_seq) || s_dseq.run;
+                        int nxt = any_run ? 0 : 1;
+                        for (int i = 0; i < ACID_SEQ_SYNTHS; i++) {
+                            acid_synth_seq_run(&s_synth, i, nxt);
+                        }
+                        acid_synth_dseq_run(&s_synth, nxt);
+                        panel_uart_seq_pos_due();
+                        panel_uart_dseq_pos_due();
+                    }
+                    s_sw3_held = 0;
+                }
+            }
+        } else if (ev.type == LID_EV_ENC && ev.id >= 1 && ev.id <= 3) {
+            if (ev.id == 3 && s_sw3_held) {
+                // Удержание SW3 + ENC3: темп BPM (60..200)
+                s_sw3_used = 1;
+                int bpm = (int)s_seq.bpm + ev.val;
+                if (bpm < 60) bpm = 60;
+                if (bpm > 200) bpm = 200;
+                acid_seq_set_bpm(&s_seq, bpm);
+                s_seq_save = 1;
+            } else {
+                // ENC1..3 -> главные ручки тембра текущего голоса (page 6=V1, 7=V2; enc 2, 3, 4)
+                int page = 6 + s_lid_voice;
+                int enc = 1 + ev.id; // ENC1->2, ENC2->3, ENC3->4
+                int cur = acid_synth_knob(&s_synth, page, enc);
+                int nxt = cur + ev.val * 4;
+                if (nxt < 0) nxt = 0;
+                if (nxt > 127) nxt = 127;
+                to_panel(acid_link_panel_set(&s_link, &s_synth, page, enc, nxt, &lev), &lev);
+            }
+        }
+    }
+}
+
 static void render_block(float *l, float *r)
 {
     static acid_midi_event_t demo_ev[DEMO_EVENTS];
@@ -569,6 +663,7 @@ static void render_block(float *l, float *r)
         grids_frames();
         dseq_frames();
         draw_frames();
+        lid_events();
         acid_petri_frame_t pf;
         if (panel_uart_receive_petri(&pf)) {
             acid_synth_petri(&s_synth, &pf); // оба ядра свободны: ящики голосов чашки
@@ -1255,6 +1350,7 @@ void app_main(void)
     panel_uart_use_wt(&s_wt);
     ESP_ERROR_CHECK(panel_uart_start(&s_synth, &s_link, &s_custom, &s_scene, &s_seq, &s_mod, &s_demo_on, &s_live,
                                      &s_demo_song));
+    ESP_ERROR_CHECK(lid_uart_start());
     s_stats_q = xQueueCreate(1, sizeof(stats_msg_t));
     xTaskCreatePinnedToCore(stats_task, "stats", 3072, NULL, 1, NULL, 0);
     xTaskCreatePinnedToCore(synth_task, "synth", 4096, NULL, 6, &s_synth_task, 1);
