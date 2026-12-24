@@ -54,13 +54,18 @@ module lid() {
                 }
             }
 
-            // 4. Два низких продольных ребра жёсткости на изнанке правой половины (Z = 39.0 .. 41.0)
-            for (ry = [38.0, 86.0]) {
-                hull() {
-                    translate([108.0, ry - 2.5, z_lid - 0.1])
-                        cube([58.0, 5.0, 0.1]);
-                    translate([108.0, ry - 1.0, z_lid - 2.0])
-                        cube([58.0, 2.0, 0.1]);
+            // 4. В чистой версии v1 — два низких продольных ребра жёсткости на изнанке правой половины.
+            // В версии enc3_keys12 вместо них — локальное утолщение под 12 MX-свитчей.
+            if (lid_layout == "enc3_keys12") {
+                lid_controls_bosses();
+            } else {
+                for (ry = [38.0, 86.0]) {
+                    hull() {
+                        translate([108.0, ry - 2.5, z_lid - 0.1])
+                            cube([58.0, 5.0, 0.1]);
+                        translate([108.0, ry - 1.0, z_lid - 2.0])
+                            cube([58.0, 2.0, 0.1]);
+                    }
                 }
             }
 
@@ -115,6 +120,11 @@ module lid() {
             translate([px, py, z_disp_pillar - eps])
                 cylinder(d = m3_tap_d, h = 9.0 + eps);
             countersink_down_z(px, py, z_disp_pillar, m3_tap_d + 1.0, m3_tap_d, 0.5);
+        }
+
+        // Вырез 5: Органы управления на правой половине (Вариант 3: 3× KY-040 + 12× MX)
+        if (lid_layout == "enc3_keys12") {
+            lid_controls_cutouts();
         }
     }
 }

@@ -13,7 +13,7 @@
 
 /* [Сборка и отображение] */
 // Режим просмотра и экспорта
-view_mode = "assembly"; // [assembly:Сборка, print_all:Раскладка для печати, base_frame:Нижний каркас (печать), corner_post:Угловая стойка (печать x4), rear_panel:Задняя панель (печать), left_wall:Левая стенка (печать), right_wall:Правая стенка (печать), side_wall_door:Дверца боковой стенки (печать), front_wall:Передняя стенка (печать), lid:Крышка (печать), display_clamp:Прижим экрана (печать x4), lid_underside:Крышка изнутри, stand_grid:Решётка-подставка (печать), stand_legs:Стойки подставки (печать), stand_print_all:Решётка + стойки (печать)]
+view_mode = "assembly"; // [assembly:Сборка, print_all:Раскладка для печати, base_frame:Нижний каркас (печать), corner_post:Угловая стойка (печать x4), rear_panel:Задняя панель (печать), left_wall:Левая стенка (печать), right_wall:Правая стенка (печать), side_wall_door:Дверца боковой стенки (печать), front_wall:Передняя стенка (печать), lid:Крышка (печать), display_clamp:Прижим экрана (печать x4), lid_underside:Крышка изнутри, controls_block:Отдельный блок 3×KY-040 + 12×MX (печать), controls_block_preview:Отдельный блок с электроникой (обзор), stand_grid:Решётка-подставка (печать), stand_legs:Стойки подставки (печать), stand_print_all:Решётка + стойки (печать)]
 // Разнесение деталей (0 = собрано, 1 = разобрано)
 explode = 0.0; // [0:0.05:1]
 // Исполнение 3 стенок (печатные с заходными фасками или ровный лист 3 мм)
@@ -202,6 +202,34 @@ kcd_x = 154.0;
 kcd_z_off = 25.5;
 kcd_hole_d = 12.5;
 
+/* [Управление на крышке (Вариант 4: 3× KY-040 слева | экран по центру | 12× MX 3×4 справа)] */
+// Вариант наполнения крышки (для enc3_keys12 задайте disp_x = 30.5)
+lid_layout = "blank"; // [blank:Чистая (v1, только экран), enc3_keys12:3× KY-040 слева + экран по центру + 12× MX (3×4) справа]
+// 3× энкодера KY-040 (HW-040) вертикально слева от экрана
+enc_count = 3;
+enc_x = 18.5;          // X осей энкодеров (плата 18.5 мм -> X = 9.25..27.75)
+enc_y0 = 29.0;         // Y оси переднего энкодера
+enc_pitch_y = 31.5;    // Шаг энкодеров по Y (центры 29.0, 60.5, 92.0; зазор между платами 5.5 мм)
+enc_hole_d = 7.4;      // Отверстие под втулку M7 (крышка 2.5 мм -> гайка закручивается свободно)
+// Матрица 12× механических клавиш MX (3 столбца × 4 строки)
+mx_cols = 3;
+mx_rows = 4;
+mx_x0 = 127.5;         // X центра левого столбца клавиш
+mx_y0 = 25.0;          // Y центра переднего ряда клавиш
+mx_pitch_x = 18.0;     // Шаг по X (под компактные кейкапы 17 мм -> зазор 1 мм)
+mx_pitch_y = 19.05;    // Шаг по Y (стандарт 1U)
+mx_cutout = 14.0;      // Окно под свитч MX (+0.1 мм после примерки, без подпилки)
+mx_ledge_t = 1.5;      // Толщина верхней полки под защёлки свитча
+mx_clip_relief = 1.0;  // Расширение нижнего кармана под защёлки на сторону
+mx_boss_extra_t = 1.0; // Локальное утолщение снизу под MX (2.5 + 1.0 = 3.5 мм жёсткости)
+// Полоса-карман изнутри над клавишами под TTP223 (3 или 4 шт. 11×15 мм)
+touch_strip_enabled = true;
+touch_strip_x0 = 119.8;
+touch_strip_x1 = 171.0;
+touch_strip_y0 = 93.0;
+touch_strip_y1 = 109.0;
+touch_skin_t = 0.8;    // Толщина стенки над сенсором (0.8 мм)
+
 include <params.scad>
 include <lib.scad>
 include <electronics.scad>
@@ -210,6 +238,7 @@ include <parts/corner_post.scad>
 include <parts/rear_panel.scad>
 include <parts/side_wall_door.scad>
 include <parts/walls.scad>
+include <parts/lid_controls.scad>
 include <parts/lid.scad>
 include <parts/display_clamp.scad>
 include <parts/stand_grid.scad>
@@ -243,6 +272,9 @@ module _assembly_contents() {
 
         if (show_electronics) {
             translate([0, 0, dz_lid + 12 * ex]) elec_guition_panel();
+            if (lid_layout == "enc3_keys12") {
+                translate([0, 0, dz_lid]) elec_lid_controls();
+            }
         }
     }
 
@@ -326,6 +358,15 @@ if (view_mode == "assembly") {
             color(col_lid) lid();
             color(col_clamp) display_clamps_assembled(0.15);
         }
+} else if (view_mode == "controls_block") {
+    color(col_lid) controls_test_block_print();
+} else if (view_mode == "controls_block_preview") {
+    translate([-ctrl_blk_x0, -ctrl_blk_y0, -z_lid]) {
+        color(col_lid) controls_test_block();
+        if (show_electronics) {
+            elec_lid_controls();
+        }
+    }
 } else if (view_mode == "stand_grid") {
     color(_st_col_grid) stand_grid_print();
 } else if (view_mode == "stand_legs") {
