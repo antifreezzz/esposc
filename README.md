@@ -38,6 +38,10 @@ through a PCM5102A I2S DAC at 48 kHz stereo. With nothing plugged in it plays a 
 flash drive for WAV recording) plugged directly into the board's native USB OTG port, PCM5102A DAC on GPIO 4/5/6
 (BCK/WS/DIN), optional Guition 4848S040 panel on UART1 (GPIO 17/18). Details and wiring: [README.ru.md](README.ru.md#железо).
 
+**Synth flash layout.** The 8 MiB board uses two 960 KiB OTA slots and 128 KiB of NVS. Boards with the old
+24 KiB NVS need a [one-time migration over COM](README.ru.md#переход-синта-с-nvs-24-киб-на-128-киб)
+before regular updates. The sample bank stays at `0x210000`.
+
 **Build** (ESP-IDF 6.1):
 
 ```sh

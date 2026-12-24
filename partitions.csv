@@ -1,9 +1,10 @@
-# Флэш 8 МБ. nvs и phy_init там же, что в стандартной таблице: память ручек не теряется.
-# Раздел samples не сдвинут (0x210000): образ тарелок сохраняется при прошивке и OTA.
+# Флэш 8 МиБ. Между таблицей и otadata свободно 16 КиБ.
+# Оба образа по 960 КиБ. При переходе со старой разметки прошить синт через COM.
+# Начало ota_0 и весь раздел samples остаются на прежних адресах.
 # Name,    Type, SubType, Offset,   Size
-nvs,       data, nvs,     0x9000,   0x6000
-phy_init,  data, phy,     0xf000,   0x1000
-ota_0,     app,  ota_0,   0x10000,  0xFE000
-otadata,   data, ota,     0x10E000, 0x2000
-ota_1,     app,  ota_1,   0x110000, 0x100000
+otadata,   data, ota,     0xD000,   0x2000
+phy_init,  data, phy,     0xF000,   0x1000
+ota_0,     app,  ota_0,   0x10000,  0xF0000
+ota_1,     app,  ota_1,   0x100000, 0xF0000
+nvs,       data, nvs,     0x1F0000, 0x20000
 samples,   data, 0x40,    0x210000, 0x5F0000

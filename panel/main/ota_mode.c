@@ -1261,7 +1261,7 @@ static esp_err_t handle_ota_synth(httpd_req_t *req)
         send_json(req, "409 Conflict", "{\"ok\":false,\"error\":\"Busy\"}");
         return ESP_FAIL;
     }
-    if (req->content_len <= 288 || req->content_len > 1048576) {
+    if (req->content_len <= 288 || req->content_len > PL_SYNTH_OTA_MAX) {
         ctx_busy_release();
         httpd_resp_set_hdr(req, "Connection", "close");
         send_json(req, "400 Bad Request", "{\"ok\":false,\"error\":\"Invalid synth image size\"}");

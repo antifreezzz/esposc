@@ -14,10 +14,8 @@ DEFAULT_HOST = "192.168.4.1"
 DEFAULT_PANEL_BIN = os.path.join("panel", "build", "esposc_panel.bin")
 DEFAULT_SYNTH_BIN = os.path.join("build", "esposc.bin")
 
-# Пределы образов по таблицам разделов: у синта берём меньший слот ota_0 (0xFE000),
-# иначе образ, влезающий только в ota_1, сломает чередование ota_0/ota_1 при следующем OTA.
-# У панели оба слота по 0x300000.
-MAX_SYNTH_SIZE = 0xFE000
+# Оба слота синта по 960 КиБ, у панели по 3 МиБ.
+MAX_SYNTH_SIZE = 0xF0000
 MAX_PANEL_SIZE = 0x300000
 MAX_BIN_SIZE = {"esposc": MAX_SYNTH_SIZE, "esposc_panel": MAX_PANEL_SIZE}
 

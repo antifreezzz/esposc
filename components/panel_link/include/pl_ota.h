@@ -7,6 +7,7 @@
 // Протокол передачи прошивки по UART (панель -> синт в режиме OTA) и разбор заголовков образа ESP-IDF.
 // CRC-32 здесь служит только для контроля целостности кадров и образа при передаче по UART, без шифрования.
 
+#define PL_SYNTH_OTA_MAX 0xF0000u // размер каждого слота синта в partitions.csv
 #define PL_UOTA_SYNC0 0x55u
 #define PL_UOTA_SYNC1 0xAAu
 #define PL_UOTA_CHUNK 2048u

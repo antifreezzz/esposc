@@ -75,6 +75,8 @@ int synth_ota_check_and_run(void)
     pl_ota_rx_init(rx);
 
     const esp_partition_t *next_part = esp_ota_get_next_update_partition(NULL);
+    uint32_t limit = next_part ? next_part->size : 0;
+    if (limit > PL_SYNTH_OTA_MAX) limit = PL_SYNTH_OTA_MAX;
     esp_ota_handle_t handle = 0;
     int active = 0;
     int done = 0;
@@ -120,7 +122,7 @@ int synth_ota_check_and_run(void)
             while (got) {
                 if (cmd == PL_UOTA_PING) {
                     if (next_part) {
-                        send_reply(tx_buf, PL_UOTA_ACK, (uint32_t)next_part->size);
+                        send_reply(tx_buf, PL_UOTA_ACK, limit);
                     } else {
                         send_reply(tx_buf, PL_UOTA_NAK, PL_UOTA_ERR_FLASH);
                     }
@@ -129,7 +131,7 @@ int synth_ota_check_and_run(void)
                         esp_ota_abort(handle);
                         active = 0;
                     }
-                    if (!next_part || arg <= 288u || arg > (uint32_t)next_part->size) {
+                    if (!next_part || arg <= 288u || arg > limit) {
                         send_reply(tx_buf, PL_UOTA_NAK, PL_UOTA_ERR_SIZE);
                     } else {
                         esp_err_t err = esp_ota_begin(next_part, OTA_WITH_SEQUENTIAL_WRITES, &handle);

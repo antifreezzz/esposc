@@ -13,6 +13,7 @@
 #include "acid_synth.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_partition.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -64,6 +65,17 @@ static slot_t *slot_of(const char *key)
     return NULL;
 }
 
+static void log_nvs_usage(void)
+{
+    const esp_partition_t *part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS, "nvs");
+    nvs_stats_t stats;
+    if (part && nvs_get_stats("nvs", &stats) == ESP_OK) {
+        ESP_LOGI(TAG, "NVS %u KiB at 0x%lx, entries used %u, free %u", (unsigned)(part->size / 1024),
+                 (unsigned long)part->address, (unsigned)stats.used_entries, (unsigned)stats.free_entries);
+        if (part->size < 128 * 1024) ESP_LOGW(TAG, "old layout, update partition table via COM for 128 KiB NVS");
+    }
+}
+
 static void write_one(const char *key, const uint8_t *buf, size_t len)
 {
     int64_t t0 = esp_timer_get_time();
@@ -81,6 +93,7 @@ static void write_one(const char *key, const uint8_t *buf, size_t len)
         ESP_LOGI(TAG, "%s saved, %lld us", key, dt);
     } else {
         ESP_LOGW(TAG, "%s save failed: %s", key, esp_err_to_name(err));
+        if (err == ESP_ERR_NVS_NOT_ENOUGH_SPACE) log_nvs_usage();
     }
 }
 
@@ -115,6 +128,7 @@ esp_err_t store_start(void)
     if (err != ESP_OK) {
         return err;
     }
+    log_nvs_usage();
     // Холодные буферы NVS переносим в PSRAM, освобождая внутреннюю DRAM для кэша и горячих таблиц.
     size_t total = ALIGN4(BLOB_MAX);
     for (int i = 0; i < NSLOTS; i++) {

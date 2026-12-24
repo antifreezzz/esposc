@@ -19,7 +19,9 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_QUAD=y
 CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_USE_CAPS_ALLOC=y
-# Своя таблица разделов: два слота OTA по ~1 МБ (rollback вкл.), остальное - образ тарелок
+# Кэш NVS в PSRAM. Внутреннюю память оставляем для аудио и USB.
+CONFIG_NVS_ALLOCATE_CACHE_IN_SPIRAM=y
+# Два слота OTA по 960 КиБ, NVS 128 КиБ, образ тарелок с 0x210000.
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
