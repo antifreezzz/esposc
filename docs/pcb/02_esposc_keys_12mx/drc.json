@@ -1,0 +1,863 @@
+{
+    "$schema": "https://schemas.kicad.org/drc.v1.json",
+    "coordinate_units": "mm",
+    "date": "2026-12-24T21:00:05",
+    "ignored_checks": [
+        {
+            "description": "Footprint has no courtyard defined",
+            "key": "missing_courtyard"
+        },
+        {
+            "description": "Track endpoint not centered on via",
+            "key": "track_not_centered_on_via"
+        },
+        {
+            "description": "Tuning profile track geometries",
+            "key": "tuning_profile_track_geometries"
+        },
+        {
+            "description": "Footprint doesn't match symbol's footprint filters",
+            "key": "footprint_filters_mismatch"
+        },
+        {
+            "description": "Footprint component type doesn't match footprint pads",
+            "key": "footprint_type_mismatch"
+        }
+    ],
+    "included_severities": [
+        "error",
+        "warning"
+    ],
+    "kicad_version": "10.0.9",
+    "schematic_parity": [],
+    "source": "esposc_keys_12mx.kicad_pcb",
+    "unconnected_items": [],
+    "violations": [
+        {
+            "description": "Tracks crossing",
+            "items": [
+                {
+                    "description": "Track [ROW2] on B.Cu, length 2.0000 mm",
+                    "pos": {
+                        "x": 27.08,
+                        "y": 76.5
+                    },
+                    "uuid": "25a3ede8-80fb-4d62-a9c7-eefbb19ef41c"
+                },
+                {
+                    "description": "Track [ROW3] on B.Cu, length 24.8200 mm",
+                    "pos": {
+                        "x": 4.8,
+                        "y": 77.25
+                    },
+                    "uuid": "8343f58b-bd00-49a0-9960-7e922247a1c8"
+                }
+            ],
+            "severity": "error",
+            "type": "tracks_crossing"
+        },
+        {
+            "description": "Tracks crossing",
+            "items": [
+                {
+                    "description": "Track [COL0] on B.Cu, length 11.9600 mm",
+                    "pos": {
+                        "x": 20.2,
+                        "y": 75.0
+                    },
+                    "uuid": "684ca4b8-0e4d-4552-9afd-13ed3136fd55"
+                },
+                {
+                    "description": "Track [ROW0] on B.Cu, length 20.2000 mm",
+                    "pos": {
+                        "x": 1.8,
+                        "y": 75.0
+                    },
+                    "uuid": "a33ac65a-370f-4f25-8822-05a1c5f32022"
+                }
+            ],
+            "severity": "error",
+            "type": "tracks_crossing"
+        },
+        {
+            "description": "Clearance violation ( clearance 0.2000 mm; actual 0.1500 mm)",
+            "items": [
+                {
+                    "description": "Via [ROW3] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 4.8,
+                        "y": 74.35
+                    },
+                    "uuid": "4a2dbfc6-6ea3-44d4-896f-133d320ff3dd"
+                },
+                {
+                    "description": "Track [ROW0] on B.Cu, length 20.2000 mm",
+                    "pos": {
+                        "x": 1.8,
+                        "y": 75.0
+                    },
+                    "uuid": "a33ac65a-370f-4f25-8822-05a1c5f32022"
+                }
+            ],
+            "severity": "error",
+            "type": "clearance"
+        },
+        {
+            "description": "Tracks crossing",
+            "items": [
+                {
+                    "description": "Track [ROW0] on B.Cu, length 3.5000 mm",
+                    "pos": {
+                        "x": 22.0,
+                        "y": 75.0
+                    },
+                    "uuid": "5f16c167-61f0-4e29-aa6a-dcf1678a25e0"
+                },
+                {
+                    "description": "Track [ROW1] on B.Cu, length 21.7400 mm",
+                    "pos": {
+                        "x": 2.8,
+                        "y": 75.75
+                    },
+                    "uuid": "d0d543c5-75a8-49e0-97ac-460bf1252305"
+                }
+            ],
+            "severity": "error",
+            "type": "tracks_crossing"
+        },
+        {
+            "description": "Hole clearance violation (board setup constraints hole clearance 0.2500 mm; actual 0.0950 mm)",
+            "items": [
+                {
+                    "description": "Track [COL0] on F.Cu, length 71.3800 mm",
+                    "pos": {
+                        "x": 20.2,
+                        "y": 3.62
+                    },
+                    "uuid": "0d30028f-c09b-4085-b3df-3e567230dd3e"
+                },
+                {
+                    "description": "NPTH pad of SW10",
+                    "pos": {
+                        "x": 19.08,
+                        "y": 68.15
+                    },
+                    "uuid": "30ab2024-6d5b-4996-bf35-2fa330c60ab5"
+                }
+            ],
+            "severity": "error",
+            "type": "hole_clearance"
+        },
+        {
+            "description": "Tracks crossing",
+            "items": [
+                {
+                    "description": "Track [ROW2] on B.Cu, length 23.2800 mm",
+                    "pos": {
+                        "x": 3.8,
+                        "y": 76.5
+                    },
+                    "uuid": "3795f861-244a-4266-8cf1-07512abf48c9"
+                },
+                {
+                    "description": "Track [ROW0] on B.Cu, length 3.5000 mm",
+                    "pos": {
+                        "x": 22.0,
+                        "y": 75.0
+                    },
+                    "uuid": "5f16c167-61f0-4e29-aa6a-dcf1678a25e0"
+                }
+            ],
+            "severity": "error",
+            "type": "tracks_crossing"
+        },
+        {
+            "description": "Hole clearance violation (board setup constraints hole clearance 0.2500 mm; actual 0.0000 mm)",
+            "items": [
+                {
+                    "description": "NPTH pad of H2",
+                    "pos": {
+                        "x": 57.0,
+                        "y": 3.0
+                    },
+                    "uuid": "985a81f1-d4e8-4e75-90ac-538525e90349"
+                },
+                {
+                    "description": "Via [COL2] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 56.2,
+                        "y": 3.62
+                    },
+                    "uuid": "e487a1ab-40d5-496b-912e-144ce48f85b3"
+                }
+            ],
+            "severity": "error",
+            "type": "hole_clearance"
+        },
+        {
+            "description": "Hole clearance violation (board setup constraints hole clearance 0.2500 mm; actual 0.0000 mm)",
+            "items": [
+                {
+                    "description": "NPTH pad of H2",
+                    "pos": {
+                        "x": 57.0,
+                        "y": 3.0
+                    },
+                    "uuid": "985a81f1-d4e8-4e75-90ac-538525e90349"
+                },
+                {
+                    "description": "Via [COL2] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 56.2,
+                        "y": 3.62
+                    },
+                    "uuid": "e487a1ab-40d5-496b-912e-144ce48f85b3"
+                }
+            ],
+            "severity": "error",
+            "type": "hole_clearance"
+        },
+        {
+            "description": "Tracks crossing",
+            "items": [
+                {
+                    "description": "Track [ROW3] on B.Cu, length 24.8200 mm",
+                    "pos": {
+                        "x": 4.8,
+                        "y": 77.25
+                    },
+                    "uuid": "8343f58b-bd00-49a0-9960-7e922247a1c8"
+                },
+                {
+                    "description": "Track [ROW1] on B.Cu, length 2.7500 mm",
+                    "pos": {
+                        "x": 24.54,
+                        "y": 75.75
+                    },
+                    "uuid": "9ea43f79-8462-42c8-bcb2-fff4b9206103"
+                }
+            ],
+            "severity": "error",
+            "type": "tracks_crossing"
+        },
+        {
+            "description": "Items shorting two nets (nets COL0 and ROW0)",
+            "items": [
+                {
+                    "description": "Via [COL0] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 20.2,
+                        "y": 75.0
+                    },
+                    "uuid": "62ee7db4-13b1-4564-a2d7-5c8f67d70b55"
+                },
+                {
+                    "description": "Track [ROW0] on B.Cu, length 20.2000 mm",
+                    "pos": {
+                        "x": 1.8,
+                        "y": 75.0
+                    },
+                    "uuid": "a33ac65a-370f-4f25-8822-05a1c5f32022"
+                }
+            ],
+            "severity": "error",
+            "type": "shorting_items"
+        },
+        {
+            "description": "Hole clearance violation (board setup constraints hole clearance 0.2500 mm; actual 0.0000 mm)",
+            "items": [
+                {
+                    "description": "Track [COL2] on B.Cu, length 2.3280 mm",
+                    "pos": {
+                        "x": 55.84,
+                        "y": 5.92
+                    },
+                    "uuid": "384f14cb-d30b-4535-904d-868b6c69da50"
+                },
+                {
+                    "description": "NPTH pad of H2",
+                    "pos": {
+                        "x": 57.0,
+                        "y": 3.0
+                    },
+                    "uuid": "985a81f1-d4e8-4e75-90ac-538525e90349"
+                }
+            ],
+            "severity": "error",
+            "type": "hole_clearance"
+        },
+        {
+            "description": "Hole clearance violation (board setup constraints hole clearance 0.2500 mm; actual 0.0950 mm)",
+            "items": [
+                {
+                    "description": "Track [COL1] on F.Cu, length 72.1300 mm",
+                    "pos": {
+                        "x": 38.2,
+                        "y": 3.62
+                    },
+                    "uuid": "7045163c-28a1-40ac-82bb-fa44a11696db"
+                },
+                {
+                    "description": "NPTH pad of SW2",
+                    "pos": {
+                        "x": 37.08,
+                        "y": 11.0
+                    },
+                    "uuid": "7d61bbb4-94b6-4ba0-b4c1-c010601c927c"
+                }
+            ],
+            "severity": "error",
+            "type": "hole_clearance"
+        },
+        {
+            "description": "Hole clearance violation (board setup constraints hole clearance 0.2500 mm; actual 0.0000 mm)",
+            "items": [
+                {
+                    "description": "Track [COL2] on F.Cu, length 72.8800 mm",
+                    "pos": {
+                        "x": 56.2,
+                        "y": 3.62
+                    },
+                    "uuid": "1051714e-3eec-46c1-8095-f6c49d501512"
+                },
+                {
+                    "description": "NPTH pad of H2",
+                    "pos": {
+                        "x": 57.0,
+                        "y": 3.0
+                    },
+                    "uuid": "985a81f1-d4e8-4e75-90ac-538525e90349"
+                }
+            ],
+            "severity": "error",
+            "type": "hole_clearance"
+        },
+        {
+            "description": "Hole clearance violation (board setup constraints hole clearance 0.2500 mm; actual 0.0000 mm)",
+            "items": [
+                {
+                    "description": "NPTH pad of H2",
+                    "pos": {
+                        "x": 57.0,
+                        "y": 3.0
+                    },
+                    "uuid": "985a81f1-d4e8-4e75-90ac-538525e90349"
+                },
+                {
+                    "description": "Via [COL2] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 56.2,
+                        "y": 3.62
+                    },
+                    "uuid": "e487a1ab-40d5-496b-912e-144ce48f85b3"
+                }
+            ],
+            "severity": "error",
+            "type": "hole_clearance"
+        },
+        {
+            "description": "Hole clearance violation (board setup constraints hole clearance 0.2500 mm; actual 0.0000 mm)",
+            "items": [
+                {
+                    "description": "NPTH pad of H2",
+                    "pos": {
+                        "x": 57.0,
+                        "y": 3.0
+                    },
+                    "uuid": "985a81f1-d4e8-4e75-90ac-538525e90349"
+                },
+                {
+                    "description": "Via [COL2] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 56.2,
+                        "y": 3.62
+                    },
+                    "uuid": "e487a1ab-40d5-496b-912e-144ce48f85b3"
+                }
+            ],
+            "severity": "error",
+            "type": "hole_clearance"
+        },
+        {
+            "description": "Drilled hole too close to other hole (board setup constraints min 0.2500 mm; actual 0.0000 mm)",
+            "items": [
+                {
+                    "description": "NPTH pad of H2",
+                    "pos": {
+                        "x": 57.0,
+                        "y": 3.0
+                    },
+                    "uuid": "985a81f1-d4e8-4e75-90ac-538525e90349"
+                },
+                {
+                    "description": "Via [COL2] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 56.2,
+                        "y": 3.62
+                    },
+                    "uuid": "e487a1ab-40d5-496b-912e-144ce48f85b3"
+                }
+            ],
+            "severity": "warning",
+            "type": "hole_to_hole"
+        },
+        {
+            "description": "Drilled hole too close to other hole (board setup constraints min 0.2500 mm; actual 0.0000 mm)",
+            "items": [
+                {
+                    "description": "NPTH pad of H2",
+                    "pos": {
+                        "x": 57.0,
+                        "y": 3.0
+                    },
+                    "uuid": "985a81f1-d4e8-4e75-90ac-538525e90349"
+                },
+                {
+                    "description": "Via [COL2] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 56.2,
+                        "y": 3.62
+                    },
+                    "uuid": "e487a1ab-40d5-496b-912e-144ce48f85b3"
+                }
+            ],
+            "severity": "warning",
+            "type": "hole_to_hole"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'MountingHole'",
+            "items": [
+                {
+                    "description": "Footprint H1",
+                    "pos": {
+                        "x": 3.0,
+                        "y": 3.0
+                    },
+                    "uuid": "635dadb4-365f-4ac3-a042-36902e93c2db"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'MountingHole'",
+            "items": [
+                {
+                    "description": "Footprint H2",
+                    "pos": {
+                        "x": 57.0,
+                        "y": 3.0
+                    },
+                    "uuid": "5b21c186-bae3-4a86-948a-9214b66cc1b7"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'MountingHole'",
+            "items": [
+                {
+                    "description": "Footprint H3",
+                    "pos": {
+                        "x": 3.0,
+                        "y": 79.0
+                    },
+                    "uuid": "e37ca1a4-a4b4-4986-a2fc-b1532e506681"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'MountingHole'",
+            "items": [
+                {
+                    "description": "Footprint H4",
+                    "pos": {
+                        "x": 57.0,
+                        "y": 79.0
+                    },
+                    "uuid": "9c9a3c43-39b2-4039-b2aa-929906323e41"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Connector'",
+            "items": [
+                {
+                    "description": "Footprint J1",
+                    "pos": {
+                        "x": 22.0,
+                        "y": 78.5
+                    },
+                    "uuid": "7c32a736-2f90-497b-a044-41e96a023852"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Button_Switch_Keyboard'",
+            "items": [
+                {
+                    "description": "Footprint SW1",
+                    "pos": {
+                        "x": 14.0,
+                        "y": 11.0
+                    },
+                    "uuid": "345943b7-16ff-4ae9-b687-f7c9b6649e2c"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Diode_SMD'",
+            "items": [
+                {
+                    "description": "Footprint D1",
+                    "pos": {
+                        "x": 12.5,
+                        "y": 15.5
+                    },
+                    "uuid": "7d3a6a16-f589-45cd-8421-e96f895352f2"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Button_Switch_Keyboard'",
+            "items": [
+                {
+                    "description": "Footprint SW2",
+                    "pos": {
+                        "x": 32.0,
+                        "y": 11.0
+                    },
+                    "uuid": "08b31250-3c4d-4985-8474-9b7ebde8f0f4"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Diode_SMD'",
+            "items": [
+                {
+                    "description": "Footprint D2",
+                    "pos": {
+                        "x": 30.5,
+                        "y": 15.5
+                    },
+                    "uuid": "60de9bfe-2264-416f-bc6d-f513311acd43"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Button_Switch_Keyboard'",
+            "items": [
+                {
+                    "description": "Footprint SW3",
+                    "pos": {
+                        "x": 50.0,
+                        "y": 11.0
+                    },
+                    "uuid": "a42bb529-a711-46eb-b251-179f3925d3ae"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Diode_SMD'",
+            "items": [
+                {
+                    "description": "Footprint D3",
+                    "pos": {
+                        "x": 48.5,
+                        "y": 15.5
+                    },
+                    "uuid": "8b379cb5-5c9b-4c8e-8900-57306426532b"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Button_Switch_Keyboard'",
+            "items": [
+                {
+                    "description": "Footprint SW4",
+                    "pos": {
+                        "x": 14.0,
+                        "y": 30.05
+                    },
+                    "uuid": "338f1ad3-722f-4787-9671-88bd72618826"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Diode_SMD'",
+            "items": [
+                {
+                    "description": "Footprint D4",
+                    "pos": {
+                        "x": 12.5,
+                        "y": 34.55
+                    },
+                    "uuid": "805f5c26-1cbc-4900-ae83-ef4e2076a52e"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Button_Switch_Keyboard'",
+            "items": [
+                {
+                    "description": "Footprint SW5",
+                    "pos": {
+                        "x": 32.0,
+                        "y": 30.05
+                    },
+                    "uuid": "ad98a896-72a5-4873-b881-ff4dbb873ea3"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Diode_SMD'",
+            "items": [
+                {
+                    "description": "Footprint D5",
+                    "pos": {
+                        "x": 30.5,
+                        "y": 34.55
+                    },
+                    "uuid": "63e388f7-8fd7-4059-894f-d3019ff584d9"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Button_Switch_Keyboard'",
+            "items": [
+                {
+                    "description": "Footprint SW6",
+                    "pos": {
+                        "x": 50.0,
+                        "y": 30.05
+                    },
+                    "uuid": "9d05d9a3-d941-496a-8324-94e2a8d12166"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Diode_SMD'",
+            "items": [
+                {
+                    "description": "Footprint D6",
+                    "pos": {
+                        "x": 48.5,
+                        "y": 34.55
+                    },
+                    "uuid": "cfeec01a-bd38-4b06-9f5c-a6c75285b3ef"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Button_Switch_Keyboard'",
+            "items": [
+                {
+                    "description": "Footprint SW7",
+                    "pos": {
+                        "x": 14.0,
+                        "y": 49.1
+                    },
+                    "uuid": "af660870-71c1-426e-80ac-80e84553a2e9"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Diode_SMD'",
+            "items": [
+                {
+                    "description": "Footprint D7",
+                    "pos": {
+                        "x": 12.5,
+                        "y": 53.6
+                    },
+                    "uuid": "70491a3a-070d-42e4-8e9c-f0df9aa6e5fc"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Button_Switch_Keyboard'",
+            "items": [
+                {
+                    "description": "Footprint SW8",
+                    "pos": {
+                        "x": 32.0,
+                        "y": 49.1
+                    },
+                    "uuid": "3b0be649-24dc-49e1-954c-781aa914ef61"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Diode_SMD'",
+            "items": [
+                {
+                    "description": "Footprint D8",
+                    "pos": {
+                        "x": 30.5,
+                        "y": 53.6
+                    },
+                    "uuid": "945cb759-6f78-46ba-b882-81518ba9d9b5"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Button_Switch_Keyboard'",
+            "items": [
+                {
+                    "description": "Footprint SW9",
+                    "pos": {
+                        "x": 50.0,
+                        "y": 49.1
+                    },
+                    "uuid": "0dce0fe0-9206-4596-8aef-71a9eef2e0c4"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Diode_SMD'",
+            "items": [
+                {
+                    "description": "Footprint D9",
+                    "pos": {
+                        "x": 48.5,
+                        "y": 53.6
+                    },
+                    "uuid": "5e864a88-b57a-41ff-b2a0-e0fff75c5f15"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Button_Switch_Keyboard'",
+            "items": [
+                {
+                    "description": "Footprint SW10",
+                    "pos": {
+                        "x": 14.0,
+                        "y": 68.15
+                    },
+                    "uuid": "e06d6c47-ff92-4e08-ac25-e016d3521a68"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Diode_SMD'",
+            "items": [
+                {
+                    "description": "Footprint D10",
+                    "pos": {
+                        "x": 12.5,
+                        "y": 72.65
+                    },
+                    "uuid": "84532978-7c43-44cd-964b-e4f39fac9188"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Button_Switch_Keyboard'",
+            "items": [
+                {
+                    "description": "Footprint SW11",
+                    "pos": {
+                        "x": 32.0,
+                        "y": 68.15
+                    },
+                    "uuid": "5b609524-07b1-400e-9dce-8d7d7f97b2d9"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Diode_SMD'",
+            "items": [
+                {
+                    "description": "Footprint D11",
+                    "pos": {
+                        "x": 30.5,
+                        "y": 72.65
+                    },
+                    "uuid": "dac2dba1-b579-46b2-9858-0a26a9cc775e"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Button_Switch_Keyboard'",
+            "items": [
+                {
+                    "description": "Footprint SW12",
+                    "pos": {
+                        "x": 50.0,
+                        "y": 68.15
+                    },
+                    "uuid": "c92141ac-d67d-4791-9740-6801fd693830"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Diode_SMD'",
+            "items": [
+                {
+                    "description": "Footprint D12",
+                    "pos": {
+                        "x": 48.5,
+                        "y": 72.65
+                    },
+                    "uuid": "bfd25cad-f516-4d19-b0a3-4adfbd304816"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        }
+    ]
+}

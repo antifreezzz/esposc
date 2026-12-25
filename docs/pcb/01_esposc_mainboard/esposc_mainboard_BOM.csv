@@ -1,0 +1,9 @@
+Comment,Designator,Footprint,LCSC Part #,Qty,Assembly
+PTC Polyfuse 2A 1812,F1,1812,C70072,1,PCBA (SMD Top)
+SMBJ5.0A TVS Diode,D1,SMB,C123217,1,PCBA (SMD Top)
+100nF 50V X7R,"C2,C3",0805,C49678,2,PCBA (SMD Top)
+470R 1%,"R1,R2",0805,C17710,2,PCBA (SMD Top)
+470uF 10V Electrolytic,C1,Radial_D8mm,C176554,1,Manual THT
+Female Header 1x22 (2.54mm),"U1_L,U1_R",PinSocket_1x22_P2.54mm,C124375,2,Manual THT (for ESP32-S3)
+Female Header 1x20 (2.54mm),"U2_L,U2_R",PinSocket_1x20_P2.54mm,C124373,2,Manual THT (for RP2040-16MB)
+"JST-XH Headers (4p x2, 6p, 7p, 10p)","J_PWR,J_PANEL,J_DAC,J_KEYS,J_ENC",JST_XH_2.54mm,C158013,5,Manual THT

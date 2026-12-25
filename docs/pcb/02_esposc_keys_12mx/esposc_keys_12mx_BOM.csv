@@ -1,0 +1,4 @@
+Comment,Designator,Footprint,LCSC Part #,Qty,Assembly
+Kailh MX Hot-Swap Socket,SW1-SW12,Kailh_CPG151101S11,C2803347,12,PCBA (SMD Bottom)
+1N4148W,D1-D12,SOD-123,C81598,12,PCBA (SMD Bottom)
+JST-XH-7P (2.54mm),J1,PinHeader_1x07_P2.54mm,C158013,1,Manual THT

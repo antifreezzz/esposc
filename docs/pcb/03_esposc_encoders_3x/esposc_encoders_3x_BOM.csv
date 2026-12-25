@@ -1,0 +1,4 @@
+Comment,Designator,Footprint,LCSC Part #,Qty,Assembly
+100nF 50V X7R,C1-C9,0805,C49678,9,PCBA (SMD Bottom)
+EC11 Rotary Encoder + SW,SW_E1-SW_E3,EC11_Vertical,C470709,3,Manual THT
+Pin Header 2x5 (2.54mm),"J1A,J1B",PinHeader_2x05_P2.54mm,C124383,1,Manual THT

@@ -1,0 +1,958 @@
+{
+    "$schema": "https://schemas.kicad.org/drc.v1.json",
+    "coordinate_units": "mm",
+    "date": "2026-12-24T21:00:02",
+    "ignored_checks": [
+        {
+            "description": "Footprint has no courtyard defined",
+            "key": "missing_courtyard"
+        },
+        {
+            "description": "Track endpoint not centered on via",
+            "key": "track_not_centered_on_via"
+        },
+        {
+            "description": "Tuning profile track geometries",
+            "key": "tuning_profile_track_geometries"
+        },
+        {
+            "description": "Footprint doesn't match symbol's footprint filters",
+            "key": "footprint_filters_mismatch"
+        },
+        {
+            "description": "Footprint component type doesn't match footprint pads",
+            "key": "footprint_type_mismatch"
+        }
+    ],
+    "included_severities": [
+        "error",
+        "warning"
+    ],
+    "kicad_version": "10.0.9",
+    "schematic_parity": [],
+    "source": "esposc_mainboard.kicad_pcb",
+    "unconnected_items": [],
+    "violations": [
+        {
+            "description": "Items shorting two nets (nets ENC2_SW and ENC2_B)",
+            "items": [
+                {
+                    "description": "Via [ENC2_SW] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 42.5,
+                        "y": 70.25
+                    },
+                    "uuid": "657b3743-5506-42b3-b581-b29fdcde3140"
+                },
+                {
+                    "description": "Track [ENC2_B] on F.Cu, length 6.6000 mm",
+                    "pos": {
+                        "x": 42.16,
+                        "y": 69.4
+                    },
+                    "uuid": "88b1dc9d-8a8e-447c-88fa-c5e8d531dd8e"
+                }
+            ],
+            "severity": "error",
+            "type": "shorting_items"
+        },
+        {
+            "description": "Clearance violation ( clearance 0.2000 mm; actual 0.0650 mm)",
+            "items": [
+                {
+                    "description": "Via [ENC1_SW] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 52.5,
+                        "y": 36.86
+                    },
+                    "uuid": "bd8b9cec-a337-4854-b1a4-5887f47989c8"
+                },
+                {
+                    "description": "Track [PANEL_RX] on B.Cu, length 21.8000 mm",
+                    "pos": {
+                        "x": 37.2,
+                        "y": 37.4
+                    },
+                    "uuid": "dbc97eb1-3b6e-4d99-8dd4-a06fa4bafd8a"
+                }
+            ],
+            "severity": "error",
+            "type": "clearance"
+        },
+        {
+            "description": "Clearance violation ( clearance 0.2000 mm; actual 0.0700 mm)",
+            "items": [
+                {
+                    "description": "Via [ROW0] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 21.5,
+                        "y": 57.0
+                    },
+                    "uuid": "5d1871c7-dd15-4c1d-9761-78f4698a8a47"
+                },
+                {
+                    "description": "Track [+5V] on B.Cu, length 48.0000 mm",
+                    "pos": {
+                        "x": 11.0,
+                        "y": 57.72
+                    },
+                    "uuid": "c7aa7dbd-86b5-48b7-b087-6b27830b6246"
+                }
+            ],
+            "severity": "error",
+            "type": "clearance"
+        },
+        {
+            "description": "Clearance violation ( clearance 0.2000 mm; actual 0.1350 mm)",
+            "items": [
+                {
+                    "description": "Track [PANEL_RX] on B.Cu, length 30.2000 mm",
+                    "pos": {
+                        "x": 7.0,
+                        "y": 50.62
+                    },
+                    "uuid": "2466edaf-aa72-497f-a4d5-1ea2b90c6cfc"
+                },
+                {
+                    "description": "PTH pad 15 [GND] of U2_L",
+                    "pos": {
+                        "x": 31.0,
+                        "y": 49.56
+                    },
+                    "uuid": "696576f6-1c85-4ce0-a567-b6b50ff0bdf0"
+                }
+            ],
+            "severity": "error",
+            "type": "clearance"
+        },
+        {
+            "description": "Clearance violation ( clearance 0.2000 mm; actual 0.0650 mm)",
+            "items": [
+                {
+                    "description": "Track [PANEL_TX] on B.Cu, length 23.0000 mm",
+                    "pos": {
+                        "x": 36.0,
+                        "y": 34.86
+                    },
+                    "uuid": "2ac134dc-ace5-49ac-bfc3-33a11da5dc66"
+                },
+                {
+                    "description": "Via [ENC1_B] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 51.75,
+                        "y": 34.32
+                    },
+                    "uuid": "bc537c2a-1849-47e3-aa6e-7eda5073c429"
+                }
+            ],
+            "severity": "error",
+            "type": "clearance"
+        },
+        {
+            "description": "Tracks crossing",
+            "items": [
+                {
+                    "description": "Track [I2S_WS] on F.Cu, length 15.1600 mm",
+                    "pos": {
+                        "x": 56.4,
+                        "y": 7.0
+                    },
+                    "uuid": "56b549c5-e87c-4a3d-91eb-da15eb2fa58b"
+                },
+                {
+                    "description": "Track [I2S_BCK] on F.Cu, length 3.5000 mm",
+                    "pos": {
+                        "x": 55.5,
+                        "y": 19.62
+                    },
+                    "uuid": "f4369f96-21ae-4a3f-8f63-a4c673141716"
+                }
+            ],
+            "severity": "error",
+            "type": "tracks_crossing"
+        },
+        {
+            "description": "Tracks crossing",
+            "items": [
+                {
+                    "description": "Track [I2S_BCK] on F.Cu, length 13.6200 mm",
+                    "pos": {
+                        "x": 55.5,
+                        "y": 6.0
+                    },
+                    "uuid": "0db82ec6-c8aa-4449-871f-86c94d0b4c80"
+                },
+                {
+                    "description": "Track [+3V3] on F.Cu, length 5.9501 mm",
+                    "pos": {
+                        "x": 59.0,
+                        "y": 14.54
+                    },
+                    "uuid": "3d1aec78-f3ad-4aa3-b912-318eb559d338"
+                }
+            ],
+            "severity": "error",
+            "type": "tracks_crossing"
+        },
+        {
+            "description": "Items shorting two nets (nets <no net> and RP_RX)",
+            "items": [
+                {
+                    "description": "PTH pad 7 [<no net>] of U2_R",
+                    "pos": {
+                        "x": 48.78,
+                        "y": 29.24
+                    },
+                    "uuid": "3155e022-da54-4dc9-be1f-7c2684008fd4"
+                },
+                {
+                    "description": "Track [RP_RX] on B.Cu, length 11.8500 mm",
+                    "pos": {
+                        "x": 41.2,
+                        "y": 29.8
+                    },
+                    "uuid": "ab368fb3-a8a8-4c32-b344-21f7210ffeff"
+                }
+            ],
+            "severity": "error",
+            "type": "shorting_items"
+        },
+        {
+            "description": "Items shorting two nets (nets RP_TX and GND)",
+            "items": [
+                {
+                    "description": "Track [RP_TX] on B.Cu, length 13.0500 mm",
+                    "pos": {
+                        "x": 40.0,
+                        "y": 27.2
+                    },
+                    "uuid": "550615eb-707d-445a-a906-95570b91a38b"
+                },
+                {
+                    "description": "PTH pad 6 [GND] of U2_R",
+                    "pos": {
+                        "x": 48.78,
+                        "y": 26.7
+                    },
+                    "uuid": "ec1f9522-5dee-4868-855b-dc56babaa7ae"
+                }
+            ],
+            "severity": "error",
+            "type": "shorting_items"
+        },
+        {
+            "description": "Items shorting two nets (nets +3V3 and GND)",
+            "items": [
+                {
+                    "description": "Track [+3V3] on F.Cu, length 5.9501 mm",
+                    "pos": {
+                        "x": 59.0,
+                        "y": 14.54
+                    },
+                    "uuid": "3d1aec78-f3ad-4aa3-b912-318eb559d338"
+                },
+                {
+                    "description": "Via [GND] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 54.95,
+                        "y": 14.5
+                    },
+                    "uuid": "ec6873c9-a7e3-4b04-8eeb-42b52db02896"
+                }
+            ],
+            "severity": "error",
+            "type": "shorting_items"
+        },
+        {
+            "description": "Items shorting two nets (nets ENC3_A and +5V)",
+            "items": [
+                {
+                    "description": "Via [ENC3_A] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 43.4,
+                        "y": 57.18
+                    },
+                    "uuid": "345748c9-3e67-487f-b01c-f2f52afb33ab"
+                },
+                {
+                    "description": "Track [+5V] on B.Cu, length 48.0000 mm",
+                    "pos": {
+                        "x": 11.0,
+                        "y": 57.72
+                    },
+                    "uuid": "c7aa7dbd-86b5-48b7-b087-6b27830b6246"
+                }
+            ],
+            "severity": "error",
+            "type": "shorting_items"
+        },
+        {
+            "description": "Items shorting two nets (nets ENC2_B and ENC2_SW)",
+            "items": [
+                {
+                    "description": "Via [ENC2_B] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 42.16,
+                        "y": 69.4
+                    },
+                    "uuid": "2397e70b-93b3-4f02-acdf-6f13ccf3e339"
+                },
+                {
+                    "description": "Track [ENC2_SW] on F.Cu, length 15.6100 mm",
+                    "pos": {
+                        "x": 42.5,
+                        "y": 54.64
+                    },
+                    "uuid": "cebc43c3-60f1-4c7e-a6c1-a0396455a9cf"
+                }
+            ],
+            "severity": "error",
+            "type": "shorting_items"
+        },
+        {
+            "description": "Items shorting two nets (nets ENC1_SW and PANEL_RX)",
+            "items": [
+                {
+                    "description": "PTH pad 10 [ENC1_SW] of U2_R",
+                    "pos": {
+                        "x": 48.78,
+                        "y": 36.86
+                    },
+                    "uuid": "cf2d5f77-77d8-4f84-8420-21f74719b0c2"
+                },
+                {
+                    "description": "Track [PANEL_RX] on B.Cu, length 21.8000 mm",
+                    "pos": {
+                        "x": 37.2,
+                        "y": 37.4
+                    },
+                    "uuid": "dbc97eb1-3b6e-4d99-8dd4-a06fa4bafd8a"
+                }
+            ],
+            "severity": "error",
+            "type": "shorting_items"
+        },
+        {
+            "description": "Clearance violation ( clearance 0.2000 mm; actual 0.1200 mm)",
+            "items": [
+                {
+                    "description": "Track [ENC2_B] on F.Cu, length 6.6000 mm",
+                    "pos": {
+                        "x": 42.16,
+                        "y": 69.4
+                    },
+                    "uuid": "88b1dc9d-8a8e-447c-88fa-c5e8d531dd8e"
+                },
+                {
+                    "description": "Track [ENC2_SW] on F.Cu, length 15.6100 mm",
+                    "pos": {
+                        "x": 42.5,
+                        "y": 54.64
+                    },
+                    "uuid": "cebc43c3-60f1-4c7e-a6c1-a0396455a9cf"
+                }
+            ],
+            "severity": "error",
+            "type": "clearance"
+        },
+        {
+            "description": "Items shorting two nets (nets ENC2_SW and ENC3_B)",
+            "items": [
+                {
+                    "description": "Track [ENC2_SW] on F.Cu, length 5.7500 mm",
+                    "pos": {
+                        "x": 44.7,
+                        "y": 70.25
+                    },
+                    "uuid": "13449549-58f7-416f-aa6c-40254469dc36"
+                },
+                {
+                    "description": "Via [ENC3_B] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 44.3,
+                        "y": 71.95
+                    },
+                    "uuid": "de918342-6efa-4ed7-b8a2-2e7379911bd6"
+                }
+            ],
+            "severity": "error",
+            "type": "shorting_items"
+        },
+        {
+            "description": "Items shorting two nets (nets +5V and <no net>)",
+            "items": [
+                {
+                    "description": "Track [+5V] on B.Cu, length 48.0000 mm",
+                    "pos": {
+                        "x": 11.0,
+                        "y": 57.72
+                    },
+                    "uuid": "c7aa7dbd-86b5-48b7-b087-6b27830b6246"
+                },
+                {
+                    "description": "PTH pad 18 [<no net>] of U2_L",
+                    "pos": {
+                        "x": 31.0,
+                        "y": 57.18
+                    },
+                    "uuid": "ce20b9a7-16bc-477f-86fa-50f63e4f6ce6"
+                }
+            ],
+            "severity": "error",
+            "type": "shorting_items"
+        },
+        {
+            "description": "Items shorting two nets (nets ENC2_SW and ENC3_B)",
+            "items": [
+                {
+                    "description": "Via [ENC2_SW] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 44.7,
+                        "y": 70.25
+                    },
+                    "uuid": "05559290-7466-4f66-94d8-13ea19d21433"
+                },
+                {
+                    "description": "Track [ENC3_B] on F.Cu, length 9.6900 mm",
+                    "pos": {
+                        "x": 44.3,
+                        "y": 62.26
+                    },
+                    "uuid": "ef6d1d12-d92f-47cc-9102-e00693cf5e63"
+                }
+            ],
+            "severity": "error",
+            "type": "shorting_items"
+        },
+        {
+            "description": "Tracks crossing",
+            "items": [
+                {
+                    "description": "Track [I2S_DIN] on F.Cu, length 16.7000 mm",
+                    "pos": {
+                        "x": 57.3,
+                        "y": 8.0
+                    },
+                    "uuid": "ef45b705-f41e-4b2a-aa42-632fd431521f"
+                },
+                {
+                    "description": "Track [I2S_WS] on F.Cu, length 2.6000 mm",
+                    "pos": {
+                        "x": 56.4,
+                        "y": 22.16
+                    },
+                    "uuid": "f6d06d93-da89-44b1-b730-2cf171966de2"
+                }
+            ],
+            "severity": "error",
+            "type": "tracks_crossing"
+        },
+        {
+            "description": "Clearance violation ( clearance 0.2000 mm; actual 0.1350 mm)",
+            "items": [
+                {
+                    "description": "PTH pad 14 [<no net>] of U2_L",
+                    "pos": {
+                        "x": 31.0,
+                        "y": 47.02
+                    },
+                    "uuid": "a7484ae4-37f6-4c59-8a59-d818901c5ca3"
+                },
+                {
+                    "description": "Track [PANEL_TX] on B.Cu, length 29.0000 mm",
+                    "pos": {
+                        "x": 7.0,
+                        "y": 48.08
+                    },
+                    "uuid": "cdf7654c-fe42-44ab-b85f-1182ff8d7a44"
+                }
+            ],
+            "severity": "error",
+            "type": "clearance"
+        },
+        {
+            "description": "Rear solder mask aperture bridges items with different nets",
+            "items": [
+                {
+                    "description": "Track [PANEL_TX] on B.Cu, length 23.0000 mm",
+                    "pos": {
+                        "x": 36.0,
+                        "y": 34.86
+                    },
+                    "uuid": "2ac134dc-ace5-49ac-bfc3-33a11da5dc66"
+                },
+                {
+                    "description": "PTH pad 9 [ENC1_B] of U2_R",
+                    "pos": {
+                        "x": 48.78,
+                        "y": 34.32
+                    },
+                    "uuid": "23973f51-cc24-40b8-b028-69359c59d234"
+                }
+            ],
+            "severity": "error",
+            "type": "solder_mask_bridge"
+        },
+        {
+            "description": "Rear solder mask aperture bridges items with different nets",
+            "items": [
+                {
+                    "description": "Track [RP_RX] on B.Cu, length 11.8500 mm",
+                    "pos": {
+                        "x": 41.2,
+                        "y": 29.8
+                    },
+                    "uuid": "ab368fb3-a8a8-4c32-b344-21f7210ffeff"
+                },
+                {
+                    "description": "PTH pad 7 [<no net>] of U2_R",
+                    "pos": {
+                        "x": 48.78,
+                        "y": 29.24
+                    },
+                    "uuid": "3155e022-da54-4dc9-be1f-7c2684008fd4"
+                }
+            ],
+            "severity": "error",
+            "type": "solder_mask_bridge"
+        },
+        {
+            "description": "Rear solder mask aperture bridges items with different nets",
+            "items": [
+                {
+                    "description": "Track [+5V] on B.Cu, length 48.0000 mm",
+                    "pos": {
+                        "x": 11.0,
+                        "y": 57.72
+                    },
+                    "uuid": "c7aa7dbd-86b5-48b7-b087-6b27830b6246"
+                },
+                {
+                    "description": "PTH pad 18 [ENC3_A] of U2_R",
+                    "pos": {
+                        "x": 48.78,
+                        "y": 57.18
+                    },
+                    "uuid": "e233291d-b3ac-4cd7-9f09-aa3d2d9becf3"
+                }
+            ],
+            "severity": "error",
+            "type": "solder_mask_bridge"
+        },
+        {
+            "description": "Rear solder mask aperture bridges items with different nets",
+            "items": [
+                {
+                    "description": "Track [PANEL_RX] on B.Cu, length 21.8000 mm",
+                    "pos": {
+                        "x": 37.2,
+                        "y": 37.4
+                    },
+                    "uuid": "dbc97eb1-3b6e-4d99-8dd4-a06fa4bafd8a"
+                },
+                {
+                    "description": "PTH pad 10 [ENC1_SW] of U2_R",
+                    "pos": {
+                        "x": 48.78,
+                        "y": 36.86
+                    },
+                    "uuid": "cf2d5f77-77d8-4f84-8420-21f74719b0c2"
+                }
+            ],
+            "severity": "error",
+            "type": "solder_mask_bridge"
+        },
+        {
+            "description": "Rear solder mask aperture bridges items with different nets",
+            "items": [
+                {
+                    "description": "Track [+5V] on B.Cu, length 48.0000 mm",
+                    "pos": {
+                        "x": 11.0,
+                        "y": 57.72
+                    },
+                    "uuid": "c7aa7dbd-86b5-48b7-b087-6b27830b6246"
+                },
+                {
+                    "description": "PTH pad 18 [<no net>] of U2_L",
+                    "pos": {
+                        "x": 31.0,
+                        "y": 57.18
+                    },
+                    "uuid": "ce20b9a7-16bc-477f-86fa-50f63e4f6ce6"
+                }
+            ],
+            "severity": "error",
+            "type": "solder_mask_bridge"
+        },
+        {
+            "description": "Front solder mask aperture bridges items with different nets",
+            "items": [
+                {
+                    "description": "Track [I2S_BCK] on F.Cu, length 13.6200 mm",
+                    "pos": {
+                        "x": 55.5,
+                        "y": 6.0
+                    },
+                    "uuid": "0db82ec6-c8aa-4449-871f-86c94d0b4c80"
+                },
+                {
+                    "description": "Pad 2 [GND] of C3 on F.Cu",
+                    "pos": {
+                        "x": 54.95,
+                        "y": 14.5
+                    },
+                    "uuid": "875b634d-6fcc-4db9-863d-91f5a8597192"
+                }
+            ],
+            "severity": "error",
+            "type": "solder_mask_bridge"
+        },
+        {
+            "description": "Front solder mask aperture bridges items with different nets",
+            "items": [
+                {
+                    "description": "Track [+3V3] on F.Cu, length 5.9501 mm",
+                    "pos": {
+                        "x": 59.0,
+                        "y": 14.54
+                    },
+                    "uuid": "3d1aec78-f3ad-4aa3-b912-318eb559d338"
+                },
+                {
+                    "description": "Pad 2 [GND] of C3 on F.Cu",
+                    "pos": {
+                        "x": 54.95,
+                        "y": 14.5
+                    },
+                    "uuid": "875b634d-6fcc-4db9-863d-91f5a8597192"
+                }
+            ],
+            "severity": "error",
+            "type": "solder_mask_bridge"
+        },
+        {
+            "description": "Rear solder mask aperture bridges items with different nets",
+            "items": [
+                {
+                    "description": "Track [RP_TX] on B.Cu, length 13.0500 mm",
+                    "pos": {
+                        "x": 40.0,
+                        "y": 27.2
+                    },
+                    "uuid": "550615eb-707d-445a-a906-95570b91a38b"
+                },
+                {
+                    "description": "PTH pad 6 [GND] of U2_R",
+                    "pos": {
+                        "x": 48.78,
+                        "y": 26.7
+                    },
+                    "uuid": "ec1f9522-5dee-4868-855b-dc56babaa7ae"
+                }
+            ],
+            "severity": "error",
+            "type": "solder_mask_bridge"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'MountingHole'",
+            "items": [
+                {
+                    "description": "Footprint H1",
+                    "pos": {
+                        "x": 4.0,
+                        "y": 4.0
+                    },
+                    "uuid": "ad70fd78-fd6c-4626-be4a-6bd94696251e"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'MountingHole'",
+            "items": [
+                {
+                    "description": "Footprint H2",
+                    "pos": {
+                        "x": 86.0,
+                        "y": 4.0
+                    },
+                    "uuid": "a6aadf65-c7aa-473f-a4e4-5efb22283f44"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'MountingHole'",
+            "items": [
+                {
+                    "description": "Footprint H3",
+                    "pos": {
+                        "x": 4.0,
+                        "y": 78.0
+                    },
+                    "uuid": "f9591aaa-2ae7-4c67-b76c-a3f8fef2d558"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'MountingHole'",
+            "items": [
+                {
+                    "description": "Footprint H4",
+                    "pos": {
+                        "x": 86.0,
+                        "y": 78.0
+                    },
+                    "uuid": "ed821c9b-7360-4a51-9e73-47ffdd4fb7a4"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Connector'",
+            "items": [
+                {
+                    "description": "Footprint U1_L",
+                    "pos": {
+                        "x": 59.0,
+                        "y": 12.0
+                    },
+                    "uuid": "2846545c-1dc4-4ce1-abb2-c1cd3107c7d4"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Connector'",
+            "items": [
+                {
+                    "description": "Footprint U1_R",
+                    "pos": {
+                        "x": 84.4,
+                        "y": 12.0
+                    },
+                    "uuid": "db8905e4-e919-4e64-827c-372e468a2f0d"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Connector'",
+            "items": [
+                {
+                    "description": "Footprint U2_L",
+                    "pos": {
+                        "x": 31.0,
+                        "y": 14.0
+                    },
+                    "uuid": "b5c3ad37-36dc-42b7-ae8c-c9198aa0300c"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Connector'",
+            "items": [
+                {
+                    "description": "Footprint U2_R",
+                    "pos": {
+                        "x": 48.78,
+                        "y": 14.0
+                    },
+                    "uuid": "a49d9868-18d1-41c4-8479-a61ebcc2a855"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Connector'",
+            "items": [
+                {
+                    "description": "Footprint J_PWR",
+                    "pos": {
+                        "x": 7.0,
+                        "y": 10.0
+                    },
+                    "uuid": "5d7e9a27-af70-46c0-95df-9647a36f87f3"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Connector'",
+            "items": [
+                {
+                    "description": "Footprint J_DAC",
+                    "pos": {
+                        "x": 7.0,
+                        "y": 24.0
+                    },
+                    "uuid": "5e3388c9-ecaa-4fc4-9f62-8269fd58b88b"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Connector'",
+            "items": [
+                {
+                    "description": "Footprint J_PANEL",
+                    "pos": {
+                        "x": 7.0,
+                        "y": 43.0
+                    },
+                    "uuid": "661816af-fa84-4378-b58e-199186446149"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Connector'",
+            "items": [
+                {
+                    "description": "Footprint J_KEYS",
+                    "pos": {
+                        "x": 7.0,
+                        "y": 57.0
+                    },
+                    "uuid": "ce711eac-8c83-4210-859d-19641472a18a"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Connector'",
+            "items": [
+                {
+                    "description": "Footprint J_ENC",
+                    "pos": {
+                        "x": 32.0,
+                        "y": 76.0
+                    },
+                    "uuid": "df00c7a9-23c7-4f1b-b2f1-1f1350cb46fb"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Fuse'",
+            "items": [
+                {
+                    "description": "Footprint F1",
+                    "pos": {
+                        "x": 15.0,
+                        "y": 11.2
+                    },
+                    "uuid": "ceb359d4-4e7f-4325-aff6-349612edad72"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Diode_SMD'",
+            "items": [
+                {
+                    "description": "Footprint D1",
+                    "pos": {
+                        "x": 15.0,
+                        "y": 16.5
+                    },
+                    "uuid": "37ca134a-ea90-4922-b8ce-48479263c114"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Connector'",
+            "items": [
+                {
+                    "description": "Footprint C1",
+                    "pos": {
+                        "x": 13.0,
+                        "y": 21.5
+                    },
+                    "uuid": "ec34d6e7-5322-4aa2-957d-79a9c96fe333"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Capacitor_SMD'",
+            "items": [
+                {
+                    "description": "Footprint C2",
+                    "pos": {
+                        "x": 15.0,
+                        "y": 26.0
+                    },
+                    "uuid": "5d055ed6-073b-40b9-99d1-ca3ce77b2fff"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Capacitor_SMD'",
+            "items": [
+                {
+                    "description": "Footprint C3",
+                    "pos": {
+                        "x": 54.0,
+                        "y": 14.5
+                    },
+                    "uuid": "3a350c94-1b43-4545-bb76-95098802f160"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Resistor_SMD'",
+            "items": [
+                {
+                    "description": "Footprint R1",
+                    "pos": {
+                        "x": 54.0,
+                        "y": 27.2
+                    },
+                    "uuid": "8b09bf73-9ab0-44f1-8677-5412190467fc"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        },
+        {
+            "description": "The current configuration does not include the footprint library 'Resistor_SMD'",
+            "items": [
+                {
+                    "description": "Footprint R2",
+                    "pos": {
+                        "x": 54.0,
+                        "y": 29.8
+                    },
+                    "uuid": "932f9d86-c236-42f5-95e0-9e88bb035294"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_issues"
+        }
+    ]
+}

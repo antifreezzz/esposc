@@ -1,0 +1,5 @@
+Designator,Quantity,MPN,Manufacturer,Footprint,Description
+F1,1,MF-MSMF200-2,Bourns,1812,PTC Resettable Fuse 2A 6V 1812
+D1,1,SMBJ5.0A,Littelfuse,SMB,TVS Diode 5V Unidirectional SMB
+"C2,C3",2,CL21B104KBCNNNC,Samsung,0805,100nF 50V X7R 10% 0805
+"R1,R2",2,RC0805FR-07470RL,YAGEO,0805,470 Ohm 1% 1/8W 0805

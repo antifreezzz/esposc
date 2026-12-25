@@ -1,0 +1,25 @@
+Designator,Mid X,Mid Y,Layer,Rotation
+SW1,14.00mm,11.00mm,Bottom,0
+D1,12.50mm,15.50mm,Bottom,0
+SW2,32.00mm,11.00mm,Bottom,0
+D2,30.50mm,15.50mm,Bottom,0
+SW3,50.00mm,11.00mm,Bottom,0
+D3,48.50mm,15.50mm,Bottom,0
+SW4,14.00mm,30.05mm,Bottom,0
+D4,12.50mm,34.55mm,Bottom,0
+SW5,32.00mm,30.05mm,Bottom,0
+D5,30.50mm,34.55mm,Bottom,0
+SW6,50.00mm,30.05mm,Bottom,0
+D6,48.50mm,34.55mm,Bottom,0
+SW7,14.00mm,49.10mm,Bottom,0
+D7,12.50mm,53.60mm,Bottom,0
+SW8,32.00mm,49.10mm,Bottom,0
+D8,30.50mm,53.60mm,Bottom,0
+SW9,50.00mm,49.10mm,Bottom,0
+D9,48.50mm,53.60mm,Bottom,0
+SW10,14.00mm,68.15mm,Bottom,0
+D10,12.50mm,72.65mm,Bottom,0
+SW11,32.00mm,68.15mm,Bottom,0
+D11,30.50mm,72.65mm,Bottom,0
+SW12,50.00mm,68.15mm,Bottom,0
+D12,48.50mm,72.65mm,Bottom,0
