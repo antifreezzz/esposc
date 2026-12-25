@@ -232,6 +232,17 @@ const char *pl_view_status(const pl_model_t *m, int linked)
     return m->demo >= 0 && m->demo < PL_DEMO_SONGS ? NAMES[m->demo] : "DEMO";
 }
 
+int pl_view_voice_actions(const pl_model_t *m, int page, const char *actions[4])
+{
+    int n = 0;
+    actions[n++] = "ROUTE";
+    if (m && pl_view_draw(m, page)) actions[n++] = "DRAW";
+    else if (m && pl_view_dish(m, page)) actions[n++] = "DISH";
+    actions[n++] = "PATCH";
+    actions[n++] = "+MOD";
+    return n;
+}
+
 int pl_view_dish(const pl_model_t *m, int page)
 {
     int voice = page == PL_PAGE_SYNTH1 || page == PL_PAGE_SYNTH1 + 1 || page == PL_PAGE_LAYER1 ||

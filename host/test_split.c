@@ -586,8 +586,40 @@ TEST(test_sched_auto_eco)
     CHECK(s.auto_half[0] == 0);
 }
 
+// Проверяем все 32 распределения независимо от быстрого планировщика, включая равные цены.
+TEST(exact_split_cost)
+{
+    uint32_t seed = 49;
+    for (int i = 0; i < 8192; i++) {
+        int cost[9];
+        for (int k = 0; k < 9; k++) {
+            seed = seed * 1664525u + 1013904223u;
+            cost[k] = (seed >> 24) % (i < 4096 ? 9 : 256);
+        }
+        acid_sched_cost_t c = {{cost[0], cost[1], cost[2], cost[3]},cost[4],cost[5],cost[6],cost[7],cost[8]};
+        int best = 100000, base = 0;
+        acid_split_t want = plan_of(1,1);
+        for (int j = 0; j < 32; j++) {
+            acid_split_t p = plan_of(j / 2, j % 2);
+            int work[2] = {c.side, c.rev + c.fx};
+            work[p.drums_core] += c.drums;
+            for (int k = 0; k < 4; k++) work[p.voice_core[k]] += c.voice_us[k];
+            int t = c.ev + (work[0] > work[1] ? work[0] : work[1]);
+            if (j == 3) base = t;
+            if (t < best) {
+                best = t;
+                want = p;
+            }
+        }
+        if (best + 12 > base) want = plan_of(1,1);
+        acid_split_t got = acid_sched_choose(NULL, &c);
+        CHECK(!memcmp(&got,&want,sizeof got));
+    }
+}
+
 int main(void)
 {
+    RUN(exact_split_cost);
     RUN(test_sched_slot_cost);
     RUN(test_split_choose);
     RUN(test_sched_note_on_table_fallback);

@@ -34,8 +34,10 @@ const pl_tab_t *pl_ia_tab(int group, int tab); // NULL - нет такой
 // enc - энкодер BSP (с 1) или -1, если его нет: для страниц барабанов 1..5 он выбирает барабан.
 // drum - PL_DRUM_* для этих страниц, иначе -1 (можно передать NULL).
 int pl_ia_find(int page, int enc, int *group, int *tab, int *drum);
-// Номер вкладки на экране BSP, -1 - нет; user - какая своя страница открыта (0..5), для остальных не важен.
-int pl_ia_tab_bsp(int group, int tab, int user);
+// Индекс USER или MOD внутри общей вкладки.
+int pl_ia_subpage(int page);
+// Номер вкладки на экране BSP, -1 - нет; sub - индекс USER или MOD.
+int pl_ia_tab_bsp(int group, int tab, int sub);
 
 // Полоса вкладок: занимает 0..width, правее - действие страницы (DISH, XY, EDIT).
 int pl_ia_tabs_width(int group);

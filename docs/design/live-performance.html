@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>esposc · Живой сет</title>
+<style>
+@font-face{font-family:bar;src:url(fonts/BarlowCondensed-SemiBold.ttf)}
+@font-face{font-family:mono;src:url(fonts/JetBrainsMono.ttf)}
+*{box-sizing:border-box}
+body{margin:0;background:#e4e3de;color:#252623;font:15px/1.45 system-ui,sans-serif}
+main{width:min(980px,96%);margin:0 auto 30px}
+header,.tools,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{margin:22px 0 16px}
+h1{font:700 33px/1 mono;margin:0;letter-spacing:-2px}
+header b{font-weight:500;color:#575850}
+small{font:12px mono;margin-left:auto}
+#scope{font-size:14px;margin:-5px 0 18px}
+#scope summary,#scope a{color:#115e55;font-weight:600;cursor:pointer}
+#scope summary{margin-top:4px}
+#scope dl{display:grid;grid-template-columns:max-content auto;gap:7px 22px}
+#scope dt{font-weight:600}
+#scope dd{margin:0}
+@media(max-width:650px){#scope dl{display:block}#scope dd{margin-bottom:10px}}
+#frame{aspect-ratio:3/2;container-type:inline-size}
+#case{position:relative;width:100%;height:100%;background:linear-gradient(125deg,#424643,#303432 55%,#242826);box-shadow:inset 0 2px 2px #ffffff38,0 6px #191c1b,0 16px 21px #1f201f45;border-radius:2.4cqw;color:#e4e4dc;user-select:none;touch-action:none}
+.screw{position:absolute;width:1.55%;aspect-ratio:1;border-radius:100%;background:linear-gradient(45deg,#161716,#6b6d69);box-shadow:0 1px 2px #aaa6,inset 0 2px 3px #000;display:grid;place-items:center}
+.screw:before{content:'';width:48%;height:48%;background:#151715;clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%)}
+#lcd{position:absolute;left:17%;top:12.9%;width:49.4%;aspect-ratio:1;container-type:inline-size}
+#screen{position:relative;background:#0d1013;border-radius:0.6cqw;box-shadow:0 0 0 1.4cqw #101112,0 0 0 1.9cqw #1c1e1e,0 0 0 2.1cqw #555a57;height:100%;overflow:hidden;color:#e9efed;font:4.15cqw/1 bar;--hot:#ffab52;--ice:#70dacf}
+button{border:none;cursor:pointer;font:inherit;color:inherit;background:#22292f;border-radius:5px;padding:0;touch-action:manipulation}
+button:hover{filter:brightness(1.24)}
+button:active,button.down{filter:brightness(.85);transform:translateY(1px)}
+#screen button{border-radius:1cqw;white-space:nowrap;overflow:hidden}
+#screen .on{background:var(--ice);color:#082522}
+#screen .lit{color:#172026;background:var(--hot)}
+#screen .muted{color:#fff;background:#a43634}
+#screen .dim{color:#929d9e}
+#screen .row{display:flex;align-items:stretch;gap:1cqw;padding:.55cqw 1cqw}
+.row>*{flex:1}
+#bar{height:9.5%;font-size:4cqw}
+#bar button:first-child{flex:1.45}
+#bar .project{display:flex;align-items:center;justify-content:center;gap:1cqw;color:#a8b7b7}
+#bindings{height:10%}
+#bindings .pin{flex:.44}
+#content{height:59%;display:grid;gap:.8cqw;padding:.6cqw 1cqw}
+.track{display:grid;grid-template-columns:19fr 53fr 10fr 10fr;gap:1cqw;min-height:0}
+.track>button:first-child{color:var(--t);background:#1d2428;border-left:.85cqw solid var(--t)}
+.track .pattern{padding:0 1.6cqw;display:flex;align-items:center;gap:1.8cqw}
+.line{position:relative;flex:1;height:2.8cqw;background:#40484c;mask:repeating-linear-gradient(90deg,black 0 5.3%,transparent 5.3% 6.25%)}
+.line i{display:block;height:100%;background:var(--t)}
+.next{color:var(--hot);min-width:6cqw}
+.scenes{display:flex;gap:.8cqw}
+.scenes button{flex:1}
+.scenes button:last-child{flex:1.8;font-size:3.3cqw}
+#knobline{height:11%;font-size:3.7cqw}
+#knobline span{display:grid;place-content:center;background:#191e22;border-radius:1cqw;color:#c4caca;text-align:center;line-height:1.16}
+#knobline b{color:var(--hot)}
+#dock{height:10.5%}
+#dock button{font-size:3.9cqw}
+#overlay{position:absolute;inset:10% 0 0;background:#101416;padding:1.4cqw;display:grid;gap:1.2cqw;grid-template-columns:repeat(3,1fr);grid-auto-rows:1fr}
+#overlay:empty,#toast:empty{display:none}
+#overlay strong{grid-column:span 2;display:grid;align-content:center;color:var(--ice)}
+#toast{position:absolute;bottom:22%;left:10%;width:80%;background:#e5efde;color:#13211a;text-align:center;padding:2cqw;border-radius:1cqw;pointer-events:none}
+#keys{position:absolute;top:21.75%;left:66.75%;width:29%;height:61%;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(4,1fr);gap:1.3cqw 1.1cqw;padding:.8cqw;background:#191c1c;box-shadow:inset 0 2px 6px #000;border-radius:1cqw}
+.key{position:relative;background:linear-gradient(#e7e5d9,#cdcdbf);border-radius:.8cqw;color:#303332;box-shadow:inset 0 1px 2px #fff,0 .5cqw #999b92,0 .65cqw .7cqw #0009;font:1.3cqw mono}
+.key:nth-child(3n){background:linear-gradient(#ffc174,#fd9843);box-shadow:0 .5cqw #b16326,0 .65cqw .7cqw #0009}
+.key.down,.key:active{transform:translateY(.42cqw);background:#67e7d4;box-shadow:0 .1cqw #1f4843}
+.knob{display:grid;justify-items:center;gap:1.4cqw;position:absolute;left:4.6%;width:10.5%;font:1.35cqw mono}
+.knob button{width:100%;aspect-ratio:1;box-shadow:0 .65cqw 1cqw #0008,inset 0 2px 2px #ffffff50;border-radius:100%;background:repeating-conic-gradient(#292d30 0deg 3deg,#161a1c 3deg 6deg);display:grid;place-items:center;cursor:ns-resize}
+.knob i{width:86%;height:86%;background:linear-gradient(125deg,#454a4a,#1e2224);border-radius:100%;box-shadow:0 0 .45cqw black}
+.knob i:before{content:'';display:block;width:6%;height:28%;margin:auto;background:#ffb25d}
+.knob button.down{outline:.3cqw solid #70dacf}
+.brand,.stamp{position:absolute;font:bold 2.5cqw mono;letter-spacing:-.14cqw;left:68%;top:8%;color:#e7e4da}
+.stamp{font:1.28cqw mono;letter-spacing:.1cqw;top:88%;color:#b4b6ae}
+.tools{margin:31px 0 14px}
+.tools button,.tools select{font:14px system-ui;background:#363a37;color:white;padding:9px 14px;border:0;border-radius:6px}
+.tools button.on{background:#17685e}
+.tools input{width:90px;vertical-align:middle;accent-color:#17685e}
+.tools button:last-child{margin-left:auto}
+footer{border-top:1px solid #c0c1ba;padding-top:14px;align-items:flex-start;color:#41433e;font-size:14px}
+footer div{flex:1;min-width:215px}
+kbd{font:13px mono;background:#f6f5ee;padding:2px 4px;border-radius:3px}
+@media(max-width:650px){header small{display:none}header{margin:15px 0}#case.zoom #lcd{width:96%;left:2%;top:3%;z-index:5}#frame:has(.zoom){aspect-ratio:1}#case.zoom>*:not(#lcd){visibility:hidden}}
+@media(min-width:651px){#zoom{display:none}}
+</style>
+<main>
+<header><h1>esposc<span style="color:#e06f1a">.</span></h1><b>Демо PERF · без звука</b><small>ЖИВОЙ СЕТ</small></header>
+<div id="scope">Здесь можно проверить переходы между паттернами, SNAP и RETURN. У голосов показаны только шесть параметров.
+<details><summary>Где найти движки, редакторы и проекты на устройстве</summary>
+<dl>
+<dt>V1–V4 → SOUND → TYPE</dt><dd>Выбор движка от 303 и 24 моделей Plaits до PETRI, DRAW, POLY VA и POLY EP. На SOUND до 15 карточек.</dd>
+<dt>V1–V4 → SOUND</dt><dd>PATCH открывает патчи, ROUTE задаёт связи голосов, +MOD назначает модуляцию. У DRAW и PETRI рядом есть вход в редактор DRAW или DISH.</dd>
+<dt>V1–V4 → SEQ</dt><dd>Паттерны A–H до 256 шагов, фиксация параметров на шаге, SONG и VOICES. Громкость, панорама и посылы находятся в MIX.</dd>
+<dt>DRUMS</dt><dd>Выберите инструмент в SOUND или загрузите набор через KIT. В SEQ переключайтесь между STEPS и GRIDS.</dd>
+<dt>FX</dt><dd>Эффекты, TONAL, BUS, MACRO, PETRI и MOD. Нажмите активную вкладку MACRO или MOD ещё раз для выбора USER 1–6 или M1–M4.</dd>
+<dt>PERF → MORE</dt><dd>Семь фейдеров, XY, запись WAV, FILL, GRIDS, STUTTER, DJ FILTER и PUMP.</dd>
+<dt>Верхняя строка</dt><dd>PRJ или номер проекта открывает P01–P16 и INIT. Через индикатор в правом верхнем углу откройте SETTINGS → CONTROLS.</dd>
+</dl>
+В демо только один условный проект P03. Выбор движка, полные редакторы, сохранение и запись доступны в прошивке.
+<a href="../controls.html">Руководство по управлению</a>
+</details></div>
+<div id="frame"><div id="case">
+<div class="brand">esposc<span style="color:#ffad54">.</span></div><div class="stamp">S3　 /　 PERFORMANCE</div>
+<div id="lcd"><div id="screen">
+<div id="bar" class="row"></div><div id="bindings" class="row"></div><div id="content"></div>
+<div id="knobline" class="row"></div><div id="dock" class="row"></div><div id="overlay"></div><div id="toast"></div>
+</div></div>
+<div id="keys"></div></div></div>
+<div class="tools"><button id="clock">BSP · внешний клок</button>
+<label>Страница BSP <select id="bsp"></select></label>
+<label>CC <input type="range" min="0" max="127" value="0" id="cc"></label>
+<label>BPM <input type="range" min="60" max="200" value="128" id="tempo"></label>
+<button id="zoom">Экран крупно</button><button onclick="location.reload()">Сначала ↺</button></div>
+<footer><div><b>Попробуйте переход</b><p>Нажмите SNAP, затем полосу V2 и выберите D. Измените фильтр и заглушите ударные. RETURN вернёт исходный микс на границе такта.</p></div>
+<div><b>Клавиши</b><p><kbd>123</kbd> <kbd>QWE</kbd> <kbd>ASD</kbd> <kbd>ZXC</kbd> повторяют раскладку корпуса. Нажмите KEYS для просмотра карты. PIN закрепляет выбранные назначения.</p></div>
+<div><b>Энкодеры</b><p>Крутите колесом или тяните вверх и вниз. <kbd>F</kbd> <kbd>G</kbd> <kbd>H</kbd> нажимают ручки. Удерживайте с клавишей или стрелками <kbd>↑ ↓</kbd>.</p></div></footer>
+</main>
+<script src="live.js"></script><script src="live-ui.js"></script>
+</html>

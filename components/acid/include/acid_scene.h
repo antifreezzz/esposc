@@ -21,6 +21,9 @@
 typedef struct {
     uint8_t knob[ACID_SCENES][ACID_PAGES][ACID_KNOBS]; // [.][.][0] не используется
     uint8_t user[ACID_SCENES][ACID_USER_PAGES][ACID_KNOBS];
+    // Временная точка сета не занимает пользовательский слот.
+    uint8_t point[ACID_PAGES][ACID_KNOBS], macros[ACID_USER_PAGES][ACID_KNOBS], returning;
+    uint8_t point_extra[ACID_REVERB_KNOBS + ACID_PITCH_KNOBS], extra_pos;
     uint8_t used; // бит занятого слота
     int save;     // записали сцену: пора во flash
     // Переход.
@@ -35,6 +38,8 @@ typedef struct {
 #define ACID_SCENE_BLOB (4 + 1 + sizeof(((acid_scene_t *)0)->knob) + sizeof(((acid_scene_t *)0)->user))
 
 void acid_scene_init(acid_scene_t *sc);
+void acid_scene_snap(acid_scene_t *, const acid_synth_t *, const acid_custom_t *);
+void acid_scene_return(acid_scene_t *);
 void acid_scene_store(acid_scene_t *sc, int n, const acid_synth_t *s, const acid_custom_t *c);
 // 0 - пустой слот или n вне 0..7. bars 0..8.
 int acid_scene_recall(acid_scene_t *sc, int n, int bars);

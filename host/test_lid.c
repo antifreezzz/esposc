@@ -265,8 +265,110 @@ TEST(temporary_type_and_acceleration)
     acid_lid_input(&l, 3, 1, -1, 115);
     CHECK(acid_synth_user_knob(&s, 0, 11) == 68);
 }
+TEST(hold_targets)
+{
+    init();
+    pl_lid_config_t base = l.cfg;
+    pl_lid_hold_apply(&l.cfg, &base, &pl_lid_hold_default);
+    for (int k = 0; k < LC_KEYS; ++k) {
+        event(1, k + 1, 1);
+        for (int i = 0; i < LC_ENCS; ++i) {
+            pl_lid_target_t t = pl_lid_hold_default.turn[k][i];
+            CHECK(l.state.turn[i].page == t.page && l.state.turn[i].enc == t.enc);
+            // Тембровые ручки зависят от включённого движка.
+            if (k >= 4 && k < 8) continue;
+            int before = acid_synth_user_knob(&s, t.page, t.enc);
+            int delta = before ? -1 : 1;
+            event(3, i + 1, delta);
+            CHECK(!l.state.error && l.state.changed == i + 1);
+            CHECK(acid_synth_user_knob(&s, t.page, t.enc) == before + delta);
+        }
+        event(1, k + 1, 0);
+    }
+    // Возврат обычной карты восстанавливает и действие самой клавиши.
+    l.cfg = base;
+    event(1, 10, 1);
+    event(1, 10, 0);
+    CHECK(l.mute == 1 << 4);
+}
+
+TEST(hold_map)
+{
+    init();
+    pl_lid_config_t original = l.cfg, wire;
+    pl_lid_hold_t h = pl_lid_hold_default;
+    CHECK(pl_lid_hold_valid(&h));
+    pl_lid_hold_apply(&wire, &original, &h);
+    CHECK(pl_lid_valid(&wire));
+    CHECK(!memcmp(&original, &l.cfg, sizeof original));
+    for (int p = 0; p < LC_PAGES; ++p)
+        for (int k = 0; k < LC_KEYS; ++k) {
+            CHECK(wire.key[p][k].action.kind == LC_OFF);
+            CHECK(!memcmp(wire.key[p][k].turn, h.turn[k], sizeof h.turn[k]));
+        }
+    pl_lid_sync_t rx = {0};
+    for (int i = 0; i < LC_PARTS; i++) {
+        pl_lid_part_t part;
+        pl_lid_pack(&part, &wire, 2, i);
+        CHECK(pl_lid_accept(&rx, &part) == (i == LC_PARTS - 1));
+    }
+    l.cfg = rx.next;
+    acid_lid_cmd(&l, &(pl_lid_cmd_t){.op = LC_SELECT, .arg = 1}, 100);
+    acid_lid_cmd(&l, &(pl_lid_cmd_t){.op = LC_PIN, .arg = 2}, 100);
+    pl_lid_target_t base[3];
+    memcpy(base, l.state.turn, sizeof base);
+    event(1, 1, 1);
+    CHECK(l.state.turn[0].page == PL_PAGE_BUS && l.state.turn[0].enc == 1);
+    event(1, 1, 0);
+    CHECK(!l.mute && !memcmp(base, l.state.turn, sizeof base));
+    event(1, 1, 1);
+    int pan = acid_synth_user_knob(&s, PL_PAGE_BUS, 2);
+    event(3, 2, 1);
+    event(1, 10, 1);
+    CHECK(l.state.turn[1].page == 8 && l.state.turn[1].enc == 7);
+    event(1, 10, 0);
+    CHECK(l.state.turn[1].page == PL_PAGE_BUS && l.state.turn[1].enc == 2);
+    acid_lid_sync(&l, 0, 0);
+    CHECK(!l.mute && !memcmp(base, l.state.turn, sizeof base));
+    CHECK(acid_synth_user_knob(&s, PL_PAGE_BUS, 2) == pan + 1);
+    h.turn[1][1] = (pl_lid_target_t){0};
+    CHECK(pl_lid_hold_valid(&h));
+    pl_lid_hold_apply(&l.cfg, &original, &h);
+    event(1, 1, 1);
+    event(1, 2, 1);
+    CHECK(l.state.turn[0].enc == 4 && l.state.turn[1].enc == 2);
+    event(1, 1, 0);
+    CHECK(l.state.turn[0].enc == 4 && !memcmp(&l.state.turn[1], &base[1], sizeof base[1]));
+    event(1, 2, 0);
+    h.turn[1][1] = (pl_lid_target_t){255, 88};
+    CHECK(!pl_lid_hold_valid(&h));
+}
+
+TEST(encoder_feedback)
+{
+    pl_lid_state_t st = {.input = 13, .changed = 1};
+    CHECK(pl_lid_feedback(&st, 1, 0) == LC_READOUT);
+    CHECK(pl_lid_feedback(&st, 0, 0) == LC_QUIET);
+    st.buttons = 1;
+    CHECK(pl_lid_feedback(&st, 1, 200) == LC_READOUT);
+    st.changed = 0;
+    CHECK(pl_lid_feedback(&st, 1, 200) == LC_PREVIEW);
+    st.buttons = 0;
+    st.error = LC_UNAVAILABLE;
+    CHECK(pl_lid_feedback(&st, 1, 0) == LC_READOUT);
+    st.input = 1;
+    CHECK(pl_lid_feedback(&st, 1, 0) == LC_HINT);
+    st.keys = 1;
+    CHECK(pl_lid_feedback(&st, 0, 0) == LC_HINT);
+    st.capture = 1;
+    CHECK(pl_lid_feedback(&st, 1, 0) == LC_QUIET);
+}
+
 int main(void)
 {
+    RUN(encoder_feedback);
+    RUN(hold_map);
+    RUN(hold_targets);
     RUN(config);
     RUN(gestures);
     RUN(release);

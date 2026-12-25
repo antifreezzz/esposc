@@ -343,6 +343,10 @@ TEST(test_load_frame_stored)
     CHECK(m.load_ms == 1234);
     CHECK(m.last_rx_ms == 1234);
     CHECK(memcmp(&m.load, &l, sizeof l) == 0);
+    CHECK(m.load_drops == 2);
+    l.underruns = 0;
+    pl_model_apply(&m, PL_LOAD, (const uint8_t *)&l, sizeof l, 1734);
+    CHECK(m.load_drops == 2 && !m.load.underruns);
 }
 
 TEST(test_load_wrong_len_ignored)

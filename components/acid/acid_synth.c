@@ -5,6 +5,13 @@
 #include "acid_voice.h"
 #include "acid_router.h"
 
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#define ACID_MIX_IRAM IRAM_ATTR
+#else
+#define ACID_MIX_IRAM
+#endif
+
 #ifdef ACID_PROFILE
 uint32_t acid_prof[ACID_PROF_N];
 #endif
@@ -2422,7 +2429,7 @@ static int mix_moving(const acid_synth_t *s)
     return 0;
 }
 
-static void mix_voices_impl(acid_synth_t *s, float *l, float *r, size_t n, const float *const vb[ACID_VOICES],
+static void ACID_MIX_IRAM mix_voices_impl(acid_synth_t *s, float *l, float *r, size_t n, const float *const vb[ACID_VOICES],
                             const acid_synth_src_t *src, const acid_synth_side_t *side, float *rv_send,
                             const float *rv_wl, const float *rv_wr)
 {

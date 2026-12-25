@@ -2,6 +2,8 @@
 #include <string.h>
 
 #include "pl_view.h"
+#include "pl_nav.h"
+#include "pl_ia.h"
 #include "test.h"
 
 static pl_model_t m;
@@ -239,8 +241,35 @@ TEST(test_pitch_cell)
     CHECK(pl_page_bsp(PL_PAGE_PITCH) == -1);
 }
 
+TEST(test_voice_actions)
+{
+    setup();
+    const char *actions[4];
+    for (int v = 0; v < 4; v++) {
+        int g = PL_GRP_V1 + v;
+        int page = pl_ia_tab(g, 0)->page;
+        m.raw[page][1] = 0;
+        CHECK(pl_view_voice_actions(&m, page, actions) == 3);
+        for (int draw = 0; draw < 2; draw++) {
+            m.raw[page][1] = draw ? PL_TYPE_DRAW : PL_TYPE_PETRI;
+            int n = pl_view_voice_actions(&m, page, actions);
+            CHECK(n == 4);
+            CHECK(!strcmp(actions[0], "ROUTE") && !strcmp(actions[1], draw ? "DRAW" : "DISH"));
+            CHECK(!strcmp(actions[2], "PATCH") && !strcmp(actions[3], "+MOD"));
+            for (int i = 0; i < n; i++) {
+                int x0, x1;
+                pl_nav_act_rect(g, n, i, &x0, &x1);
+                int x = (x0 + x1) / 2;
+                CHECK(x1 - x0 >= 44 && pl_nav_act_tap(g, n, x, 55, x, 55) == i);
+            }
+        }
+        CHECK(pl_view_voice_actions(&m, pl_ia_tab(g, 2)->page, actions) == 3);
+    }
+}
+
 int main(void)
 {
+    RUN(test_voice_actions);
     RUN(test_page_bsp_numbers);
     RUN(test_standard_cell);
     RUN(test_reverb_cell);

@@ -60,8 +60,25 @@ TEST(test_load_frame_roundtrip)
     CHECK(memcmp(p, &l, sizeof l) == 0);
 }
 
+TEST(load_indicators)
+{
+    pl_load_t l = {37,97,20,60,0,0};
+    CHECK(pl_load_status(&l) == PL_CPU_OK);
+    l.c1_worst = 105;
+    CHECK(pl_load_status(&l) == PL_CPU_PEAK);
+    l.c1_mean = 90;
+    CHECK(pl_load_status(&l) == PL_CPU_HIGH);
+    l.guard = 2;
+    CHECK(pl_load_status(&l) == PL_CPU_GUARD);
+    l.underruns = 1;
+    CHECK(pl_load_status(&l) == PL_CPU_DROP);
+    l = (pl_load_t){32,55,86,94,0,0};
+    CHECK(pl_load_status(&l) == PL_CPU_HIGH);
+}
+
 int main(void)
 {
+    RUN(load_indicators);
     RUN(test_load_percent);
     RUN(test_load_clamps);
     RUN(test_load_empty_period);

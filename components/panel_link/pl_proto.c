@@ -6,6 +6,7 @@
 
 #include <string.h>
 
+_Static_assert(sizeof(pl_lid_state_t) <= PL_PAYLOAD_MAX, "lid frame > 255");
 _Static_assert(sizeof(pl_snapshot_t) <= PL_PAYLOAD_MAX, "snapshot frame > 255");
 _Static_assert(sizeof(pl_snapshot2_t) <= PL_PAYLOAD_MAX, "snapshot2 frame > 255");
 _Static_assert(sizeof(pl_scene_data_t) <= PL_PAYLOAD_MAX, "scene data frame > 255");

@@ -3,6 +3,8 @@
 #include <stdio.h>
 
 #include "link.h"
+#include "ui_lid.h"
+#include "pl_live.h"
 #include "pl_gesture.h"
 #include "pl_labels.h"
 #include "pl_perf_ui.h"
@@ -31,6 +33,8 @@ static struct {
     int bars;
     int saved_slot;
     uint32_t saved_until, now;
+    int tools, picker, visible;
+    int drone, voice, gain_start, gain_drag;
     int state_key;
 } pf;
 
@@ -171,6 +175,172 @@ static void draw_hbar(lv_layer_t *layer, int ox, int oy, int id, const char *nam
     draw_text(layer, a.x1 + 80, a.y1 + 10, a.x2 - 10, a.y2, &bc_17, C_TEXT, LV_TEXT_ALIGN_RIGHT, vbuf);
 }
 
+void upf_mode(pl_model_t *m)
+{
+    if (pf.drone != (m->demo == PL_DEMO_DRONE)) {
+        upf_release(m);
+        upf_home();
+        pf.drone = m->demo == PL_DEMO_DRONE;
+    }
+}
+
+int upf_voice(void)
+{
+    return pf.voice;
+}
+
+void upf_home(void)
+{
+    pf.tools = pf.picker = pf.gain_drag = 0;
+    pf.voice = -1;
+    pf.state_key = -1;
+}
+
+static void live_tile(lv_layer_t *layer, int x, int y, int w, int h, const char *txt, uint32_t col, int on)
+{
+    draw_tile(layer,0,0,x+2,y+2,w-4,h-4,on ? ui_mix(C_TILE,col,50) : C_TILE,on,col);
+    draw_text(layer,x+3,y+(h-20)/2,x+w-4,y+h-3,&bc_17,col,LV_TEXT_ALIGN_CENTER,txt);
+}
+
+static const char *const live_names[] = {"V1","V2","V3","V4","DRUMS"};
+
+static void draw_drone(lv_layer_t *layer, const pl_model_t *m, const pl_lid_state_t *s)
+{
+    char text[40], tmp[24];
+    for (int i = 0; i < PL_VOICES; i++) {
+        int y = 84 + 46 * i;
+        int page = pl_ia_tab(PL_GRP_V1 + i, 0)->page;
+        int mute = (s->muted >> i) & 1, solo = s->solo == i;
+        int off = m->raw[page][1] == PL_TYPE_OFF;
+        uint32_t col = off || mute || (s->solo != LC_NONE && !solo) ? C_DIM : pl_page_color(page);
+        snprintf(text, sizeof text, "V%d  %s", i + 1, pl_page_summary(page, m->raw[page], tmp));
+        live_tile(layer, 0, y, 144, 46, text, col, 0);
+        int gain = m->raw[PL_PAGE_BUS][1 + 3*i];
+        snprintf(text, sizeof text, "GAIN   %d", gain);
+        live_tile(layer, 144, y, 220, 46, text, col, pf.voice == i);
+        draw_tile(layer, 0, 0, 156, y+34, 196, 4, C_RING, 0, C_RING);
+        int w = 196 * gain / 127;
+        if (w) draw_tile(layer, 0, 0, 156, y+34, w, 4, col, 0, col);
+        live_tile(layer, 364, y, 58, 46, "M", mute ? C_BAD : C_TEXT, mute);
+        live_tile(layer, 422, y, 58, 46, "S", solo ? C_WARN : C_TEXT, solo);
+    }
+    const uint8_t *t = m->raw[9];
+    char root[12], scale[12];
+    snprintf(text, sizeof text, "TONAL  %s %s", pl_value_text(9,7,t[7],t,root), pl_value_text(9,6,t[6],t,scale));
+    live_tile(layer, 0, 268, 192, 46, text, C_ACCENT, 0);
+    live_tile(layer, 192, 268, 96, 46, "MOD", C_MOD, 0);
+    live_tile(layer, 288, 268, 96, 46, "MACRO", C_TEXT, 0);
+    live_tile(layer, 384, 268, 96, 46, "FX", C_BSP, pf.voice < 0);
+}
+
+static void draw_live(lv_layer_t *layer, const pl_model_t *m)
+{
+    const pl_lid_state_t *s = ul_state();
+    int track = pf.picker-1;
+    char text[40];
+    const char *commands[] = {"MAP","K PIN","E PIN",s->manual ? "MAN" : "AUTO",
+                              "SNAP",s->snap == 2 ? "WAIT" : "RETURN","MORE"};
+    int lit[] = {0,s->pins&1,s->pins&2,!s->manual,s->snap,s->snap==2,0};
+    for (int i=0;i<7;i++)
+        live_tile(layer,i*69,40,i==6 ? 66 : 69,44,commands[i],
+                  lit[i] ? C_OK : i==5 && !s->snap ? C_MUTED : C_TEXT,lit[i]);
+
+    if (pf.drone) {
+        draw_drone(layer, m, s);
+    } else if (track >= 0) {
+        snprintf(text,sizeof text,"%s   /   PATTERN       CLOSE",live_names[track]);
+        live_tile(layer,0,84,480,46,text,C_ACCENT,0);
+        int pat = track == 4 ? pl_live_pattern(m->dseq.run, m->dseq_pos.pat, m->dseq.edit)
+                             : pl_live_pattern(m->seq[track].run, m->seq_pos[track].pat, m->seq[track].edit);
+        for (int i=0;i<8;i++) {
+            int queued = s->queued[track] == i+1;
+            snprintf(text,sizeof text,"%c%s",'A'+i,queued ? " WAIT" : "");
+            live_tile(layer,i%4*120,130+i/4*68,120,68,text,
+                      queued ? C_ACCENT : i==pat ? C_OK : C_TEXT,queued || i==pat);
+        }
+        live_tile(layer,0,266,240,48,"SONG",C_BSP,s->queued[track]==9);
+        live_tile(layer,240,266,240,48,"CANCEL QUEUE",s->queued[track] ? C_WARN : C_DIM,0);
+    } else for (int row=0;row<5;row++) {
+        int i = (row+4)%5, y=84+row*46;
+        int linked = i<4 && m->route[i].mode!=PL_ROUTE_OWN && m->route[i].target<4;
+        int src = linked ? m->route[i].target : i;
+        int run = src==4 ? m->dseq.run : m->seq[src].run;
+        int pat = src==4 ? m->dseq_pos.pat : m->seq_pos[src].pat;
+        pat = pl_live_pattern(run, pat, src==4 ? m->dseq.edit : m->seq[src].edit);
+        int len = src==4 ? m->dseq.len[pat] : m->seq[src].len[pat];
+        int step = src==4 ? m->dseq_pos.step : m->seq_pos[src].step;
+        int mute = i==4 ? s->drum_mute : (s->muted >> i & 1);
+        int solo = s->solo == (i==4 ? 12 : i);
+        uint32_t col = mute || (s->solo!=LC_NONE && !solo) ? C_DIM :
+                       pl_page_color(i==4 ? 1 : i<2 ? 6+i : 8+i);
+        if (linked) snprintf(text,sizeof text,"V%d>V%d",i+1,src+1);
+        else snprintf(text,sizeof text,"%s",live_names[i]);
+        live_tile(layer,0,y,76,46,text,col,s->target==i);
+        draw_tile(layer,0,0,78,y+2,284,42,C_TILE,0,col);
+        snprintf(text,sizeof text,"%c",'A'+pat);
+        draw_text(layer,80,y+11,111,y+38,&bc_22,col,LV_TEXT_ALIGN_CENTER,text);
+        lv_draw_fill_dsc_t f;
+        lv_draw_fill_dsc_init(&f);
+        int progress = run && len ? (step+1)*16/len : 0;
+        for (int j=0;j<16;j++) {
+            lv_area_t a={115+j*11,y+17,123+j*11,y+29};
+            f.color=lv_color_hex(j<progress ? col : C_RING);
+            lv_draw_fill(layer,&f,&a);
+        }
+        int next = s->queued[src];
+        if (next && next<=8) snprintf(text,sizeof text,"> %c",'A'+next-1);
+        else snprintf(text,sizeof text,"%s",next ? ">SONG" : s->overrides>>src&1 ? "PAT" : "");
+        draw_text(layer,291,y+13,360,y+40,&bc_17,next ? C_WARN : C_DIM,LV_TEXT_ALIGN_CENTER,text);
+        live_tile(layer,364,y,58,46,"M",mute ? C_BAD : C_TEXT,mute);
+        live_tile(layer,422,y,58,46,"S",solo ? C_WARN : C_TEXT,solo);
+    }
+    for (int i=0;i<8;i++) {
+        int cur=m->scene.cur==i, used=(m->scene.used>>i)&1;
+        snprintf(text,sizeof text,"%s%d",cur && m->scene.state==1 ? ">" : "",i+1);
+        live_tile(layer,i*50,314,50,56,text,cur ? C_OK : used ? C_TEXT : C_MUTED,cur);
+    }
+    snprintf(text,sizeof text,"%s %d",m->scene.state==2 ? "MORPH" : "M",pf.bars);
+    live_tile(layer,400,314,80,56,text,C_ACCENT,m->scene.state==2);
+    for (int i=0;i<3;i++) {
+        ul_knob_text(m,i,text,sizeof text);
+        live_tile(layer,i*160,370,160,62,text,C_BSP,s->changed==i+1);
+    }
+}
+
+static void live_input(pl_model_t *m, int ev, int x, int y, int x1, int y1, uint32_t held, uint32_t ms)
+{
+    if (!pl_press_tap(ev)) return;
+    int a = pf.drone ? pl_drone_hit(x,y) : pl_live_hit(x,y,pf.picker);
+    if (a < 0 || a != (pf.drone ? pl_drone_hit(x1,y1) : pl_live_hit(x1,y1,pf.picker))) return;
+    int track=pf.picker-1;
+    pf.picker=0;
+    if (a==LIVE_MORE) pf.tools=1;
+    else if (a==LIVE_KEYS) ul_map();
+    else if (a==LIVE_MORPH) ui_open_morph();
+    else if (a >= LIVE_SOUND && a < LIVE_GAIN)
+        ui_open_page(m, pl_ia_tab(PL_GRP_V1 + a - LIVE_SOUND, 0)->page, ms);
+    else if (a == LIVE_TONAL) ui_open_page(m, 9, ms);
+    else if (a == LIVE_MOD) ui_open_page(m, PL_PAGE_MOD1, ms);
+    else if (a == LIVE_MACRO) ui_open_page(m, PL_USER_FIRST, ms);
+    else if (a == LIVE_FX) pf.voice = -1;
+    else if (!m->have) return;
+    else if (a==LIVE_KPIN || a==LIVE_EPIN) ul_cmd(LC_PIN,a==LIVE_KPIN ? 1 : 2);
+    else if (a==LIVE_AUTO) ul_cmd(LC_AUTO,ul_state()->manual);
+    else if (a==LIVE_SNAP) ul_cmd(LC_SNAP,held>=STORE_MS);
+    else if (a==LIVE_RETURN) ul_cmd(LC_RETURN,0);
+    else if (a>=LIVE_PAT && a<LIVE_PAT+5) {
+        int i=a-LIVE_PAT;
+        if (i<4 && m->route[i].mode!=PL_ROUTE_OWN && m->route[i].target<4) i=m->route[i].target;
+        pf.picker=i+1;
+        if (!(ul_state()->pins&1)) ul_cmd(LC_SELECT_TARGET,i);
+    } else if (a>=LIVE_MUTE && a<LIVE_MUTE+5) ul_cmd(LC_MUTE_TRACK,a-LIVE_MUTE);
+    else if (a>=LIVE_SOLO && a<LIVE_SOLO+5) ul_cmd(LC_SOLO_TRACK,a-LIVE_SOLO);
+    else if (a>=LIVE_PICK && a<=LIVE_CANCEL && track>=0) ul_cmd(LC_LAUNCH,track*10+a-LIVE_PICK);
+    else if (a>=LIVE_SCENE && a<LIVE_MORPH && (m->scene.used>>(a-LIVE_SCENE)&1))
+        link_scene(PL_SCENE_RECALL,a-LIVE_SCENE,pf.bars);
+    pf.state_key=-1;
+}
+
 static void draw_perf(lv_event_t *e)
 {
     const pl_model_t *m = pf.m;
@@ -181,6 +351,8 @@ static void draw_perf(lv_event_t *e)
     lv_area_t base;
     lv_obj_get_coords(pf.root, &base);
     int ox = base.x1, oy = base.y1 - UI_TOP_H;
+
+    if (!pf.tools) { draw_live(layer,m); return; }
 
     // 1. Сцены 1-8 и MORPH.
     for (int i = 0; i < PL_PUI_SCENES; i++) {
@@ -382,6 +554,7 @@ void upf_build(lv_obj_t *scr)
     pl_pui_rect(PL_PUI_XY, 0, &x, &y, &w, &h);
     pl_xy_init(&pf.xy, x, y, w, h);
     pf.saved_slot = -1;
+    pf.voice = -1;
     pf.state_key = -1;
     ui_show(pf.root, 0);
 }
@@ -389,9 +562,8 @@ void upf_build(lv_obj_t *scr)
 void upf_show(int on)
 {
     ui_show(pf.root, on);
-    if (on) {
-        pf.state_key = -1;
-    }
+    if (on && !pf.visible) pf.state_key = -1;
+    pf.visible = on;
 }
 
 void upf_draw(const pl_model_t *m, uint32_t ms)
@@ -411,6 +583,30 @@ void upf_draw(const pl_model_t *m, uint32_t ms)
     }
     k ^= (m->held[0][11] << 9) ^ (m->held[0][9] << 10) ^ ((int)m->bsp_pos[11] << 11) ^ ((int)m->bsp_pos[9] << 12);
     k = (k * 33) ^ m->rec.state ^ (m->rec.err << 4) ^ (m->rec.sec << 8) ^ (m->rec.free_mb << 16);
+    if (!pf.tools) {
+        const pl_lid_state_t *s = ul_state();
+        uint32_t hash = (uint32_t)k + pf.picker;
+        if (pf.drone) {
+            hash = hash*33u + pf.voice + 2;
+            hash = hash*33u + m->raw[9][6] + 256u*m->raw[9][7];
+            for (int v = 0; v < PL_VOICES; v++) {
+                int page = pl_ia_tab(PL_GRP_V1+v, 0)->page;
+                hash = hash*33u + m->raw[page][1] + 256u*m->raw[PL_PAGE_BUS][1+3*v];
+            }
+        }
+        for (size_t j=0;j<sizeof *s;j++) hash=hash*33u+((const uint8_t *)s)[j];
+        for (int i=0;i<4;i++) {
+            hash=hash*33u+m->seq_pos[i].step+256u*m->seq_pos[i].pat+2048u*m->seq[i].run;
+            hash=hash*33u+m->seq[i].edit+16u*m->route[i].mode+64u*m->route[i].target;
+        }
+        hash=hash*33u+m->dseq_pos.step+256u*m->dseq_pos.pat+2048u*m->dseq.run+4096u*m->dseq.edit;
+        for (int i=0;i<3;i++) {
+            char text[40];
+            ul_knob_text(m,i,text,sizeof text);
+            for (int j=0;text[j];j++) hash=hash*33u+(unsigned char)text[j];
+        }
+        k=(int)hash;
+    }
     if (k != pf.state_key) {
         pf.state_key = k;
         lv_obj_invalidate(pf.root);
@@ -420,6 +616,7 @@ void upf_draw(const pl_model_t *m, uint32_t ms)
 void upf_release(pl_model_t *m)
 {
     int out[2];
+    pf.gain_drag = 0;
     if (pf.xy_active) {
         xy_send(m, pl_xy_release(&pf.xy, out), out);
         pf.xy_active = 0;
@@ -443,6 +640,28 @@ void upf_release(pl_model_t *m)
 void upf_input(pl_model_t *m, int ev, int down, int x, int y, int x0, int y0, int x1, int y1, uint32_t held_ms,
                uint32_t ms)
 {
+    if (!pf.tools) {
+        int hit = pf.drone ? pl_drone_hit(x0, y0) : -1;
+        if (hit >= LIVE_GAIN && hit < LIVE_TONAL && m->have) {
+            int v = hit - LIVE_GAIN, enc = 1 + 3 * v;
+            if (down && !pf.gain_drag) {
+                pf.voice = v;
+                pf.gain_drag = 1;
+                pf.gain_start = pf.sent = m->raw[PL_PAGE_BUS][enc];
+            }
+            if (pf.gain_drag) {
+                // Относительное движение: касание выбирает шину без скачка громкости.
+                int dx = (down ? x : x1) - x0;
+                int delta = dx > 5 ? dx-5 : dx < -5 ? dx+5 : 0;
+                int gain = pf.gain_start + delta * 127 / 196;
+                send_knob(m, PL_PAGE_BUS, enc, gain < 0 ? 0 : gain > 127 ? 127 : gain, ms, !down);
+                if (!down) pf.gain_drag = 0;
+            }
+            return;
+        }
+        live_input(m,ev,x0,y0,x1,y1,held_ms,ms);
+        return;
+    }
     int arg0 = -1, id0 = pl_pui_at(x0, y0, &arg0);
 
     // Сцены 1-8 и MORPH: тап (вызвать) или удержание 0.6 с (записать).

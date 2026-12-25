@@ -19,6 +19,8 @@ typedef struct {
     char lbuf[20], vbuf[12], sbuf[12]; // label и text могут указывать сюда: структуру не копировать
 } pl_cell_t;
 
+// Панель действий SOUND и MIX голоса. Оставляем место редактору движка рядом с ROUTE.
+int pl_view_voice_actions(const pl_model_t *m, int page, const char *actions[4]);
 void pl_view_cell(const pl_model_t *m, int page, int enc, pl_cell_t *c);
 const char *pl_view_page_name(int page); // NULL вне 0..15 и страниц модуляторов 23..26
 uint32_t pl_view_page_color(int page);

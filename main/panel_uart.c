@@ -135,6 +135,8 @@ enum {
     RX_DSEQ_PAT,
     RX_SET,
     RX_PAGE,
+    RX_LID_PART,
+    RX_LID_CMD,
 };
 static uint32_t s_rx_pending;
 
@@ -365,8 +367,8 @@ void panel_uart_rec_due(void)
 }
 
 static QueueHandle_t s_lid_parts, s_lid_cmds, s_lid_status;
-int panel_uart_lid_part(pl_lid_part_t *p) { return xQueueReceive(s_lid_parts, p, 0) == pdTRUE; }
-int panel_uart_lid_cmd(pl_lid_cmd_t *c) { return xQueueReceive(s_lid_cmds, c, 0) == pdTRUE; }
+int panel_uart_lid_part(pl_lid_part_t *p) { return rx_pop(s_lid_parts, RX_LID_PART, p); }
+int panel_uart_lid_cmd(pl_lid_cmd_t *c) { return rx_pop(s_lid_cmds, RX_LID_CMD, c); }
 void panel_uart_lid_status(const pl_lid_state_t *s) { xQueueOverwrite(s_lid_status, s); }
 
 static void send(uint8_t type, const void *p, size_t n)
@@ -413,7 +415,7 @@ static void send_snapshot(void)
     memset(&snap, 0, sizeof snap);
     memset(&snap2, 0, sizeof snap2);
     snap.mode = *s_live ? 1 : 0; // демо, дрон и секвенсер без BSP - 0: статус панели по demo
-    snap.demo = s_synth->drone ? PL_DEMO_DRONE : (uint8_t)*s_demo_song; // за дроном - режим секвенсера (PL_DEMO_SEQ)
+    snap.demo = s_synth->drone ? PL_DEMO_DRONE : snap.mode ? PL_MODE_LIVE : (uint8_t)*s_demo_song;
     snap.bsp_page = (uint8_t)acid_link_page(s_link, s_synth);
     for (int p = 0; p < PL_PAGES; p++) {
         for (int e = 0; e < PL_KNOBS; e++) {
@@ -610,9 +612,9 @@ static void link_task(void *arg)
                     memcpy(&wt, p, sizeof wt);
                     rx_push(s_wt_q, RX_WT, &wt);
                 } else if (type == PL_LID_PART) {
-                    xQueueSend(s_lid_parts, p, 0);
+                    rx_push(s_lid_parts, RX_LID_PART, p);
                 } else if (type == PL_LID_CMD) {
-                    xQueueSend(s_lid_cmds, p, 0);
+                    rx_push(s_lid_cmds, RX_LID_CMD, p);
                 } else if (type == PL_HELLO) {
                     seq_frame_t hf = {.type = PL_SEQ_HOLD, .p = {0xFF, 0, 0}};
                     rx_push(s_seq_q, RX_SEQ, &hf);

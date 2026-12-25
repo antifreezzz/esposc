@@ -87,6 +87,7 @@ void acid_dseq_set_row(acid_dseq_t *d, int row, const uint8_t cell[ACID_DSEQ_CEL
 void acid_dseq_set_edit(acid_dseq_t *d, int pat)
 {
     if (in(pat, 0, ACID_DSEQ_PATS - 1)) {
+        d->queue.next = 0;
         d->live_pat = 0;
         d->edit = (uint8_t)pat;
     }
@@ -118,6 +119,7 @@ static int row_from(const acid_dseq_t *d, int from)
 // Такт на позиции; позиция уже указывает на непустую ячейку или песня пуста.
 static void latch(acid_dseq_t *d)
 {
+    d->queue.next = 0;
     int r = d->live_pat ? -1 : row_from(d, d->row);
     if (r < 0) {
         d->cur_pat = d->edit;
@@ -134,6 +136,17 @@ static void latch(acid_dseq_t *d)
     }
     d->c = (uint8_t)c;
     d->cur_pat = d->cell[d->row][d->c];
+}
+
+static void step_start(acid_dseq_t *d);
+
+void acid_dseq_relatch(acid_dseq_t *d)
+{
+    latch(d);
+    d->step %= d->len[d->cur_pat];
+    memset(d->roll, 0, sizeof d->roll);
+    step_start(d);
+    d->tick %= d->step_ticks;
 }
 
 static void song_start(acid_dseq_t *d)

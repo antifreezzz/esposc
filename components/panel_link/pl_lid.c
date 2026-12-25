@@ -10,6 +10,22 @@ const char *const pl_lid_drum[] = {"CRASH", "RIDE", "BELL",  "TOM 1", "TOM 3",  
 const uint8_t pl_lid_midi[] = {49, 51, 53, 41, 45, 50, 39, 37, 46, 36, 38, 42, 56, 43, 47, 48};
 static const uint8_t magic[4] = {'L', 'I', 'D', 1};
 
+int pl_lid_feedback(const pl_lid_state_t *s, int recent, uint32_t button_ms)
+{
+    if (s->capture || !(recent || s->keys || s->keys_hi || s->buttons)) return LC_QUIET;
+    int enc = s->changed ? s->changed : s->error && s->input > LC_KEYS ? s->input - LC_KEYS : 0;
+    if (enc > 0 && enc <= LC_ENCS) {
+        // После снятия верхнего слоя сразу показываем цели оставшихся клавиш.
+        pl_lid_target_t now = s->turn[enc - 1];
+        if ((s->keys || s->keys_hi) && (now.page != s->readout.page || now.enc != s->readout.enc ||
+            (now.page == LC_STEP && s->focus[enc - 1].track != s->readout_track))) return LC_HINT;
+        if (recent) return LC_READOUT;
+        if (s->buttons) return LC_QUIET;
+    }
+    if (s->buttons && button_ms >= 180) return LC_PREVIEW;
+    return LC_HINT;
+}
+
 pl_lid_action_t pl_lid_menu(int k)
 {
     return (pl_lid_action_t){.kind = k < 6 ? LC_KEY_PAGE : LC_BANK, .id = k % 6};
@@ -95,6 +111,38 @@ static int action_ok(pl_lid_action_t a, int button)
 static int target_ok(pl_lid_target_t t)
 {
     return (!t.page && !t.enc) || pl_lid_target_ok(t);
+}
+
+const pl_lid_hold_t pl_lid_hold_default = {.turn = {
+    {{PL_PAGE_BUS, 1}, {PL_PAGE_BUS, 2}, {PL_PAGE_BUS, 3}},
+    {{PL_PAGE_BUS, 4}, {PL_PAGE_BUS, 5}, {PL_PAGE_BUS, 6}},
+    {{PL_PAGE_BUS, 7}, {PL_PAGE_BUS, 8}, {PL_PAGE_BUS, 9}},
+    {{PL_PAGE_BUS, 10}, {PL_PAGE_BUS, 11}, {PL_PAGE_BUS, 12}},
+    {{6, 2}, {6, 3}, {6, 4}}, {{7, 2}, {7, 3}, {7, 4}},
+    {{10, 2}, {10, 3}, {10, 4}}, {{11, 2}, {11, 3}, {11, 4}},
+    {{0, 11}, {0, 12}, {0, 2}},
+    {{8, 6}, {8, 7}, {8, 8}},
+    {{8, 15}, {PL_PAGE_REVERB, 6}, {PL_PAGE_REVERB, 7}},
+    {{0, 1}, {0, 9}, {0, 10}},
+}};
+
+int pl_lid_hold_valid(const pl_lid_hold_t *h)
+{
+    for (int k = 0; k < LC_KEYS; k++)
+        for (int i = 0; i < LC_ENCS; i++)
+            if (!target_ok(h->turn[k][i])) return 0;
+    return 1;
+}
+
+void pl_lid_hold_apply(pl_lid_config_t *dst, const pl_lid_config_t *base, const pl_lid_hold_t *h)
+{
+    *dst = *base;
+    // AUTO может сменить страницу даже во время удержания. Во всех слоях только цели ручек.
+    memset(dst->key, 0, sizeof dst->key);
+    for (int p = 0; p < LC_PAGES; p++)
+        for (int k = 0; k < LC_KEYS; k++)
+            memcpy(dst->key[p][k].turn, h->turn[k], sizeof h->turn[k]);
+    memset(dst->banks.hold, LC_NONE, sizeof dst->banks.hold);
 }
 
 int pl_lid_valid(const pl_lid_config_t *c)

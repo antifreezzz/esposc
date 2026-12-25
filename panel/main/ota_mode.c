@@ -1650,6 +1650,20 @@ void agent_mode_run(void)
             link_poll(s_link_model, ms);
         }
         if (ms - last_stats >= 10000u) {
+            const pl_model_t *m = s_link_model;
+            if (m && m->have && !s_link_paused && pl_model_linked(m, ms)) {
+                ESP_LOGI(TAG, "drive=%u/%u/%u/%u master=%u bpm=%u load=%u/%u%% core0=%u/%u%% guard=%u drops=%lu",
+                         m->raw[6][13], m->raw[7][13], m->raw[10][13], m->raw[11][13], m->raw[0][2], m->seq[0].bpm,
+                         m->load.c1_mean, m->load.c1_worst, m->load.c0_mean, m->load.c0_worst, m->load.guard,
+                         (unsigned long)m->load_drops);
+                ESP_LOGI(TAG, "seq run=%u/%u/%u/%u drums=%u route=%u/%u/%u/%u",
+                         m->seq[0].run, m->seq[1].run, m->seq[2].run, m->seq[3].run, m->dseq.run,
+                         m->route[0].mode, m->route[1].mode, m->route[2].mode, m->route[3].mode);
+                ESP_LOGI(TAG, "synth mode=%u demo=%u types=%u/%u/%u/%u bus=%u/%u/%u/%u grids=%u",
+                         m->mode, m->demo, m->raw[6][1], m->raw[7][1], m->raw[10][1], m->raw[11][1],
+                         m->raw[PL_PAGE_BUS][1], m->raw[PL_PAGE_BUS][4], m->raw[PL_PAGE_BUS][7],
+                         m->raw[PL_PAGE_BUS][10], m->raw[PL_PAGE_GRIDS][1]);
+            }
             last_stats = ms;
             int f = 0, mean = 0, worst = 0;
             display_stats(&f, &mean, &worst);

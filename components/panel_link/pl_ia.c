@@ -94,6 +94,13 @@ int pl_ia_find(int page, int enc, int *group, int *tab, int *drum)
     return 0;
 }
 
+int pl_ia_subpage(int page)
+{
+    if (page >= PL_USER_FIRST && page < PL_USER_FIRST + PL_USER_PAGES) return page - PL_USER_FIRST;
+    if (page >= PL_PAGE_MOD1 && page < PL_PAGE_MOD1 + PL_MOD_PAGES) return page - PL_PAGE_MOD1;
+    return 0;
+}
+
 int pl_ia_tab_bsp(int group, int tab, int sub)
 {
     const pl_tab_t *x = pl_ia_tab(group, tab);

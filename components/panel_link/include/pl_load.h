@@ -17,3 +17,6 @@ typedef struct {
 } pl_load_acc_t;
 
 void pl_load_pack(pl_load_t *o, const pl_load_acc_t *a, int guard);
+
+enum { PL_CPU_OK, PL_CPU_PEAK, PL_CPU_HIGH, PL_CPU_GUARD, PL_CPU_DROP };
+int pl_load_status(const pl_load_t *load);

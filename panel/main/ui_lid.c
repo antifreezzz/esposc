@@ -1,9 +1,10 @@
 // Карта физических органов управления. Все переходы и обмен вне блокировки LVGL.
 // При отрисовке обновляем только изменившиеся подписи и цвета.
 #include "ui_lid.h"
+#include "pl_view.h"
+#include "pl_seq_ui.h"
 #include "ui_priv.h"
 #include "link.h"
-#include "pl_view.h"
 #include "pl_drum.h"
 #include "nvs.h"
 #include "esp_attr.h"
@@ -28,10 +29,11 @@ enum {
     COPY_KEY,
     CONFIRM,
     LEARN,
+    HOLD_KEYS, HOLD_EDIT,
     PROFILES,
-    SELECT_VOICE
+    SELECT_VOICE, MAP_ONLY
 };
-enum { DEST_TURN, DEST_PUSH, DEST_KEY, DEST_PARAM, DEST_LEARN };
+enum { DEST_TURN, DEST_PUSH, DEST_KEY, DEST_PARAM, DEST_LEARN, DEST_HOLD };
 enum { REPLACE, RESET, LOAD_PROFILE, SAVE_PROFILE };
 enum { TOP = 46, ROW = 76, BOTTOM = 426, CELLS = 15 };
 static const char *const families[] = {"OFF",      "MUTE", "SOLO",    "SCENE", "PATTERN", "DRUM",   "NOTE",  "TARGET",
@@ -49,7 +51,8 @@ typedef struct {
     uint32_t color;
 } tile_t;
 static EXT_RAM_BSS_ATTR tile_t cells[CELLS + 6];
-static EXT_RAM_BSS_ATTR pl_lid_config_t cfg, undo, work;
+static EXT_RAM_BSS_ATTR pl_lid_config_t cfg, undo, work, hold_wire;
+static pl_lid_hold_t hold_map;
 static struct {
     pl_lid_state_t state;
     pl_lid_cmd_t context;
@@ -57,6 +60,9 @@ static struct {
     int seen, rev, part, pending, nav, mode, offset, confirm;
     int k, i, slot, kind, dest, group, prev, copy, has_undo, failed, armed, selected;
     int page, bank, lo, hi;
+    uint8_t manual, hits, cursor_seq;
+    int hold_mode;
+    pl_lid_target_t hold_edit[LC_ENCS];
     uint32_t button_since;
     pl_lid_key_t key;
     pl_lid_banks_t banks;
@@ -86,14 +92,38 @@ static int save(const char *key, const pl_lid_config_t *src)
     return ok;
 }
 
-static void send_cmd(int op, int value)
+const pl_lid_state_t *ul_state(void) { return &u.state; }
+
+int ul_fresh(uint32_t ms) { return u.seen && ms-u.last_rx<750; }
+
+int ul_hits(void) { return u.hits; }
+
+void ul_toggle_hits(void)
 {
+    nvs_handle_t h;
+    if (nvs_open("controls", NVS_READWRITE, &h) == ESP_OK) {
+        if (nvs_set_u8(h,"seq_hits",!u.hits) == ESP_OK && nvs_commit(h) == ESP_OK) u.hits = !u.hits;
+        nvs_close(h);
+    }
+}
+
+void ul_cmd(int op, int value)
+{
+    if (op == LC_AUTO) {
+        u.manual = !value;
+        nvs_handle_t h;
+        if (nvs_open("controls",NVS_READWRITE,&h) == ESP_OK) {
+            if (nvs_set_u8(h,"manual",u.manual) == ESP_OK) nvs_commit(h);
+            nvs_close(h);
+        }
+    }
     pl_lid_cmd_t c = {.op = op, .arg = value};
     link_raw(PL_LID_CMD, &c, sizeof c);
 }
 
 static void sync_start(void)
 {
+    if (u.hold_mode) pl_lid_hold_apply(&hold_wire, &cfg, &hold_map);
     u.rev = (u.pending ? u.rev : u.state.rev) % 255 + 1;
     u.part = 0;
     u.pending = 1;
@@ -110,7 +140,29 @@ static void show(int mode)
     u.mode = mode;
     u.offset = 0;
     u.failed = 0;
-    if (old != capture()) send_cmd(LC_CAPTURE, capture());
+    if (old != capture()) ul_cmd(LC_CAPTURE, capture());
+}
+
+static void edit_hold(int key)
+{
+    u.k = key;
+    memcpy(u.hold_edit, hold_map.turn[key], sizeof u.hold_edit);
+    show(HOLD_EDIT);
+}
+
+static void save_hold(void)
+{
+    pl_lid_hold_t next = hold_map;
+    memcpy(next.turn[u.k], u.hold_edit, sizeof u.hold_edit);
+    nvs_handle_t h;
+    u.failed = 1;
+    if (!pl_lid_hold_valid(&next) || nvs_open("controls", NVS_READWRITE, &h) != ESP_OK) return;
+    int ok = nvs_set_blob(h, "hold_v1", &next, sizeof next) == ESP_OK && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    if (!ok) return;
+    hold_map = next;
+    if (u.hold_mode) sync_start();
+    show(HOLD_KEYS);
 }
 
 static void commit(void)
@@ -147,8 +199,17 @@ static const char *group_name(int page)
     return name ? name : "-";
 }
 
-static void target_name(const pl_model_t *m, pl_lid_target_t t, char *buf, size_t n)
+static void target_label(const pl_model_t *m, pl_lid_target_t t, int track, char *buf, size_t n)
 {
+    if (t.page == LC_STEP && t.enc == LC_CURSOR) {
+        snprintf(buf,n,"STEP");
+        return;
+    }
+    if (t.page == LC_STEP && t.enc >= 1 && t.enc <= 3) {
+        const char *names[] = {"NOTE","ACC","HITS","VEL","ROLL","VAR"};
+        snprintf(buf,n,"%s",names[t.enc - 1 + (track == 4 ? 3 : 0)]);
+        return;
+    }
     if (!pl_lid_target_ok(t)) {
         snprintf(buf, n, "-");
         return;
@@ -174,6 +235,39 @@ static void target_name(const pl_model_t *m, pl_lid_target_t t, char *buf, size_
     const uint8_t *raw = pl_model_raw(m, pg);
     const char *label = raw ? pl_knob_label(pg, e, raw) : NULL;
     snprintf(buf, n, "%s%.16s", t.page == LC_FOLLOW ? "* " : "", label ? label : "N/A");
+}
+
+static void target_name(const pl_model_t *m, pl_lid_target_t t, char *buf, size_t n)
+{
+    target_label(m, t, LC_NONE, buf, n);
+}
+
+void ul_knob_text(const pl_model_t *m, int i, char *out, size_t size)
+{
+    pl_lid_target_t t = u.state.turn[i];
+    char name[24];
+    target_label(m, t, u.state.focus[i].track, name, sizeof name);
+    if (t.page == LC_STEP && t.enc >= 1 && t.enc <= 3) {
+        pl_lid_focus_t f = u.state.focus[i];
+        int track = f.track, step = f.step, dr = f.drum;
+        int value = 0;
+        if (track < 4 && m->seq[track].edit < PL_SEQ_PATS) {
+            int v = m->seq[track].pat[m->seq[track].edit][step];
+            value = t.enc == 1 ? ((v+1)&15) : t.enc == 2 ? !!(v & PL_SEQ_ACC) : pl_seq_hits(v);
+        } else if (track == 4 && step < PL_DSEQ_STEPS && dr < PL_DSEQ_DRUMS && m->dseq.edit < PL_DSEQ_PATS) {
+            int v = m->dseq.pat[m->dseq.edit][dr][step];
+            value = t.enc == 1 ? pl_dseq_step_lv(v) : t.enc == 2 ? pl_dseq_step_roll(v) : pl_dseq_step_sub(v);
+        }
+        snprintf(out,size,"E%d #%d %.5s %d",i+1,step+1,name,value);
+    } else if (t.page == LC_STEP && t.enc == LC_CURSOR) {
+        snprintf(out,size,"E%d STEP %d",i+1,u.state.focus[i].step+1);
+    } else if (!pl_lid_target_ok(t) || t.page >= LC_FOLLOW) {
+        snprintf(out,size,"E%d %.12s",i+1,name);
+    } else {
+        pl_cell_t cell;
+        pl_view_cell(m,t.page,t.enc,&cell);
+        snprintf(out,size,"E%d %.10s %d",i+1,name,cell.v);
+    }
 }
 
 static const char *track(int i)
@@ -267,11 +361,13 @@ static void learned(int id)
         u.banks.turn[u.bank][u.i] = u.learn;
 }
 
+void ul_map(void) { show(MAP_ONLY); }
+
 void ul_open(int edit)
 {
     u.page = u.state.page;
     u.bank = u.state.bank;
-    show(edit ? HOME : QUICK);
+    show(edit ? HOME : u.hold_mode ? MAP_ONLY : QUICK);
 }
 
 void ul_learn(int page, int enc)
@@ -296,7 +392,8 @@ int ul_nav(void)
 }
 const char *ul_page(void)
 {
-    return pl_lid_page[u.state.page];
+    if (u.pending) return "SYNC";
+    return u.hold_mode ? "HOLD" : pl_lid_page[u.state.page];
 }
 
 void ul_receive(pl_model_t *m, const uint8_t *payload, uint32_t ms)
@@ -307,6 +404,11 @@ void ul_receive(pl_model_t *m, const uint8_t *payload, uint32_t ms)
         st.next > LC_PARTS || st.changed > 3 || st.octave > 7 || st.nav >= PL_GROUPS)
         return;
     int first = !u.seen || ms - u.last_rx > 1500;
+    if (u.seen && pl_lid_revision(&st) != pl_lid_revision(&u.state) &&
+        (first || !pl_model_lid_edits(m, &u.state, &st))) {
+        link_raw(PL_HELLO, NULL, 0);
+        pl_model_hello_sent(m, ms);
+    }
     if (first || (!st.rev && !u.pending)) {
         u.state = st;
         u.pending = 0;
@@ -332,36 +434,53 @@ void ul_receive(pl_model_t *m, const uint8_t *payload, uint32_t ms)
     if (st.buttons != u.state.buttons) u.button_since = ms;
     if (st.serial != u.state.serial) {
         if (st.capture && st.input > 0 && st.input <= 15) {
-            if (u.mode == LEARN)
+            if (u.mode == HOLD_KEYS && st.input <= LC_KEYS)
+                edit_hold(st.input - 1);
+            else if (u.mode == LEARN)
                 learned(st.input - 1);
             else if (u.mode == HOME || u.mode == KEYS)
                 choose(st.input - 1);
-        } else if (!ul_active())
+        } else if (!ul_active()) {
             u.toast = ms + 950;
+            if (st.changed) m->toast_until_ms = 0;
+        }
     }
     u.state = st;
     u.seen = 1;
     u.last_rx = ms;
 }
 
-void ul_step(const pl_model_t *m, uint32_t ms, const pl_lid_target_t screen[3])
+void ul_step(const pl_model_t *m, uint32_t ms, pl_lid_cmd_t context)
 {
     if (!m->have || !u.seen || ms - u.last_rx > 1200) return;
     if (u.pending && (!u.last_send || ms - u.last_send >= 150)) {
         pl_lid_part_t part;
-        pl_lid_pack(&part, &cfg, u.rev, u.part);
+        pl_lid_pack(&part, u.hold_mode ? &hold_wire : &cfg, u.rev, u.part);
         link_raw(PL_LID_PART, &part, sizeof part);
         u.last_send = ms;
     }
     if (ms - u.lease >= 300 && (capture() || u.state.capture)) {
-        send_cmd(LC_CAPTURE, capture());
+        ul_cmd(LC_CAPTURE, capture());
         u.lease = ms;
     }
-    if (upf_morph() != u.context.arg || memcmp(u.context.screen, screen, sizeof u.context.screen) ||
-        ms - u.context_ms >= 900) {
-        u.context.arg = upf_morph();
-        u.context.op = LC_CONTEXT;
-        memcpy(u.context.screen, screen, sizeof u.context.screen);
+    if (context.op == LC_NONE) return;
+    int moved = u.cursor_seq != u.state.cursor_seq;
+    u.cursor_seq = u.state.cursor_seq;
+    // Новый номер при смене экрана или шаге с тача. Ответ от старого экрана игнорируем.
+    context.cursor_id = u.context.cursor_id;
+    if (context.step != u.context.step || context.track != u.context.track ||
+        memcmp(context.screen,u.context.screen,sizeof context.screen)) {
+        context.cursor_id++;
+    } else if (moved && context.cursor_id == u.state.cursor_id &&
+               context.screen[2].page == LC_STEP && context.screen[2].enc == LC_CURSOR) {
+        us_cursor(u.state.cursor_step);
+        context.step = u.state.cursor_step;
+    }
+    if (u.manual) context.follow = 2;
+    context.op = LC_CONTEXT;
+    context.arg = upf_morph();
+    if (memcmp(&context,&u.context,sizeof context) || ms - u.context_ms >= 900) {
+        u.context = context;
         link_raw(PL_LID_CMD, &u.context, sizeof u.context);
         u.context_ms = ms;
     }
@@ -417,6 +536,17 @@ void ul_build(lv_obj_t *screen)
     u.state.solo = LC_NONE;
     u.state.octave = 3;
     if (!load("active", &cfg)) pl_lid_init(&cfg);
+    hold_map = pl_lid_hold_default;
+    nvs_handle_t h;
+    if (nvs_open("controls",NVS_READONLY,&h) == ESP_OK) {
+        nvs_get_u8(h,"manual",&u.manual);
+        nvs_get_u8(h,"seq_hits",&u.hits);
+        pl_lid_hold_t saved;
+        size_t size = sizeof saved;
+        if (nvs_get_blob(h, "hold_v1", &saved, &size) == ESP_OK && size == sizeof saved &&
+            pl_lid_hold_valid(&saved)) hold_map = saved;
+        nvs_close(h);
+    }
     u.box = ui_box(screen, 0, 0, 480, 480, C_BG);
     lv_obj_add_event_cb(u.box, draw_tiles, LV_EVENT_DRAW_MAIN, NULL);
     u.hint = ui_box(screen, 6, 348, 468, 80, C_TOAST);
@@ -461,6 +591,10 @@ static int count(void)
 static void target_chosen(pl_lid_target_t t)
 {
     switch (u.dest) {
+    case DEST_HOLD:
+        u.hold_edit[u.slot] = t;
+        show(HOLD_EDIT);
+        return;
     case DEST_LEARN:
         u.learn = t;
         show(LEARN);
@@ -515,7 +649,13 @@ static void back(void)
         show(u.k >= 0 ? KEY : ENC);
         break;
     case PAGES:
-        show(u.dest == DEST_LEARN ? HOME : u.k >= 0 ? KEY : ENC);
+        show(u.dest == DEST_HOLD ? HOLD_EDIT : u.dest == DEST_LEARN ? HOME : u.k >= 0 ? KEY : ENC);
+        break;
+    case HOLD_EDIT:
+        show(HOLD_KEYS);
+        break;
+    case HOLD_KEYS:
+        show(MAP_ONLY);
         break;
     case SELECT_VOICE:
         show(QUICK);
@@ -582,8 +722,29 @@ void ul_tap(int x, int y, int x1, int y1)
 {
     int i = at(x, y);
     if (i < 0 || i != at(x1, y1)) return;
+    if (u.mode == MAP_ONLY) {
+        if (i == 18) {
+            if (!u.pending && !u.state.keys && !u.state.keys_hi && !u.state.buttons) {
+                u.hold_mode = !u.hold_mode;
+                u.toast = 0;
+                sync_start();
+            }
+        } else if (i == 19) {
+            show(HOLD_KEYS);
+        } else if (i == 20 && !u.hold_mode) {
+            u.page = u.state.page;
+            u.bank = u.state.bank;
+            show(QUICK);
+        } else if (u.hold_mode && i < LC_KEYS) {
+            edit_hold(i);
+        } else {
+            show(CLOSED);
+        }
+        return;
+    }
     if (i == 15) {
-        back();
+        if (u.mode == QUICK) show(MAP_ONLY);
+        else back();
         return;
     }
     if (u.mode == QUICK && i == 19) {
@@ -591,11 +752,11 @@ void ul_tap(int x, int y, int x1, int y1)
         return;
     }
     if (u.mode == QUICK && i == 18) {
-        show(KEYS);
+        ul_cmd(LC_PIN,1);
         return;
     }
     if (u.mode == QUICK && i == 20) {
-        start_target(DEST_LEARN);
+        ul_cmd(LC_PIN,2);
         return;
     }
     if (i == 17) {
@@ -603,6 +764,10 @@ void ul_tap(int x, int y, int x1, int y1)
         return;
     }
     if (i == 16) return;
+    if (u.mode == HOLD_EDIT && i == 20) {
+        save_hold();
+        return;
+    }
     if (i == 18 && u.offset) {
         u.offset -= CELLS;
         return;
@@ -627,20 +792,33 @@ void ul_tap(int x, int y, int x1, int y1)
     if (i >= CELLS || i + u.offset >= count()) return;
     int j = i + u.offset;
     switch (u.mode) {
+    case HOLD_KEYS:
+        if (i < LC_KEYS) edit_hold(i);
+        break;
+    case HOLD_EDIT:
+        if (i < LC_ENCS) {
+            u.slot = i;
+            start_target(DEST_HOLD);
+        } else if (i == 3) {
+            memcpy(u.hold_edit, pl_lid_hold_default.turn[u.k], sizeof u.hold_edit);
+        } else if (i == 4) {
+            memset(u.hold_edit, 0, sizeof u.hold_edit);
+        }
+        break;
     case QUICK:
         if (i < 8) {
-            send_cmd(LC_SELECT, i);
+            ul_cmd(LC_SELECT, i);
             show(CLOSED);
         } else if (i == 8)
             show(SELECT_VOICE);
         else {
-            send_cmd(LC_SELECT_BANK, i - 9);
+            ul_cmd(LC_SELECT_BANK, i - 9);
             show(CLOSED);
         }
         break;
     case SELECT_VOICE:
         if (i < 5) {
-            send_cmd(LC_SELECT_TARGET, i);
+            ul_cmd(LC_SELECT_TARGET, i);
             show(CLOSED);
         }
         break;
@@ -674,7 +852,7 @@ void ul_tap(int x, int y, int x1, int y1)
         else if (i == 13)
             u.bank = (u.bank + 1) % LC_BANKS;
         else if (i == 14)
-            send_cmd(LC_CANCEL, 0);
+            ul_cmd(LC_CANCEL, 0);
         break;
     case KEYS:
         if (i < 12) choose(i);
@@ -805,7 +983,7 @@ static void draw_key(const pl_model_t *m, int i, const pl_lid_key_t *k)
 static void draw_target(const pl_model_t *m, int i, const char *label, pl_lid_target_t t)
 {
     char name[32];
-    target_name(m, t, name, sizeof name);
+    target_label(m, t, i >= 12 && i < 15 ? u.state.focus[i-12].track : LC_NONE, name, sizeof name);
     tile(i, label, name, t.enc ? C_BSP : C_DIM);
 }
 
@@ -842,21 +1020,52 @@ static void draw_range(const pl_model_t *m)
     tile(14, "DONE", NULL, C_OK);
 }
 
+static const char *hold_name(int key)
+{
+    static const char *const names[LC_KEYS] = {
+        "V1 MIX", "V2 MIX", "V3 MIX", "V4 MIX", "V1 SOUND", "V2 SOUND",
+        "V3 SOUND", "V4 SOUND", "FILTER", "DELAY", "REVERB", "MASTER"
+    };
+    return memcmp(hold_map.turn[key], pl_lid_hold_default.turn[key], sizeof hold_map.turn[key])
+        ? "CUSTOM" : names[key];
+}
+
+static void draw_hold_key(int key, int pressed)
+{
+    char id[16];
+    snprintf(id, sizeof id, "K%02d", key + 1);
+    tile(key, hold_name(key), id, pressed ? C_ACCENT : C_TEXT);
+}
+
 static void draw_page(const pl_model_t *m)
 {
     char b[40], d[32];
     const char *pg = pl_lid_page[u.page], *bank = pl_lid_bank[u.bank];
     switch (u.mode) {
+    case HOLD_KEYS:
+        heading("HOLD / PICK KEY");
+        for (int k = 0; k < LC_KEYS; k++) draw_hold_key(k, 0);
+        break;
+    case HOLD_EDIT:
+        snprintf(u.title, sizeof u.title, "HOLD / K%02d", u.k + 1);
+        for (int e = 0; e < LC_ENCS; e++) {
+            pl_lid_target_t t = u.hold_edit[e];
+            snprintf(b, sizeof b, "E%d  %.12s", e + 1, t.enc ? group_name(t.page) : "PASS");
+            draw_target(m, e, b, t);
+        }
+        item(3, "DEFAULT");
+        item(4, "CLEAR");
+        break;
     case QUICK:
         heading("KEYS / ENCODERS");
-        item(18, "KEYS");
+        tile(18,"PIN KEYS",NULL,u.state.pins & 1 ? C_OK : C_TEXT);
         tile(19, "CONTROLS", NULL, C_ACCENT);
-        item(20, "LEARN");
+        tile(20,"PIN KNOBS",NULL,u.state.pins & 2 ? C_OK : C_TEXT);
         for (int i = 0; i < 8; i++)
             tile(i, pl_lid_page[i], "KEYS", u.state.page == i ? C_ACCENT : C_TEXT);
         tile(8, u.state.target == 4 ? "DRUMS" : track(u.state.voice), "TARGET", C_MOD);
         for (int i = 0; i < 6; i++)
-            tile(i + 9, pl_lid_bank[i], "KNOBS", u.state.bank == i ? C_BSP : C_TEXT);
+            tile(i + 9, pl_lid_bank[i], "KNOBS", !u.state.automatic && u.state.bank == i ? C_BSP : C_TEXT);
         break;
     case SELECT_VOICE:
         heading("TARGET");
@@ -995,30 +1204,56 @@ static void draw_page(const pl_model_t *m)
     }
 }
 
+static int feedback(uint32_t ms)
+{
+    if (ul_active() || !u.seen || ms - u.last_rx >= 1200) return LC_QUIET;
+    return pl_lid_feedback(&u.state, u.toast && (int32_t)(u.toast - ms) > 0, ms - u.button_since);
+}
+
 int ul_preview(uint32_t ms)
 {
-    return !ul_active() && u.seen && ms - u.last_rx < 1200 && !u.state.capture && u.state.buttons &&
-           ms - u.button_since >= 180 && !u.state.changed;
+    return feedback(ms) == LC_PREVIEW;
+}
+
+int ul_readout(const pl_model_t *m, uint32_t ms, char *name, size_t n, char *value, size_t v)
+{
+    if (feedback(ms) != LC_READOUT) {
+        int bits = u.state.keys | (u.state.keys_hi << 8);
+        if (!u.hold_mode || !bits || feedback(ms) != LC_HINT) return 0;
+        int k = __builtin_ctz((unsigned)bits);
+        if (bits & (bits - 1)) snprintf(name, n, "HOLD  /  MULTI");
+        else snprintf(name, n, "K%02d  %s", k + 1, hold_name(k));
+        char labels[3][24];
+        for (int i = 0; i < 3; i++) target_label(m, u.state.turn[i], u.state.focus[i].track, labels[i], sizeof labels[i]);
+        snprintf(value, v, "%.4s  %.4s  %.4s", labels[0], labels[1], labels[2]);
+        return 1;
+    }
+    const pl_lid_state_t *s = &u.state;
+    int enc = s->changed ? s->changed : s->input - LC_KEYS;
+    char label[24];
+    target_label(m, s->readout, s->readout_track, label, sizeof label);
+    snprintf(name, n, "E%d  %s", enc, label);
+    if (s->error && s->error <= LC_LOCK_FULL)
+        snprintf(value, v, "%s", errors[s->error]);
+    else
+        snprintf(value, v, "%u", s->readout.page == LC_STEP && s->readout.enc == LC_CURSOR && !s->value ? 256u : (unsigned)s->value);
+    return 1;
 }
 
 void ul_draw(const pl_model_t *m, uint32_t ms)
 {
     const pl_lid_state_t *s = &u.state;
-    int online = u.seen && ms - u.last_rx < 1200;
-    int hold = s->keys || s->keys_hi || s->buttons;
-    int hint = !ul_active() && online && !s->capture && (hold || (int32_t)(u.toast - ms) > 0);
-    int preview = ul_preview(ms);
-    ui_show(u.hint, hint && !preview);
+    int mode = feedback(ms);
+    int hint = mode == LC_HINT && !u.hold_mode, preview = mode == LC_PREVIEW;
+    ui_show(u.hint, hint);
     ui_show(u.box, ul_active() || preview);
     if (hint) {
         char b[192], name[3][24], text[32];
         for (int i = 0; i < 3; i++)
-            target_name(m, s->turn[i], name[i], sizeof name[i]);
+            target_label(m, s->turn[i], s->focus[i].track, name[i], sizeof name[i]);
         snprintf(text, sizeof text, "V%d", s->voice + 1);
         if (s->error && s->error <= LC_LOCK_FULL)
             snprintf(text, sizeof text, "%s", errors[s->error]);
-        else if (s->changed)
-            snprintf(text, sizeof text, "E%d = %d", s->changed, s->value);
         else if (s->input > 0 && s->input <= 12) {
             pl_lid_action_t a =
                 s->layer == LC_MENU ? pl_lid_menu(s->input - 1) : cfg.key[s->layer][s->input - 1].action;
@@ -1036,9 +1271,13 @@ void ul_draw(const pl_model_t *m, uint32_t ms)
     }
     if (!ul_active() && !preview) return;
     u.visible = 0;
-    if (preview) {
+    if (preview || u.mode == MAP_ONLY) {
         int bits = s->keys | (s->keys_hi << 8);
         for (int i = 0; i < 12; i++) {
+            if (u.hold_mode) {
+                draw_hold_key(i, (bits >> i) & 1);
+                continue;
+            }
             pl_lid_action_t a = s->layer == LC_MENU ? pl_lid_menu(i) : cfg.key[s->layer][i].action;
             char name[32], id[16];
             snprintf(id, sizeof id, "K%02d", i + 1);
@@ -1046,20 +1285,37 @@ void ul_draw(const pl_model_t *m, uint32_t ms)
             int off = a.kind == LC_MUTE && ((s->muted | (s->muted_hi << 8)) & (1u << a.id));
             tile(i, name, id, (bits >> i) & 1 ? C_ACCENT : off ? C_BAD : C_TEXT);
         }
-        for (int i = 0; i < 3; i++)
-            draw_target(m, i + 12, i == 0 ? "E1" : i == 1 ? "E2" : "E3", s->turn[i]);
-        tile(16, s->layer == LC_MENU ? "KEYS / KNOBS" : pl_lid_page[s->layer], NULL, C_ACCENT);
+        for (int i = 0; i < LC_ENCS; i++) {
+            if (u.hold_mode) {
+                char text[40];
+                ul_knob_text(m, i, text, sizeof text);
+                tile(i + 12, text, NULL, C_BSP);
+            } else {
+                draw_target(m, i + 12, i == 0 ? "E1" : i == 1 ? "E2" : "E3", s->turn[i]);
+            }
+        }
+        if (u.mode == MAP_ONLY) {
+            item(17, "CLOSE");
+            const char *toggle = u.pending ? "SYNC" : bits || s->buttons ? "RELEASE" :
+                                 u.hold_mode ? "HOLD ON" : "HOLD OFF";
+            tile(18, toggle, NULL, u.pending ? C_WARN : u.hold_mode ? C_OK : C_TEXT);
+            item(19, "EDIT HOLD");
+            item(20, u.hold_mode ? "CLOSE" : "LAYOUTS");
+        }
+        tile(16, u.pending ? "SYNC" : u.hold_mode ? "HOLD / E1 E2 E3" :
+                 s->layer == LC_MENU ? "KEYS / KNOBS" : pl_lid_page[s->layer], NULL, C_ACCENT);
     } else {
 
         draw_page(m);
-        item(15, "BACK");
+        item(15, u.mode == QUICK ? "MAP" : "BACK");
         tile(16, u.failed ? "SAVE / LOAD ERROR" : u.title, NULL, u.failed ? C_BAD : C_TEXT);
         item(17, "CLOSE");
-        if (u.mode == KEY || u.mode == ENC) tile(20, "SAVE", NULL, C_OK);
+        if (u.mode == KEY || u.mode == ENC || u.mode == HOLD_EDIT) tile(20, "SAVE", NULL, C_OK);
         if (u.offset) item(18, "PREV");
         if (u.offset + CELLS < count()) item(20, "NEXT");
         if (u.mode == PAGES && u.dest != DEST_LEARN && u.dest != DEST_PARAM) item(19, "OFF");
-        if (u.mode == HOME || u.mode == LEARN || u.mode == KEYS) {
+        if (u.mode == HOME || u.mode == LEARN || u.mode == KEYS || u.mode == HOLD_KEYS) {
+            int online = u.seen && ms - u.last_rx < 1200;
             const char *status = !online       ? "NO SYNTH"
                                  : u.pending   ? "SYNC"
                                  : !s->online  ? "NO LID"

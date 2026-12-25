@@ -519,6 +519,8 @@ TEST(test_dseq_rect_at_drag)
     // ROLL листает дробь и не стирает уже выбранный вариант (sub) шага.
     steps[1] = pl_dseq_make_step(PL_DSEQ_HIT, PL_DSEQ_HAT_SUB_OPEN, 0);
     pl_dseq_drag_begin(&dr, PL_DSEQ_BRUSH_ROLL, 0);
+    CHECK(!pl_dseq_drag(&dr, steps, 7*PL_DSEQ_BAR_W+10, PL_DSEQ_TIER1_Y+45, 0));
+    CHECK(dr.last_step==15);
     CHECK(pl_dseq_drag(&dr, steps, PL_DSEQ_BAR_W + 10, PL_DSEQ_TIER0_Y + 45, 1) == 1);
     CHECK(steps[1] == pl_dseq_make_step(PL_DSEQ_HIT, PL_DSEQ_HAT_SUB_OPEN, 1));
     CHECK(pl_dseq_drag(&dr, steps, PL_DSEQ_BAR_W + 10, PL_DSEQ_TIER0_Y + 45, 1) == 0); // один оборот на шаг

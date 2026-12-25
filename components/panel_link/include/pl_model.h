@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include "pl_load.h"
+#include "pl_lid.h"
 #include "pl_proto.h"
 
 // Что показывает панель: копия того, что прислал синт (правда - у синта).
@@ -38,6 +39,7 @@ typedef struct {
     uint8_t scene_data_have; // бит сцены 0..7: кадр PL_SCENE_DATA пришёл
     pl_load_t load; // загрузка ядер синта, последний кадр
     uint32_t load_ms;
+    uint32_t load_drops; // сумма пропусков из полученных кадров с запуска панели
     int have_load;
     int grids_step; // шаг паттерна Grids 0..31, -1 - нет данных или стоит
     pl_seq_dump_t seq[PL_SEQ_SYNTHS]; // секвенсеры синтов: копия с синта и свои правки
@@ -72,6 +74,8 @@ typedef struct {
 } pl_model_t;
 
 void pl_model_init(pl_model_t *m);
+// 0, если для восстановления пропущенных правок нужен полный снимок.
+int pl_model_lid_edits(pl_model_t *m, const pl_lid_state_t *prev, const pl_lid_state_t *st);
 // Кадр от синта; кадр не той длины пропускается целиком.
 void pl_model_apply(pl_model_t *m, uint8_t type, const uint8_t *payload, size_t len, uint32_t ms);
 int pl_model_need_hello(const pl_model_t *m, uint32_t ms);

@@ -84,6 +84,9 @@ int synth_ota_check_and_run(void)
     uint32_t total_size = 0;
     uint32_t img_crc = 0;
     int64_t last_rx_us = esp_timer_get_time();
+    // После перезапуска панели обычные PL_HELLO идут и при прерванной прошивке.
+    // Они не должны удерживать синт в загрузчике. Для ресинхронизации нужен отдельный таймер.
+    int64_t last_ota_us = last_rx_us;
     int64_t done_at_us = 0;
 
     uint8_t buf[256];
@@ -120,6 +123,7 @@ int synth_ota_check_and_run(void)
                 break;
             }
             while (got) {
+                last_ota_us = now_us;
                 if (cmd == PL_UOTA_PING) {
                     if (next_part) {
                         send_reply(tx_buf, PL_UOTA_ACK, limit);
@@ -235,7 +239,7 @@ int synth_ota_check_and_run(void)
             uart_wait_tx_done(PORT, pdMS_TO_TICKS(200));
             esp_restart();
         }
-        if (!done && esp_timer_get_time() - last_rx_us > OTA_IDLE_TIMEOUT_US) {
+        if (!done && esp_timer_get_time() - last_ota_us > OTA_IDLE_TIMEOUT_US) {
             ESP_LOGW(TAG, "UART OTA idle timeout, rebooting to synth");
             if (active) {
                 esp_ota_abort(handle);

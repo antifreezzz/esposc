@@ -131,7 +131,12 @@ TEST(test_tab_bsp_number)
     CHECK(pl_ia_tab_bsp(PL_GRP_DRUMS, tab_named(PL_GRP_DRUMS, "MIX"), 0) == -1);
     CHECK(pl_ia_tab_bsp(PL_GRP_V1, tab_named(PL_GRP_V1, "SEQ"), 0) == -1);
     int u = tab_named(PL_GRP_FX, "MACRO");
-    CHECK(pl_ia_tab_bsp(PL_GRP_FX, u, 0) == 10);
+    for (int i = 0; i < PL_USER_PAGES; i++) {
+        int g, t, page = PL_USER_FIRST + i;
+        CHECK(pl_ia_find(page, -1, &g, &t, NULL) && g == PL_GRP_FX && t == u);
+        CHECK(pl_ia_tab_bsp(g, t, pl_ia_subpage(page)) == 10 + i);
+    }
+    for (int i = 0; i < PL_MOD_PAGES; i++) CHECK(pl_ia_subpage(PL_PAGE_MOD1 + i) == i);
     CHECK(pl_ia_tab_bsp(PL_GRP_FX, tab_named(PL_GRP_FX, "PETRI"), 0) == 18);
 }
 

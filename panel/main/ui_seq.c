@@ -9,6 +9,7 @@
 #include "pl_pick.h"
 #include "pl_seq_ui.h"
 #include "ui_priv.h"
+#include "ui_lid.h"
 
 #define C_CELL 0x26221c
 #define C_REST 0x5f574a
@@ -36,7 +37,18 @@ static struct {
     int drawn_page, drawn_follow, drawn_held_step;
     int lock_step, lock_enc, lock_full;
     int held_step; // шаг, удерживаемый кистью LOCK (-1 если нет)
+    int focus, drawn_focus;
 } g;
+
+void us_cursor(int step)
+{
+    g.follow = 0;
+    g.page = step / 16;
+    g.focus = step % 16;
+}
+
+int us_step_index(void) { return g.page * 16 + g.focus; }
+
 
 static int cur_pages(const pl_seq_dump_t *d)
 {
@@ -280,12 +292,12 @@ static void tier_draw(lv_event_t *e)
                 f.color = lv_color_hex(has_lock ? C_ACCENT : C_REST);
                 lv_draw_fill(layer, &f, &dot);
             }
-            if (active && global_step == g.held_step) {
+            if (active && (global_step == g.held_step || s == g.focus)) {
                 lv_draw_border_dsc_t hb;
                 lv_draw_border_dsc_init(&hb);
                 hb.radius = 6;
                 hb.width = 2;
-                hb.color = lv_color_hex(C_ACCENT);
+                hb.color = lv_color_hex(global_step == g.held_step ? C_ACCENT : C_BSP);
                 lv_draw_border(layer, &hb, &col);
             }
             continue;
@@ -339,12 +351,12 @@ static void tier_draw(lv_event_t *e)
             f.color = lv_color_hex(C_ACCENT);
             lv_draw_fill(layer, &f, &lk);
         }
-        if (global_step == g.held_step) {
+        if (global_step == g.held_step || s == g.focus) {
             lv_draw_border_dsc_t hb;
             lv_draw_border_dsc_init(&hb);
             hb.radius = 6;
             hb.width = 2;
-            hb.color = lv_color_hex(C_ACCENT);
+            hb.color = lv_color_hex(global_step == g.held_step ? C_ACCENT : C_BSP);
             lv_draw_border(layer, &hb, &col);
         }
     }
@@ -611,7 +623,7 @@ void us_draw(const pl_model_t *m)
             if (!g.drawn_tier_ok || g.drawn_page != g.page ||
                 memcmp(g.drawn_pat[t], pat + t * 8, 8) != 0 ||
                 (lks && memcmp(g.drawn_lock[t], lks + t * 8, 8) != 0) ||
-                g.drawn_held_step != g.held_step) {
+                g.drawn_held_step != g.held_step || g.drawn_focus != g.focus) {
                 memcpy(g.drawn_pat[t], pat + t * 8, 8);
                 if (lks) {
                     memcpy(g.drawn_lock[t], lks + t * 8, 8);
@@ -623,6 +635,7 @@ void us_draw(const pl_model_t *m)
         }
         g.drawn_page = g.page;
         g.drawn_held_step = g.held_step;
+        g.drawn_focus = g.focus;
         g.drawn_tier_ok = 1;
     } else if (!d) {
         g.drawn_tier_ok = 0;
@@ -930,6 +943,8 @@ void us_input(pl_model_t *m, int down, int x, int y, int x0, int y0, uint32_t ms
         return;
     }
     if (g.id == PL_ST_BAR) {
+        int selected, row;
+        if (pl_seq_at(g.view,x,y,&selected,&row) == PL_ST_BAR) g.focus = selected;
         if (g.brush == PL_SEQ_BRUSH_LOCK) {
             int step_arg, step_row;
             if (pl_seq_at(g.view, x, y, &step_arg, &step_row) == PL_ST_BAR) {
@@ -948,7 +963,7 @@ void us_input(pl_model_t *m, int down, int x, int y, int x0, int y0, uint32_t ms
                 send_step(m, g.page * 16 + s);
             }
         }
-    } else if (g.id == PL_ST_BPM) {
+    } else if (g.id == PL_ST_BPM && !ul_state()->ext) {
         int bpm = pl_seq_bpm_drag(g.bpm0, x0, x); // вдоль кнопки: вверх пальцу некуда
         g.bpm_drag = 1;
         if (bpm != d->bpm && pl_model_seq_bpm(m, bpm)) {

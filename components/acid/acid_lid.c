@@ -50,22 +50,41 @@ static void refresh(acid_lid_t *l)
     if (l->button && !l->turned && l->cfg.banks.hold[l->button - 1] != LC_NONE)
         s->layer = l->cfg.banks.hold[l->button - 1];
     s->buttons = l->button ? 1u << (l->button - 1) : 0;
+    l->focus_pinned = 0;
     unsigned keys = 0;
-    for (int i = 0; i < 3; i++)
-        s->turn[i] = resolve(l, l->cfg.banks.turn[s->bank][i]);
-    for (int j = 0; j < l->count; j++) {
-        int k = l->order[j];
-        keys |= 1u << k;
-        const pl_lid_key_t *b = &l->press[k].key;
-        for (int i = 0; i < 3; i++)
-            if (b->turn[i].enc) s->turn[i] = b->turn[i];
+    for (int j = 0; j < l->count; j++) keys |= 1u << l->order[j];
+    for (int i = 0; i < LC_ENCS; i++) {
+        const pl_lid_cmd_t *ctx = &l->context;
+        pl_lid_target_t t = s->automatic ? l->screen[i] : resolve(l, l->cfg.banks.turn[s->bank][i]);
+        if (s->pins & 2) {
+            ctx = &l->pinned_context;
+            t = l->pinned[i];
+        }
+        // SCREEN под клавишей следует за открытым экраном. E PIN относится только к базовой цели.
+        for (int j = l->count - 1; j >= 0; j--) {
+            pl_lid_target_t key = l->press[l->order[j]].key.turn[i];
+            if (!key.enc) continue;
+            t = key.page == LC_SCREEN ? resolve(l, key) : key;
+            ctx = &l->context;
+            break;
+        }
+        if (l->button == i + 1 && l->turned) {
+            t = resolve(l, l->cfg.banks.push[i]);
+            ctx = &l->context;
+        }
+        if (ctx == &l->pinned_context) l->focus_pinned |= 1u << i;
+        s->focus[i] = (pl_lid_focus_t){ctx->track, ctx->drum, ctx->step};
+        if (t.page == LC_STEP && ctx->track < 4 && l->link->hold_step >= 0 &&
+            ctx->track == l->link->hold_synth)
+            t = (pl_lid_target_t){voice_page(ctx->track), t.enc == LC_CURSOR ? 4 : t.enc + 1};
+        s->turn[i] = t;
     }
-    if (l->button && l->turned) s->turn[l->button - 1] = resolve(l, l->cfg.banks.push[l->button - 1]);
     s->keys = keys;
     s->keys_hi = keys >> 8;
     s->muted = l->mute;
     s->muted_hi = l->mute >> 8;
-    l->s->lid_mute = s->solo == LC_NONE ? l->mute : (0xfff ^ (1u << s->solo));
+    l->s->lid_mute = s->solo == 12 ? 15 : s->solo != LC_NONE ? (0xfff ^ (1u << s->solo)) :
+                     l->mute | (s->drum_mute ? 0xff0 : 0);
     l->dirty = 1;
 }
 
@@ -276,6 +295,98 @@ static void control(acid_lid_t *l, int id, uint32_t ms)
     }
 }
 
+// Выбор паттерна меняет edit сразу. Сохраняем исходную пару до latch,
+// чтобы повторное нажатие отменяло всю очередь, включая заменённые запросы.
+static void launch(acid_lid_t *l, int i, int id)
+{
+    if (i >= 5 || id > 9) return;
+    acid_seq_track_t *t = i < 4 ? &l->seq->t[i] : NULL;
+    acid_dseq_t *d = l->drums;
+    acid_launch_t *q = t ? &t->queue : &d->queue;
+    uint8_t *edit = t ? &t->edit : &d->edit;
+    uint8_t *live = t ? &t->live_pat : &d->live_pat;
+    if (id == 9 || q->next == id + 1) {
+        if (!q->next) return;
+        *edit = q->edit;
+        *live = q->live;
+        q->next = 0;
+    } else {
+        if (!q->next) {
+            q->edit = *edit;
+            q->live = *live;
+        }
+        if (id < 8) *edit = id;
+        *live = id == 8 ? 0 : id + 1;
+        q->next = (t ? t->run : d->run) ? id + 1 : 0;
+    }
+    if (t) l->seq_save = 1;
+    else l->dseq_save = 1;
+    l->state.pat[i] = *edit;
+    l->state.pat_seq++;
+}
+
+static void snapshot(acid_lid_t *l)
+{
+    if (l->temporary || l->scene->returning || l->state.snap == 2) {
+        l->state.error = LC_UNAVAILABLE;
+        l->state.serial++;
+        return;
+    }
+    acid_scene_snap(l->scene, l->s, l->link->custom);
+    l->point.scene = l->scene->cur;
+    l->point.mute = l->mute;
+    l->point.drum_mute = l->state.drum_mute;
+    l->point.solo = l->state.solo;
+    for (int i = 0; i < 5; i++) {
+        acid_seq_track_t *t = i < 4 ? &l->seq->t[i] : NULL;
+        acid_dseq_t *d = l->drums;
+        acid_launch_t q = t ? t->queue : d->queue;
+        l->point.edit[i] = q.next ? q.edit : t ? t->edit : d->edit;
+        l->point.live[i] = q.next ? q.live : t ? t->live_pat : d->live_pat;
+    }
+    l->state.snap = 1;
+}
+
+static void restore_point(acid_lid_t *l)
+{
+    // Удерживаемые модификаторы не меняют звук сами по себе. Оставляем их порядок и цели.
+    unsigned held = 0;
+    for (int k = 0; k < LC_KEYS; k++)
+        if (l->press[k].down && l->press[k].key.action.kind == LC_OFF) held |= 1u << k;
+    acid_lid_sync(l, held, 0);
+    l->state.snap = 1;
+    l->mute = l->point.mute;
+    l->state.drum_mute = l->point.drum_mute;
+    l->state.solo = l->point.solo;
+    l->scene->cur = l->point.scene;
+    acid_scene_return(l->scene);
+    for (int i = 0; i < 4; i++) {
+        acid_seq_track_t *t = &l->seq->t[i];
+        t->edit = l->point.edit[i];
+        t->live_pat = l->point.live[i];
+        acid_seq_relatch(t);
+    }
+    l->drums->edit = l->point.edit[4];
+    l->drums->live_pat = l->point.live[4];
+    acid_dseq_relatch(l->drums);
+    l->seq_save = l->dseq_save = 1;
+    l->state.pat_seq++;
+    refresh(l);
+}
+
+static void follow(acid_lid_t *l, int parts)
+{
+    const pl_lid_cmd_t *c = &l->context;
+    pl_lid_state_t *s = &l->state;
+    if (c->follow != 1 || s->manual) return;
+    if ((parts & 1) && !(s->pins & 1)) {
+        if (c->layout < LC_PAGES) page(l, c->layout);
+        if (c->track < 5) s->target = c->track;
+        if (c->track < 4) s->voice = c->track;
+    }
+    if ((parts & 2) && !(s->pins & 2)) s->automatic = 1;
+}
+
 static void fire(acid_lid_t *l, acid_lid_press_t *p, pl_lid_action_t a, uint32_t ms)
 {
     pl_lid_state_t *s = &l->state;
@@ -292,17 +403,7 @@ static void fire(acid_lid_t *l, acid_lid_press_t *p, pl_lid_action_t a, uint32_t
         if (!acid_scene_recall(l->scene, id, s->morph)) s->error = LC_EMPTY;
         break;
     case LC_PAT:
-        if (s->target == 4) {
-            acid_dseq_set_edit(l->drums, id);
-            l->drums->live_pat = id + 1;
-            l->dseq_save = 1;
-        } else {
-            acid_seq_set_edit(l->seq, s->target, id);
-            l->seq->t[s->target].live_pat = id + 1;
-            l->seq_save = 1;
-        }
-        s->pat[s->target] = id;
-        s->pat_seq++;
+        launch(l, s->target, id);
         break;
     case LC_TARGET:
         s->target = id;
@@ -327,6 +428,8 @@ static void fire(acid_lid_t *l, acid_lid_press_t *p, pl_lid_action_t a, uint32_t
         page(l, id);
         break;
     case LC_BANK:
+        s->automatic = 0;
+        s->pins &= ~2;
         s->bank = id;
         break;
     case LC_CTL:
@@ -385,7 +488,7 @@ static void key_down(acid_lid_t *l, int k, uint32_t ms)
     for (int i = 0; i < 3; i++) {
         pl_lid_target_t *t = &p->key.turn[i];
         if (t->enc) {
-            *t = resolve(l, *t);
+            if (t->page != LC_SCREEN) *t = resolve(l, *t);
             if (kind != LC_NOTE && kind != LC_DRUM && kind != LC_HOLD) p->pending = 1;
         }
     }
@@ -397,25 +500,85 @@ static void key_down(acid_lid_t *l, int k, uint32_t ms)
     if (!p->pending) fire(l, p, p->key.action, ms);
 }
 
+// Выбранный шаг задаёт панель. При PIN фиксируем также дорожку и барабан.
+static int edit_step(acid_lid_t *l, int i_enc, int enc, int delta)
+{
+    pl_lid_state_t *s = &l->state;
+    const pl_lid_focus_t *c = &s->focus[i_enc];
+    int i = c->track, step = c->step, drum = c->drum, pat, val, v;
+    if (i < 4) {
+        acid_seq_track_t *t = &l->seq->t[i];
+        pat = t->edit;
+        v = t->pat[pat][step];
+        if (enc == 1) {
+            val = clamp(((v & 15) == 15 ? 0 : (v & 15) + 1) + delta, 0, 15);
+            v = (v & ~15) | (val ? val - 1 : ACID_SEQ_REST);
+        } else if (enc == 2) {
+            val = delta > 0;
+            v = (v & ~ACID_SEQ_ACC) | (val ? ACID_SEQ_ACC : 0);
+        } else {
+            val = clamp(acid_seq_hits(v) + delta, 1, 3);
+            v = (v & ~(ACID_SEQ_SLIDE | ACID_SEQ_RTG)) | (val >= 2 ? ACID_SEQ_RTG : 0) |
+                (val == 3 ? ACID_SEQ_SLIDE : 0);
+        }
+        acid_seq_set_step(l->seq,i,pat,step,v);
+        l->seq_save = 1;
+    } else if (i == 4 && drum < ACID_DSEQ_DRUMS && step < ACID_DSEQ_STEPS) {
+        pat = l->drums->edit;
+        v = l->drums->pat[pat][drum][step];
+        int lv = acid_dseq_step_lv(v), roll = acid_dseq_step_roll(v), sub = acid_dseq_step_sub(v);
+        if (enc == 1) val = lv = clamp(lv + delta,0,3);
+        else if (enc == 2) val = roll = clamp(roll + delta,0,2);
+        else val = sub = clamp(sub + delta,0,drum >= 3 && drum <= 5 ? 2 : 0);
+        v = acid_dseq_make_step(lv,sub,roll);
+        acid_dseq_set_step(l->drums,pat,drum,step,v);
+        l->dseq_save = 1;
+    } else return 0;
+    s->edits[s->step_seq % LC_EDITS] = (pl_lid_edit_t){i, pat, step, drum, v};
+    if (!++s->step_seq) s->step_hi++;
+    return val;
+}
+
 static void turn(acid_lid_t *l, int i, int delta, uint32_t ms)
 {
     pl_lid_state_t *s = &l->state;
     if (l->button) {
         l->used = 1;
         if (l->button == i + 1) l->turned = 1;
-        refresh(l);
     }
     for (int j = 0; j < l->count; j++)
         l->press[l->order[j]].used = 1;
+    refresh(l);
     pl_lid_target_t t = s->turn[i];
+    s->readout = t;
+    s->readout_track = s->focus[i].track;
     int v = 0;
-    if (t.page == LC_SYSTEM) {
+    if (t.page == LC_STEP && t.enc == LC_CURSOR && s->focus[i].track < 4) {
+        // Следующее событие E1/E2 может прийти до ответа панели.
+        pl_lid_cmd_t *ctx = &l->context;
+        if (l->focus_pinned & (1u << i)) ctx = &l->pinned_context;
+        acid_seq_track_t *track = &l->seq->t[ctx->track];
+        int len = track->len[track->edit];
+        if (len < 1 || len > ACID_SEQ_STEPS) return;
+        ctx->step = ((ctx->step + delta) % len + len) % len;
+        if (l->context.track == ctx->track) {
+            l->context.step = ctx->step;
+            s->cursor_id = l->context.cursor_id;
+            s->cursor_step = ctx->step;
+            s->cursor_seq++;
+        }
+        v = ctx->step + 1;
+    } else if (t.page == LC_STEP) {
+        v = edit_step(l,i,t.enc,delta);
+    } else if (t.page == LC_SYSTEM) {
         switch (t.enc) {
         case LC_BPM:
             tempo(l, l->seq->bpm + delta);
             v = l->seq->bpm;
             break;
         case LC_MASTER_BANK:
+            s->automatic = 0;
+            s->pins &= ~2;
             v = s->bank = clamp(s->bank + delta, 0, LC_BANKS - 1);
             break;
         case LC_OCT:
@@ -464,10 +627,49 @@ static void turn(acid_lid_t *l, int i, int delta, uint32_t ms)
     s->value = v;
 }
 
+void acid_lid_part(acid_lid_t *l, pl_lid_sync_t *rx, const pl_lid_part_t *part, uint32_t ms)
+{
+    if (pl_lid_accept(rx, part)) {
+        acid_lid_sync(l, 0, 0);
+        l->cfg = rx->next;
+        if (!l->installed) {
+            l->installed = 1;
+            l->state.page = l->cfg.banks.start_page;
+            l->state.bank = l->cfg.banks.start_bank;
+            follow(l, 3);
+        }
+        l->syncing = 0;
+        refresh(l);
+    } else if (rx->count && rx->count < LC_PARTS) {
+        // До подтверждения карты прежние команды не исполняем. При потере панели есть тайм-аут.
+        if (!l->syncing) acid_lid_sync(l, 0, 0);
+        l->syncing = 1;
+        l->sync_ms = ms;
+    }
+    l->state.rev = rx->rev;
+    l->state.next = rx->count;
+    l->dirty = 1;
+}
+
 void acid_lid_input(acid_lid_t *l, int kind, int id, int value, uint32_t ms)
 {
     if (kind < 1 || kind > 3 || id < 1 || id > (kind == 1 ? 12 : 3)) return;
     pl_lid_state_t *s = &l->state;
+    if (s->game.active) {
+        pl_game_pad_t *p=&s->game;
+        int k=id-1;
+        if (kind==1) {
+            uint8_t *keys=&p->keys[k/8];
+            unsigned mask=1u<<(k%8);
+            if (value && !(*keys & mask)) p->press[k]++;
+            if (value) *keys|=mask;
+            else *keys&=~mask;
+        } else if (kind==3) {
+            p->fx[k]=clamp(p->fx[k]+value*3,0,100);
+        }
+        l->dirty=1;
+        return;
+    }
     if (s->capture) {
         if (value) {
             s->input = kind == 1 ? id : id + 12;
@@ -476,6 +678,7 @@ void acid_lid_input(acid_lid_t *l, int kind, int id, int value, uint32_t ms)
         }
         return;
     }
+    if (l->syncing) return;
     int k = id - 1;
     if (value) {
         s->changed = 0;
@@ -504,6 +707,13 @@ void acid_lid_input(acid_lid_t *l, int kind, int id, int value, uint32_t ms)
 
 void acid_lid_sync(acid_lid_t *l, unsigned keys, unsigned buttons)
 {
+    if (l->state.game.active) {
+        pl_game_pad_t *p=&l->state.game;
+        p->keys[0]=keys;
+        p->keys[1]=(keys>>8)&15;
+        l->dirty=1;
+        return;
+    }
     // Восстанавливаем только потерянные отпускания. Снимок не создаёт ударов и кликов.
     int n = l->count, b = l->button;
     for (int k = 0; k < LC_KEYS; k++)
@@ -516,6 +726,7 @@ void acid_lid_release(acid_lid_t *l)
 {
     acid_lid_sync(l, 0, 0);
     l->mute = 0;
+    l->state.drum_mute = 0;
     l->state.solo = LC_NONE;
     refresh(l);
 }
@@ -527,24 +738,106 @@ void acid_lid_cmd(acid_lid_t *l, const pl_lid_cmd_t *c, uint32_t ms)
         if (c->arg < LC_PAGES) page(l, c->arg);
         break;
     case LC_SELECT_BANK:
-        if (c->arg < LC_BANKS) l->state.bank = c->arg;
+        if (c->arg < LC_BANKS) {
+            l->state.bank = c->arg;
+            l->state.automatic = 0;
+            l->state.pins &= ~2;
+        }
         break;
     case LC_SELECT_TARGET:
         if (c->arg < 5) l->state.target = c->arg;
         if (c->arg < 4) l->state.voice = c->arg;
         break;
+    case LC_GAME:
+        if (c->arg) {
+            if (!l->state.game.active) {
+                acid_lid_sync(l,0,0);
+                l->state.capture=0;
+                l->state.game=(pl_game_pad_t){.active=1,.fx={25,18,85}};
+            }
+            l->sound=c->sound;
+            l->game_ms=ms;
+        } else {
+            l->state.game.active=0;
+            l->state.game.keys[0]=l->state.game.keys[1]=0;
+            l->sound=(pl_game_sound_t){0};
+        }
+        l->dirty=1;
+        return;
     case LC_CAPTURE:
         if (c->arg && !l->state.capture) acid_lid_sync(l, 0, 0);
         l->state.capture = !!c->arg;
         l->lease = ms;
         break;
-    case LC_CONTEXT:
+    case LC_PIN:
+        if (c->arg == 1 || c->arg == 2) {
+            l->state.pins ^= c->arg;
+            if (c->arg == 2 && (l->state.pins & 2)) {
+                l->pinned_context = l->context;
+                for (int i = 0; i < 3; i++)
+                    l->pinned[i] = l->state.automatic ? l->screen[i] :
+                                   resolve(l,l->cfg.banks.turn[l->state.bank][i]);
+            }
+            follow(l,c->arg);
+        }
+        break;
+    case LC_AUTO:
+        l->state.manual = !c->arg;
+        if (l->state.manual) {
+            page(l,l->cfg.banks.start_page);
+            l->state.bank = l->cfg.banks.start_bank;
+        }
+        l->state.pins = l->state.automatic = 0;
+        follow(l,3);
+        break;
+    case LC_LAUNCH:
+        launch(l,c->arg / 10,c->arg % 10);
+        break;
+    case LC_MUTE_TRACK:
+        if (c->arg == 4) l->state.drum_mute ^= 1;
+        else if (c->arg < 4) l->mute ^= 1u << c->arg;
+        break;
+    case LC_SOLO_TRACK:
+        if (c->arg <= 4) {
+            int id = c->arg == 4 ? 12 : c->arg;
+            l->state.solo = l->state.solo == id ? LC_NONE : id;
+        }
+        break;
+    case LC_SNAP:
+        if (!l->state.snap || c->arg) snapshot(l);
+        break;
+    case LC_RETURN:
+        if (l->state.snap == 1) {
+            l->point.phase = l->s->tonal.phase;
+            l->state.snap = 2;
+        }
+        break;
+    case LC_CONTEXT: {
+        int changed = c->layout != l->context.layout || c->track != l->context.track ||
+                      c->follow != l->context.follow;
+        int knobs = changed || memcmp(c->screen,l->context.screen,sizeof c->screen);
+        if (c->follow == 2 && !l->state.manual) {
+            l->state.manual = 1;
+            l->state.automatic = 0;
+        } else if (c->follow == 1 && l->context.follow == 2) {
+            l->state.manual = 0;
+        }
+        int keep = !knobs && c->cursor_id == l->context.cursor_id &&
+                   c->screen[2].page == LC_STEP && c->screen[2].enc == LC_CURSOR;
+        uint8_t step = l->context.step;
+        l->context = *c;
+        if (keep) l->context.step = step;
         if (c->arg <= 8) l->state.morph = c->arg;
         for (int i = 0; i < 3; i++) {
             pl_lid_target_t t = c->screen[i];
-            l->screen[i] = t.page < LC_FOLLOW && pl_lid_target_ok(t) ? t : (pl_lid_target_t){0};
+            int valid = (t.page < LC_FOLLOW && pl_lid_target_ok(t)) ||
+                        (t.page == LC_STEP && t.enc >= 1 && ((t.enc <= 3 && c->track < 5) ||
+                         (t.enc == LC_CURSOR && c->track < 4)));
+            l->screen[i] = valid ? t : (pl_lid_target_t){0};
         }
+        follow(l,changed | (knobs ? 2 : 0));
         break;
+    }
     case LC_CANCEL:
         acid_lid_release(l);
         break;
@@ -552,8 +845,24 @@ void acid_lid_cmd(acid_lid_t *l, const pl_lid_cmd_t *c, uint32_t ms)
     refresh(l);
 }
 
+// До выдачи нот сильной доли: шаг 1 должен принадлежать уже восстановленному паттерну.
+void acid_lid_before_clock(acid_lid_t *l)
+{
+    if (l->state.snap == 2 && (l->s->tonal.armed || l->s->tonal.phase == ACID_TONAL_BAR-1))
+        restore_point(l);
+}
+
 void acid_lid_tick(acid_lid_t *l, uint32_t ms)
 {
+    if (l->state.snap == 2) {
+        int run = l->drums->run;
+        for (int i = 0; i < 4; i++) run |= l->seq->t[i].run;
+        if (!run || (!l->s->seq && !l->s->dseq) || l->s->tonal.phase < l->point.phase) restore_point(l);
+        l->point.phase = l->s->tonal.phase;
+    }
+    if (l->state.game.active && ms-l->game_ms>=1200)
+        acid_lid_cmd(l,&(pl_lid_cmd_t){.op=LC_GAME},ms);
+    if (l->syncing && ms - l->sync_ms >= 1200) l->syncing = 0;
     if (l->state.capture && ms - l->lease >= 1200) {
         l->state.capture = 0;
         refresh(l);

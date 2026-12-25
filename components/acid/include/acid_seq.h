@@ -45,6 +45,11 @@ enum {
     ACID_SEQ_DIVS
 };
 
+// Временное переопределение до ближайшей границы паттерна. Не входит в blob.
+typedef struct {
+    uint8_t next, edit, live;
+} acid_launch_t;
+
 typedef struct {
     uint8_t pat[ACID_SEQ_PATS][ACID_SEQ_STEPS];
     int8_t oct[ACID_SEQ_PATS];
@@ -57,6 +62,7 @@ typedef struct {
     uint16_t locked_mask;
     uint8_t lock_due, lock_pat, lock_step;
     uint8_t cell[ACID_SEQ_ROWS][ACID_SEQ_CELLS], rep[ACID_SEQ_ROWS];
+    acid_launch_t queue;
     uint8_t live_pat; // выбор с крышки вместо песни, 1..8, в проект не пишется
     uint8_t run, edit; // edit - такт на экране, играет при пустой песне
     // Позиция: строка, проход строки (0..rep-1), ячейка, шаг, тик в шаге, играющий такт.
@@ -80,6 +86,7 @@ typedef struct {
 } acid_seq_ev_t;
 
 int acid_seq_hits(uint8_t v); // ударов на шаг по байту шага: 1, 2 или 3
+void acid_seq_relatch(acid_seq_track_t *t);
 void acid_seq_init(acid_seq_t *q); // всё пусто (пауза), rep = 1, ячейки EMPTY, bpm 120, run 0
 void acid_seq_set_step(acid_seq_t *q, int synth, int pat, int step, uint8_t v);
 void acid_seq_set_oct(acid_seq_t *q, int synth, int pat, int oct); // -2..+2, вне - игнор

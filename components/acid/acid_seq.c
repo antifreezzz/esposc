@@ -272,6 +272,7 @@ void acid_seq_set_row(acid_seq_t *q, int synth, int row, const uint8_t cells[ACI
 void acid_seq_set_edit(acid_seq_t *q, int synth, int pat)
 {
     if (in(synth, 0, ACID_SEQ_SYNTHS - 1) && in(pat, 0, ACID_SEQ_PATS - 1)) {
+        q->t[synth].queue.next = 0;
         q->t[synth].live_pat = 0;
         q->t[synth].edit = (uint8_t)pat;
     }
@@ -310,6 +311,7 @@ static int row_from(const acid_seq_track_t *t, int from)
 // Такт на позиции; позиция уже указывает на непустую ячейку или песня пуста.
 static void latch(acid_seq_track_t *t)
 {
+    t->queue.next = 0;
     int r = t->live_pat ? -1 : row_from(t, t->row);
     if (r < 0) {
         t->cur_pat = t->edit;
@@ -324,6 +326,15 @@ static void latch(acid_seq_track_t *t)
     }
     t->c = (uint8_t)c;
     t->cur_pat = t->cell[t->row][t->c];
+}
+
+void acid_seq_relatch(acid_seq_track_t *t)
+{
+    latch(t);
+    // RETURN разрывает старый слайд. Саму ноту отпустит track_clock через обычный Note Off.
+    t->slid = t->rtg = 0;
+    t->step %= t->len[t->cur_pat];
+    t->tick %= acid_seq_div_ticks(t->div[t->cur_pat]);
 }
 
 static void song_start(acid_seq_track_t *t)

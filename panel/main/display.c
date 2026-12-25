@@ -1,4 +1,5 @@
 #include "display.h"
+#include "pl_console.h"
 
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
@@ -77,6 +78,22 @@ typedef struct {
     int win;              // худшее опоздание за окно статистики
 } scan_t;
 static scan_t s_vs, s_fb;
+static volatile uint32_t s_scan_count;
+static void *s_rgb[2];
+static unsigned s_front;
+static uint32_t s_published;
+
+// Вызывается из задачи LVGL на ядре 1. Драйвер захватывает новый указатель перед scan_frame.
+int display_game_frame(const pl_game_t *g,uint16_t *pixels)
+{
+    if (s_published==s_scan_count || !s_rgb[0]) return 0;
+    pl_game_draw(g,pixels);
+    pl_game_zoom(pixels,s_rgb[s_front^1],g->rotation);
+    if (esp_lcd_panel_draw_bitmap(s_panel,0,0,LCD_W,LCD_H,s_rgb[s_front^1])!=ESP_OK) return 0;
+    s_front^=1;
+    s_published=s_scan_count;
+    return 1;
+}
 
 static void IRAM_ATTR scan_mark(scan_t *s)
 {
@@ -105,6 +122,7 @@ static bool IRAM_ATTR scan_frame(esp_lcd_panel_handle_t panel, const esp_lcd_rgb
 {
     (void)panel, (void)e, (void)ctx;
     scan_mark(&s_fb);
+    s_scan_count++;
     return false;
 }
 
@@ -317,6 +335,7 @@ static esp_err_t screen_start(void)
     ESP_RETURN_ON_ERROR(esp_lcd_panel_reset(panel), TAG, "reset");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_init(panel), TAG, "init");
     s_panel = panel;
+    ESP_RETURN_ON_ERROR(esp_lcd_rgb_panel_get_frame_buffer(panel,2,&s_rgb[0],&s_rgb[1]), TAG, "rgb frames");
 
     lvgl_port_cfg_t port = ESP_LVGL_PORT_INIT_CONFIG();
     port.task_affinity = 1; // ядро 0 - связь и тач

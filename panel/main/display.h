@@ -2,6 +2,9 @@
 #include <stdint.h>
 
 #include "esp_err.h"
+#include "pl_console.h"
+
+int display_game_frame(const pl_game_t *g,uint16_t *pixels);
 
 // Экран ST7701 480x480 (RGB565), тач GT911, подсветка, LVGL через esp_lvgl_port.
 // Рисовать в LVGL - под lvgl_port_lock().

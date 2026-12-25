@@ -130,6 +130,13 @@ void ud_release(void);
 int ud_stamp_grids(pl_model_t *m, int seq_any_run);
 
 // ui_perf.c: экран PERF (дом панели). Ввод - без лока LVGL, каждый опрос тача.
+void upf_home(void);
+void upf_mode(pl_model_t *m);
+int upf_voice(void);
+void ui_open_page(pl_model_t *m, int page, uint32_t ms);
+int us_step_index(void);
+void us_cursor(int step);
+int ud_step_index(void);
 void upf_build(lv_obj_t *scr);
 void upf_show(int on);
 void upf_draw(const pl_model_t *m, uint32_t ms);

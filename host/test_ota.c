@@ -1,5 +1,6 @@
 // Тесты бинарного протокола UART-OTA, CRC-32, проверки заголовка прошивки и URL-декодера.
 #include "pl_ota.h"
+#include "pl_proto.h"
 #include "test.h"
 
 #include <stdint.h>
@@ -64,6 +65,26 @@ static void feed_all(pl_ota_rx_t *r, const uint8_t *buf, size_t len, int *frames
             }
         }
     }
+}
+
+// После обрыва панель опрашивает синт раз в полсекунды. За минуту ни один
+// HELLO не должен быть принят за OTA-кадр, продлевающий ожидание прошивки.
+TEST(test_ota_ignores_panel_hello)
+{
+    pl_ota_rx_t rx;
+    pl_ota_rx_init(&rx);
+    uint8_t hello[PL_FRAME_MAX], ping[PL_UOTA_FRAME_MAX], out[PL_UOTA_CHUNK], cmd = 0;
+    uint32_t arg = 0;
+    uint16_t len = 0;
+    int frames = 0;
+    size_t n = pl_encode(PL_HELLO, NULL, 0, hello);
+    CHECK(n > 0);
+    for (int i = 0; i < 121; ++i)
+        feed_all(&rx, hello, n, &frames, &cmd, &arg, out, &len);
+    CHECK(frames == 0);
+    n = build_frame(PL_UOTA_PING, 0, 0, NULL, 0, ping);
+    feed_all(&rx, ping, n, &frames, &cmd, &arg, out, &len);
+    CHECK(frames == 1 && cmd == PL_UOTA_PING);
 }
 
 TEST(test_crc32_ieee)
@@ -307,6 +328,7 @@ TEST(test_url_decode)
 int main(void)
 {
     RUN(test_crc32_ieee);
+    RUN(test_ota_ignores_panel_hello);
     RUN(test_ota_frame_roundtrip_and_errors);
     RUN(test_ota_rejects_malformed_headers);
     RUN(test_ota_recovers_from_truncated_false_sync);

@@ -17,25 +17,43 @@ void acid_scene_init(acid_scene_t *sc)
     sc->idle_chunks = ACID_SCENE_NOCLOCK; // клока ещё не было
 }
 
+static void capture(uint8_t knobs[][ACID_KNOBS], uint8_t user[][ACID_KNOBS],
+                    const acid_synth_t *s, const acid_custom_t *c)
+{
+    for (int p = 0; p < ACID_PAGES; p++) {
+        knobs[p][0] = 0;
+        for (int e = 1; e < ACID_KNOBS; e++) {
+            knobs[p][e] = (uint8_t)acid_synth_user_knob(s, p, e);
+        }
+    }
+    // Вкл и «сбивка сейчас» у Grids - действия, не звук: вызов сцены их не трогает.
+    knobs[ACID_PAGE_GRIDS][DRM_ON] = UNSET;
+    knobs[ACID_PAGE_GRIDS][DRM_FILL_NOW] = UNSET;
+    if (c) {
+        memcpy(user, c->val, ACID_USER_PAGES * ACID_KNOBS);
+    } else {
+        memset(user, 0, ACID_USER_PAGES * ACID_KNOBS);
+    }
+}
+
+void acid_scene_snap(acid_scene_t *sc, const acid_synth_t *s, const acid_custom_t *c)
+{
+    capture(sc->point, sc->macros, s, c);
+    memcpy(sc->point_extra,s->rv_raw,ACID_REVERB_KNOBS);
+    memcpy(sc->point_extra+ACID_REVERB_KNOBS,s->pitch_raw,ACID_PITCH_KNOBS);
+}
+
+static const uint8_t *target(const acid_scene_t *sc, int p)
+{
+    return sc->returning ? sc->point[p] : sc->knob[sc->cur][p];
+}
+
 void acid_scene_store(acid_scene_t *sc, int n, const acid_synth_t *s, const acid_custom_t *c)
 {
     if (n < 0 || n >= ACID_SCENES) {
         return;
     }
-    for (int p = 0; p < ACID_PAGES; p++) {
-        sc->knob[n][p][0] = 0;
-        for (int e = 1; e < ACID_KNOBS; e++) {
-            sc->knob[n][p][e] = (uint8_t)acid_synth_user_knob(s, p, e);
-        }
-    }
-    // Вкл и «сбивка сейчас» у Grids - действия, не звук: вызов сцены их не трогает.
-    sc->knob[n][ACID_PAGE_GRIDS][DRM_ON] = UNSET;
-    sc->knob[n][ACID_PAGE_GRIDS][DRM_FILL_NOW] = UNSET;
-    if (c) {
-        memcpy(sc->user[n], c->val, sizeof sc->user[n]);
-    } else {
-        memset(sc->user[n], 0, sizeof sc->user[n]);
-    }
+    capture(sc->knob[n], sc->user[n], s, c);
     sc->used |= (uint8_t)(1 << n);
     sc->save = 1;
 }
@@ -45,6 +63,7 @@ int acid_scene_recall(acid_scene_t *sc, int n, int bars)
     if (n < 0 || n >= ACID_SCENES || !(sc->used & (1 << n))) {
         return 0;
     }
+    sc->returning = 0;
     sc->cur = n;
     sc->bars = bars < 0 ? 0 : bars > 8 ? 8 : bars;
     sc->state = 1; // идущий переход замирает на текущих значениях, новый начнётся от них
@@ -84,13 +103,21 @@ static void begin(acid_scene_t *sc)
     sc->state = 2;
 }
 
+void acid_scene_return(acid_scene_t *sc)
+{
+    sc->returning = 1;
+    sc->extra_pos = 0;
+    sc->bars = 0;
+    begin(sc);
+}
+
 // 1 - снятие закончено (тогда же встают значения слотов своих страниц).
 static int prepare(acid_scene_t *sc, acid_link_t *l, const acid_synth_t *s)
 {
     const int n = ACID_PAGES * (ACID_KNOBS - 1);
     for (int i = 0; i < ACID_SCENE_SCAN_PER_CHUNK && sc->prep < n; i++, sc->prep++) {
         int p = sc->prep / (ACID_KNOBS - 1), e = 1 + sc->prep % (ACID_KNOBS - 1);
-        const uint8_t *to = sc->knob[sc->cur][p];
+        const uint8_t *to = target(sc, p);
         int retype = typed(p) && to[TYPE_ENC] != UNSET &&
                      acid_synth_user_knob(s, p, TYPE_ENC) != to[TYPE_ENC];
         sc->from[p][e] = (uint8_t)acid_synth_user_knob(s, p, e);
@@ -104,7 +131,7 @@ static int prepare(acid_scene_t *sc, acid_link_t *l, const acid_synth_t *s)
         for (int u = 0; u < ACID_USER_PAGES; u++) {
             for (int e = 1; e < ACID_KNOBS; e++) {
                 if (!acid_custom_is_alias(c, u, e)) {
-                    c->val[u][e] = sc->user[sc->cur][u][e]; // цели и так из сцены: макро их не двигает
+                    c->val[u][e] = sc->returning ? sc->macros[u][e] : sc->user[sc->cur][u][e]; // цели и так из сцены: макро их не двигает
                 }
                 if (acid_custom_count(c, u, e)) {
                     l->held[ACID_USER_FIRST + u][e] = 1; // BSP стоит иначе: подхват, как у штатных ручек
@@ -119,7 +146,7 @@ static int prepare(acid_scene_t *sc, acid_link_t *l, const acid_synth_t *s)
 
 static int want(const acid_scene_t *sc, int p, int e)
 {
-    const uint8_t *to = sc->knob[sc->cur][p];
+    const uint8_t *to = target(sc, p);
     int span = sc->bars * ACID_SCENE_BAR;
     if (span == 0 || sc->jump[p][e]) {
         return to[e];
@@ -169,9 +196,18 @@ int acid_scene_step(acid_scene_t *sc, acid_link_t *l, acid_synth_t *s)
         return 0;
     }
     int budget = ACID_SCENE_PER_CHUNK;
+    while (sc->returning && sc->extra_pos < sizeof sc->point_extra && budget > 0) {
+        int i = sc->extra_pos++;
+        int page = i < ACID_REVERB_KNOBS ? ACID_PAGE_REVERB : ACID_PAGE_PITCH;
+        int enc = i < ACID_REVERB_KNOBS ? i + 1 : i - ACID_REVERB_KNOBS + 1;
+        if (acid_synth_user_knob(s,page,enc) != sc->point_extra[i]) {
+            put(l,s,page,enc,sc->point_extra[i]);
+            budget--;
+        }
+    }
     static const int TYPED[4] = {PAGE_SYNTH1, PAGE_SYNTH1 + 1, ACID_PAGE_LAYER1, ACID_PAGE_LAYER1 + 1};
     for (int k = 0; k < 4 && budget > 0; k++) {
-        int p = TYPED[k], to = sc->knob[sc->cur][p][TYPE_ENC];
+        int p = TYPED[k], to = target(sc, p)[TYPE_ENC];
         if (to != UNSET && acid_synth_user_knob(s, p, TYPE_ENC) != to) {
             put(l, s, p, TYPE_ENC, to); // тип первым: ручки дальше пишутся в память нового типа
             budget--;
@@ -181,7 +217,7 @@ int acid_scene_step(acid_scene_t *sc, acid_link_t *l, acid_synth_t *s)
     int done = sc->bars == 0 || sc->ticks >= sc->bars * ACID_SCENE_BAR;
     for (int i = 0; i < ACID_SCENE_SCAN_PER_CHUNK && budget > 0; i++) {
         int p = sc->cursor / (ACID_KNOBS - 1), e = 1 + sc->cursor % (ACID_KNOBS - 1);
-        if (!is_type(p, e) && sc->knob[sc->cur][p][e] != UNSET) {
+        if (!is_type(p, e) && target(sc, p)[e] != UNSET) {
             int v = want(sc, p, e);
             if (acid_synth_user_knob(s, p, e) != v) {
                 int mp;
@@ -200,7 +236,7 @@ int acid_scene_step(acid_scene_t *sc, acid_link_t *l, acid_synth_t *s)
             int clean = !sc->dirty;
             sc->dirty = 0;
             if (done && (clean || ++sc->final_sweeps >= 3)) {
-                sc->state = 0;
+                sc->state = sc->returning = 0;
                 return 1;
             }
         }

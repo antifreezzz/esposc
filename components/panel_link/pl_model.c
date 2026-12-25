@@ -239,6 +239,7 @@ void pl_model_apply(pl_model_t *m, uint8_t type, const uint8_t *payload, size_t 
     } else if (type == PL_LOAD && len == sizeof(pl_load_t)) {
         memcpy(&m->load, payload, sizeof m->load);
         m->load_ms = ms;
+        m->load_drops += m->load.underruns;
         m->have_load = 1;
     } else if (type == PL_VOICE_ROUTE && len == 3 && payload[0] < PL_VOICES && payload[1] < PL_ROUTES &&
                payload[2] < PL_VOICES) {
@@ -435,6 +436,20 @@ void pl_model_page_sent(pl_model_t *m, uint32_t ms)
 static int seq_ok(const pl_model_t *m, int synth)
 {
     return synth >= 0 && synth < PL_SEQ_SYNTHS && (m->seq_have >> synth & 1);
+}
+
+int pl_model_lid_edits(pl_model_t *m, const pl_lid_state_t *prev, const pl_lid_state_t *st)
+{
+    uint16_t start = pl_lid_revision(prev);
+    uint16_t count = pl_lid_revision(st) - start;
+    if (count > LC_EDITS) return 0;
+    for (int j = 0; j < count; j++) {
+        const pl_lid_edit_t *e = &st->edits[(start + j) % LC_EDITS];
+        if (e->track == PL_SEQ_SYNTHS) {
+            if (!pl_model_dseq_step(m, e->pat, e->drum, e->step, e->value)) return 0;
+        } else if (!pl_model_seq_step(m, e->track, e->pat, e->step, e->value)) return 0;
+    }
+    return 1;
 }
 
 int pl_model_seq_step(pl_model_t *m, int synth, int pat, int step, uint8_t v)

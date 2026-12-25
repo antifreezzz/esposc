@@ -55,29 +55,39 @@ static int split_crit(const acid_sched_cost_t *c, const int eff[ACID_VOICES], co
 
 static const acid_split_t SPLIT_BASE = {{1, 0, 0, 0}, 1};
 
-// Минимальный критический путь по всем 2^(4+1) раскладкам.
+// Размещение на ядре 1 задаётся маской голосов и битом ударки. Один раз считаем суммы
+// подмножеств. Сохраняем исходный порядок обхода и предпочтение SPLIT_BASE при равенстве.
 static int split_min_crit(const acid_sched_cost_t *c, const int eff[ACID_VOICES], acid_split_t *out)
 {
-    acid_split_t best = SPLIT_BASE;
-    int best_crit = split_crit(c, eff, &best);
-    for (int m = 0; m < 1 << ACID_VOICES; m++) {
-        for (int d = 0; d < 2; d++) {
-            acid_split_t p = SPLIT_BASE;
-            p.drums_core = (uint8_t)d;
-            for (int k = 0; k < ACID_VOICES; k++) {
-                p.voice_core[k] = (uint8_t)((m >> k) & 1);
-            }
-            int crit = split_crit(c, eff, &p);
-            if (crit < best_crit) {
-                best_crit = crit;
-                best = p;
-            }
+    enum { MASKS = 1 << ACID_VOICES };
+    int sum[MASKS];
+    sum[0] = 0;
+    for (int k = 0; k < ACID_VOICES; k++) {
+        int bit = 1 << k;
+        for (int i = 0; i < bit; i++) sum[bit + i] = sum[i] + eff[k];
+    }
+    int best = split_crit(c, eff, &SPLIT_BASE) - c->ev;
+    int mask = 1, drums = 1;
+    int all0 = c->side + sum[MASKS - 1];
+    int fixed1 = c->fx + c->rev;
+    for (int i = 0; i < MASKS; i++) {
+        int w0 = all0 - sum[i], w1 = fixed1 + sum[i];
+        // Ударка выгоднее на менее занятом ядре. При равенстве выбираем ядро 0.
+        int d = w0 > w1 && c->drums > 0;
+        if (d) w1 += c->drums;
+        else w0 += c->drums;
+        int crit = w0 > w1 ? w0 : w1;
+        if (crit < best) {
+            best = crit;
+            mask = i;
+            drums = d;
         }
     }
     if (out) {
-        *out = best;
+        for (int k = 0; k < ACID_VOICES; k++) out->voice_core[k] = (mask >> k) & 1;
+        out->drums_core = drums;
     }
-    return best_crit;
+    return c->ev + best;
 }
 
 // Цена голоса для планировщика: max(измеренной, табличной) на note-on/активном движке.

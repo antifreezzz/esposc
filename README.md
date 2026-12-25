@@ -2,11 +2,15 @@
 
 **English** | [Русский](README.ru.md)
 
-**A standalone groovebox on an ESP32-S3:** a drum machine plus two independent synths, played from an
+**A standalone groovebox on an ESP32-S3:** a drum machine plus four synth voices (V1–V4), played from an
 Arturia BeatStep Pro over USB MIDI (the board is the USB host) and an optional 4" touch panel. Audio goes out
 through a PCM5102A I2S DAC at 48 kHz stereo. With nothing plugged in it plays a built-in demo song.
 
+**[Live performance](docs/design/live-performance.md)** · [Silent PERF demo](docs/design/live-performance.html). PERF shows five tracks, queued patterns, mute/solo and a temporary SNAP / RETURN point. Pin keys and encoders independently. Update both ESP32 firmwares together.
+
 **[Lid controls](docs/design/lid-controls.md)** support eight editable key layouts and six independent encoder banks. Open SETTINGS → CONTROLS to remap the hardware, or tap JAM in the header to switch layouts. Update both the synth and panel firmware.
+
+In AUTO on V1–V4 → SEQ, E3 selects a step. Tap **SETTINGS → SEQ E3** to switch back to HITS. **[SETTINGS → CONSOLE](docs/design/console.md)** opens two experimental games with keypad controls and separate effects. Update both the panel and synth together.
 
 **Sound**
 
@@ -29,10 +33,10 @@ through a PCM5102A I2S DAC at 48 kHz stereo. With nothing plugged in it plays a 
 - Dual-core real-time rendering: 2 ms blocks with dynamic per-chunk core balancing (`split_plan`). Voices sleep when
   silent, and a 4-stage load guard sheds work before the audio can underrun.
 - The DSP core (`components/acid`) is plain C with no ESP-IDF dependency: it builds on a PC, renders the demo to
-  WAV and has 84 host test suites (`host/`).
+  WAV and has 89 host test suites (`host/`).
 - Touch panel: Guition ESP32-S3-4848S040 (480x480, LVGL 9), its own firmware in `panel/`, linked to the synth over
   a 1 Mbaud UART protocol (`components/panel_link`), with WiFi OTA updates for both boards and optional stereo WAV
-  recording to a USB flash drive (`REC` on `PERF`).
+  recording to a USB flash drive (`REC` on `PERF → MORE`).
 
 **Hardware:** ESP32-S3-DevKitC-1 N8R2 powered from a shared 5 V rail (Type-C power inlet), BeatStep Pro (or a USB
 flash drive for WAV recording) plugged directly into the board's native USB OTG port, PCM5102A DAC on GPIO 4/5/6

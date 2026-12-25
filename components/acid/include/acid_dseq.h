@@ -53,6 +53,7 @@ typedef struct {
     uint8_t swing[ACID_DSEQ_PATS];
     uint8_t cell[ACID_DSEQ_ROWS][ACID_DSEQ_CELLS];
     uint8_t rep[ACID_DSEQ_ROWS];
+    acid_launch_t queue;
     uint8_t live_pat; // выбор с крышки вместо песни, 1..8, в проект не пишется
     uint8_t run, edit;
     // Позиция: строка, проход строки, ячейка, шаг, тик в шаге, играющий такт.
@@ -60,6 +61,7 @@ typedef struct {
     acid_dseq_roll_t roll[ACID_DSEQ_DRUMS];
 } acid_dseq_t;
 
+void acid_dseq_relatch(acid_dseq_t *d);
 void acid_dseq_init(acid_dseq_t *d); // всё пусто (OFF), len = 16, cell EMPTY, rep = 1, run 0
 void acid_dseq_set_step(acid_dseq_t *d, int pat, int drum, int step, uint8_t v);
 void acid_dseq_set_pat_drum(acid_dseq_t *d, int pat, int drum, const uint8_t steps[ACID_DSEQ_STEPS]);

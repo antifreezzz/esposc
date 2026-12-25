@@ -39,7 +39,11 @@ static struct {
     uint8_t drawn_song[PL_DSEQ_ROWS * (PL_DSEQ_CELLS + 1)];
     int drawn_tool, drawn_tier_ok, drawn_song_ok, drawn_pick, drawn_page, drawn_drum, drawn_mark, drawn_cm;
     int drawn_edit, drawn_len;
+    int focus, drawn_focus;
 } g;
+
+int ud_step_index(void) { return g.page * 16 + g.focus; }
+
 
 static const pl_dseq_dump_t *dseq(const pl_model_t *m)
 {
@@ -209,11 +213,11 @@ static void tier_draw(lv_event_t *e)
         // Полоска паузы внизу и номер шага.
         lv_area_t rest = {x + 3, y + h - PL_DSEQ_REST_H, x + w - 4, y + h - 4};
         f.radius = 3;
-        f.color = lv_color_hex(C_CELL);
+        f.color = lv_color_hex(s == g.focus ? C_BSP : C_CELL);
         lv_draw_fill(layer, &f, &rest);
         snprintf(buf, sizeof buf, "%d", global_step + 1);
         l.align = LV_TEXT_ALIGN_CENTER;
-        l.color = lv_color_hex(active ? C_DIM : C_MUTED);
+        l.color = lv_color_hex(s == g.focus ? C_BG : active ? C_DIM : C_MUTED);
         l.text = buf;
         l.text_local = 1;
         lv_draw_label(layer, &l, &rest);
@@ -455,7 +459,7 @@ void ud_draw(const pl_model_t *m)
     int base = g.page * 16;
     if (d && pattern) {
         const uint8_t *pat = d->pat[d->edit][g.drum] + base;
-        int redo = !g.drawn_tier_ok || g.drawn_page != g.page || g.drawn_drum != g.drum ||
+        int redo = g.drawn_focus != g.focus || !g.drawn_tier_ok || g.drawn_page != g.page || g.drawn_drum != g.drum ||
                    g.drawn_edit != d->edit || g.drawn_len != d->len[d->edit];
         for (int t = 0; t < 2; t++) {
             if (redo || memcmp(g.drawn_pat[t], pat + t * 8, 8) != 0) {
@@ -463,6 +467,7 @@ void ud_draw(const pl_model_t *m)
                 lv_obj_invalidate(g.tier[t]);
             }
         }
+        g.drawn_focus = g.focus;
         g.drawn_page = g.page;
         g.drawn_drum = g.drum;
         g.drawn_edit = d->edit;
@@ -684,17 +689,10 @@ void ud_input(pl_model_t *m, int down, int x, int y, int x0, int y0, uint32_t ms
         g.drag_moved = 1;
     }
     uint8_t *win = m->dseq.pat[d->edit][g.drum] + g.page * 16;
-    if (pl_dseq_drag(&g.drag, win, x, y, g.drag_moved)) {
-        int tier = y >= 308 ? 1 : 0;
-        int col = x / PL_DSEQ_BAR_W;
-        if (col < 0) {
-            col = 0;
-        } else if (col > 7) {
-            col = 7;
-        }
-        int step = tier * 8 + col;
-        link_dseq_step(d->edit, g.drum, g.page * 16 + step, win[step]);
-    }
+    int changed = pl_dseq_drag(&g.drag, win, x, y, g.drag_moved);
+    // Даже ROLL по пустому шагу меняет выбор для энкодеров.
+    if (g.drag.last_step >= 0) g.focus = g.drag.last_step;
+    if (changed) link_dseq_step(d->edit, g.drum, g.page * 16 + g.focus, win[g.focus]);
 }
 
 int ud_stamp_grids(pl_model_t *m, int seq_any_run)
