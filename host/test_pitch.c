@@ -1,5 +1,6 @@
 // Страница PITCH (только панель): строй от тоники страницы 9 и слайд лесенкой по полутонам или четвертьтонам.
 #include "acid.h"
+#include "acid_voice.h"
 #include "test.h"
 
 #include <math.h>
@@ -39,6 +40,16 @@ static void render(int n)
 static double cents(const acid_voice_t *v, int note)
 {
     return 1200.0 * ((double)acid_slot_pitch(v) - log2((double)acid_midi_to_hz(note)));
+}
+
+TEST(test_midi_pitch_table)
+{
+    live();
+    for (int n = -1; n <= 128; n++) { // таблица и обе границы за её пределами
+        float hz = acid_midi_to_hz(n);
+        CHECK(acid_voice_note_hz(&s, &s.voice[0], n) == hz);
+        CHECK(acid_voice_note_log2(&s, &s.voice[0], n) == log2f(hz));
+    }
 }
 
 TEST(test_defaults_equal)
@@ -455,7 +466,7 @@ TEST(test_blob)
     acid_synth_set_knob(&s, P, 4, 50);
     acid_synth_set_knob(&s, P, 5, 90);
     CHECK(acid_synth_export(&s, blob, sizeof blob) == ACID_SYNTH_BLOB);
-    CHECK(blob[3] == 13);
+    CHECK(blob[3] == 14);
     acid_synth_init(&b, SR);
     CHECK(acid_synth_import(&b, blob, sizeof blob) == 1);
     CHECK(acid_synth_knob(&b, P, 1) == 2 && acid_synth_knob(&b, P, 2) == 1);
@@ -468,13 +479,14 @@ TEST(test_blob)
         CHECK(acid_synth_import(&b, blob, sizeof blob) == 0);
         CHECK(acid_synth_knob(&b, P, 3) == 0);
     }
-    blob[3] = 13;
+    blob[3] = 14;
     CHECK(acid_synth_import(&b, blob, sizeof blob - 1) == 0);
     CHECK(acid_synth_import(&b, blob, sizeof blob) == 1);
 }
 
 int main(void)
 {
+    RUN(test_midi_pitch_table);
     RUN(test_defaults_equal);
     RUN(test_tuning_just_and_root);
     RUN(test_tuning_presets);

@@ -131,6 +131,10 @@ static void knob(acid_demo_t *d, sink_t *o, int page, int enc, int v)
         put(o, ACID_MIDI_KNOB, ACID_PAGE_GRIDS, (uint8_t)enc, (uint8_t)v);
         return;
     }
+    if (pl_is_shape(page)) {
+        put(o, ACID_MIDI_KNOB, (uint8_t)page, (uint8_t)enc, (uint8_t)v);
+        return;
+    }
     if (page == ACID_DEMO_BUS) {
         put(o, ACID_MIDI_KNOB, ACID_PAGE_BUS, (uint8_t)enc, (uint8_t)v);
         return;

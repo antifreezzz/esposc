@@ -13,6 +13,8 @@
 void pl_model_init(pl_model_t *m)
 {
     memset(m, 0, sizeof *m);
+    static const uint8_t shape[] = PL_SHAPE_DEFAULT;
+    for (int v = 0; v < PL_VOICES; v++) memcpy(m->shape[v], shape, sizeof shape);
     memset(m->bsp_pos, 0xFF, sizeof m->bsp_pos);
     m->goto_page = -1;
     memset(m->user_t, PL_NONE, sizeof m->user_t);
@@ -145,6 +147,16 @@ static void apply_knob(pl_model_t *m, const pl_knob_t *k, uint32_t ms)
         }
         return;
     }
+    if (pl_is_shape(k->page)) {
+        if (pl_shape_ok(k->enc, k->value)) {
+            int v = k->page - PL_SHAPE1;
+            if (k->src == SRC_BSP) m->bsp_pos[pos_enc(m, k)] = k->bsp_pos;
+            if (m->route[v].mode == PL_ROUTE_POLY) v = m->route[v].target;
+            m->shape[v][k->enc] = k->value;
+            m->shape_held[v][k->enc] = k->held;
+        }
+        return;
+    }
     if (k->page == PL_PAGE_PITCH) {
         if (k->enc <= PL_PITCH_KNOBS) {
             m->pitch[k->enc] = k->value;
@@ -187,6 +199,12 @@ void pl_model_apply(pl_model_t *m, uint8_t type, const uint8_t *payload, size_t 
         pl_snapshot2_t s;
         memcpy(&s, payload, sizeof s);
         apply_snapshot2(m, &s);
+    } else if (type == PL_SHAPE_STATE && len == sizeof m->shape) {
+        for (int i = 0; i < PL_VOICES; i++)
+            for (int e = 1; e < PL_KNOBS; e++)
+                if (!pl_shape_ok(e, payload[i * PL_KNOBS + e])) return;
+        memcpy(m->shape, payload, len);
+        memset(m->shape_held, 0, sizeof m->shape_held);
     } else if (type == PL_KNOB && len == sizeof(pl_knob_t)) {
         pl_knob_t k;
         memcpy(&k, payload, sizeof k);
@@ -360,6 +378,12 @@ void pl_model_hello_sent(pl_model_t *m, uint32_t ms)
 
 int pl_model_local_set(pl_model_t *m, int page, int enc, int v)
 {
+    if (pl_is_shape(page)) {
+        if (!m->have || !pl_shape_ok(enc, v)) return 0;
+        m->shape[page - PL_SHAPE1][enc] = (uint8_t)v;
+        m->shape_held[page - PL_SHAPE1][enc] = 1;
+        return 1;
+    }
     if (page == PL_PAGE_REVERB || page == PL_PAGE_PITCH) {
         int pitch = page == PL_PAGE_PITCH;
         if (!m->have || enc <= 0 || enc > (pitch ? PL_PITCH_KNOBS : PL_REVERB_KNOBS)) {
@@ -405,6 +429,7 @@ const uint8_t *pl_model_raw(const pl_model_t *m, int page)
     if (page == PL_PAGE_REVERB) {
         return m->reverb;
     }
+    if (pl_is_shape(page)) return m->shape[page - PL_SHAPE1];
     if (page == PL_PAGE_PITCH) {
         return m->pitch;
     }
@@ -607,6 +632,13 @@ int pl_model_grids_cell(pl_model_t *m, int slot, int part, int step, int lv)
 int pl_model_grids_pat(pl_model_t *m, int slot, const pl_grids_pat_t *pat)
 {
     return gpat_ok(m, slot) && pl_grids_user_set(m->gpat, slot, pat);
+}
+
+int pl_model_poly_plan(const pl_model_t *m, int voice, int count)
+{
+    uint8_t types[PL_VOICES] = {m->raw[PL_PAGE_SYNTH1][1], m->raw[PL_PAGE_SYNTH1 + 1][1],
+                               m->raw[PL_PAGE_LAYER1][1], m->raw[PL_PAGE_LAYER1 + 1][1]};
+    return pl_poly_plan(m->route, types, voice, count);
 }
 
 int pl_model_voice_route(pl_model_t *m, int voice, int mode, int target)

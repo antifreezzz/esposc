@@ -30,7 +30,7 @@ TEST(test_synth_mix)
         CHECK(hit(mpage, 3, 0, 0, PL_PAGE_BUS, 3 + 3 * v));
         CHECK(hit(mpage, 4, 0, 0, sp, 9));
         CHECK(hit(mpage, 4, 7, 0, sp, 8));
-        CHECK(none(mpage, 4, PL_TYPE_PETRI, 0) && none(mpage, 4, PL_TYPE_OFF, 0));
+        CHECK(hit(mpage, 4, PL_TYPE_PETRI, 0, PL_SHAPE1 + v, SH_TRANS) && none(mpage, 4, PL_TYPE_OFF, 0));
         for (int k = 0; k < 3; k++) {
             CHECK(hit(mpage, 5 + k, 0, 0, sp, 13 + k));
             CHECK(hit(mpage, 5 + k, PL_TYPE_PETRI, 0, sp, 13 + k));
@@ -38,7 +38,10 @@ TEST(test_synth_mix)
         }
         CHECK(hit(mpage, 8, 0, 0, PL_PAGE_REVERB, 1 + v));
         CHECK(hit(mpage, 8, PL_TYPE_OFF, 0, PL_PAGE_REVERB, 1 + v));
-        for (int e = 9; e < PL_KNOBS; e++) {
+        CHECK(hit(mpage, 9, 0, 0, PL_SHAPE1 + v, SH_OCT));
+        CHECK(hit(mpage, 10, 0, 0, PL_SHAPE1 + v, SH_FINE));
+        CHECK(hit(mpage, 11, 0, 0, PL_SHAPE1 + v, SH_FILTER));
+        for (int e = 12; e < PL_KNOBS; e++) {
             CHECK(none(mpage, e, 0, 0));
         }
     }
@@ -69,7 +72,7 @@ TEST(test_targets_valid)
                 for (int enc = 1; enc < PL_KNOBS; enc++) {
                     int p, e;
                     if (pl_mix_target_route(page, enc, t, r, &p, &e)) {
-                        CHECK(p >= 0 && (p < PL_PAGES || p == PL_PAGE_REVERB) && e >= 1 && e < PL_KNOBS);
+                        CHECK(p >= 0 && (p < PL_PAGES || p == PL_PAGE_REVERB || pl_is_shape(p)) && e >= 1 && e < PL_KNOBS);
                         int synth = p == PL_PAGE_SYNTH1 || p == PL_PAGE_SYNTH1 + 1 || p == PL_PAGE_LAYER1 || p == PL_PAGE_LAYER1 + 1;
                         CHECK(!(synth && e == 1)); // тип синта псевдонимом не крутим
                     }

@@ -26,10 +26,12 @@ typedef struct {
     int petri, petri_knob, petri_freeze; // PETRI звучал, ручки «Чашки» крутили, фриз включали
     double petri_rms, other_rms;          // самое громкое окно с PETRI и без него
     long silent_windows, wide_windows;
-    int finite;
+    int finite, diode;
+    int bass[24], upper[24];
+    int near_ceiling, worst_second;
 } seen_t;
 
-// Обе песни демо прошивки: охват фич одинаковый (акид заморожен, но охват не должен тихо потеряться).
+// Обе песни демо прошивки: охват фич одинаковый на каждом круге.
 static const acid_demo_song_t *const SONGS[] = {&acid_metal_song, &acid_demo_song};
 #define NSONGS (int)(sizeof SONGS / sizeof SONGS[0])
 
@@ -54,6 +56,8 @@ static void play_cycle(seen_t *z, int c)
     z->finite = 1;
     (void)drive0;
     while (acid_demo_cycle(&d) == c) {
+        int bar = d.t / (16 * d.step);
+        int downbeat = d.t % (16 * d.step) == 0;
         int n = acid_demo_events(&d, ev, 96);
         for (int i = 0; i < n; i++) {
             if (ev[i].type == ACID_MIDI_NOTE_ON && ev[i].ch == 1) {
@@ -62,11 +66,24 @@ static void play_cycle(seen_t *z, int c)
             acid_synth_midi(&s, &ev[i]);
         }
         acid_synth_render_lr(&s, l, r, CH);
+        if (downbeat && d.song == &acid_demo_song && bar >= 8 && bar < 32) {
+            // Реальные высоты после ноты и тактового тика, включая переход от FM к пэду.
+            const float a = log2f(440.0f);
+            z->bass[bar - 8] = s.voice[0].nheld ? 69 + lroundf(12 * (s.voice[0].target_log2 - a)) : -1;
+            z->upper[bar - 8] = s.voice[1].nheld ? 69 + lroundf(12 * (s.voice[1].target_log2 - a)) : -1;
+        }
+        if (s.voice[0].type == 0 && s.voice[0].shape.mode == SH_DIODE && s.voice[0].nheld)
+            z->diode = 1;
         for (int i = 0; i < CH; i++) {
             z->finite &= isfinite(l[i]) && isfinite(r[i]);
+            z->near_ceiling += (fabsf(l[i]) > 0.49f) + (fabsf(r[i]) > 0.49f);
             sl += (double)l[i] * l[i] + (double)r[i] * r[i];
             sd += (double)(l[i] - r[i]) * (l[i] - r[i]);
             ss += (double)(l[i] + r[i]) * (l[i] + r[i]);
+        }
+        if (d.t % (WIN / CH) == 0) {
+            if (z->near_ceiling > z->worst_second) z->worst_second = z->near_ceiling;
+            z->near_ceiling = 0;
         }
         int pet = 0;
         for (int k = 0; k < ACID_VOICES; k++) {
@@ -172,6 +189,23 @@ static void coverage(const acid_demo_song_t *song)
     seen_t z;
     for (int c = 0; c < 3; c++) {
         play_cycle(&z, c);
+        if (song == &acid_demo_song) {
+            const int rise[] = {3, 5, 7};
+            for (int i = 0; i < 16; i++) {
+                int shift = i >= 9 && i < 15 ? rise[(i - 9) / 2] : 0;
+                CHECK_NEAR(z.bass[i], 45 + shift, 0);
+                CHECK_NEAR(z.upper[i], 69 + shift, 0);
+            }
+            // Сохраняем исходную фазу квадрата с пэдом. На следующих кругах его ступени случайны.
+            const int pad_roots[] = {45, 50, 50, 48, 48, 43, 43, 45};
+            for (int i = 16; i < 24; i++) {
+                if (!c) CHECK_NEAR(z.bass[i], pad_roots[i - 16], 0);
+                CHECK_NEAR(z.upper[i] - z.bass[i], 12, 0);
+            }
+        } else {
+            CHECK(z.diode);
+            CHECK(z.worst_second < 2 * WIN / 50); // меньше 2% у потолка за любую полную секунду
+        }
         CHECK(z.wave[0] && z.wave[1]);
         CHECK(count(z.models, ACID_TYPES, 1) >= 5);
         CHECK(z.drum[36] && z.drum[38] && z.drum[39] && z.drum[42] && z.drum[46]);

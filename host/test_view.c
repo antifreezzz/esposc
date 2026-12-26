@@ -69,14 +69,15 @@ TEST(test_mix_cell_shows_target)
     int tp, te;
     CHECK(pl_view_mix(&m, PL_PAGE_MIX_SYN1, 1, &tp, &te) && tp == PL_PAGE_BUS && te == 1);
     CHECK(!pl_view_mix(&m, 0, 3, &tp, &te) && !pl_view_mix(&m, PL_USER_FIRST, 1, &tp, &te));
-    // TRANS по типу синта: 303 - E10, Plaits - E9, у чашки слота нет
+    // TRANS по типу синта: 303 - E10, Plaits - E9, у чашки SHAPE
     m.raw[PL_PAGE_SYNTH1][1] = 0;
     CHECK(pl_view_mix(&m, PL_PAGE_MIX_V1, 4, &tp, &te) && tp == PL_PAGE_SYNTH1 && te == 9);
     m.raw[PL_PAGE_SYNTH1][1] = 4;
     CHECK(pl_view_mix(&m, PL_PAGE_MIX_V1, 4, &tp, &te) && te == 8);
     m.raw[PL_PAGE_SYNTH1][1] = PL_TYPE_PETRI;
     pl_view_cell(&m, PL_PAGE_MIX_V1, 4, &c);
-    CHECK(c.label == NULL && !pl_view_mix(&m, PL_PAGE_MIX_V1, 4, &tp, &te));
+    CHECK(c.label && pl_view_mix(&m, PL_PAGE_MIX_V1, 4, &tp, &te));
+    CHECK(tp == PL_SHAPE1 && te == SH_TRANS && c.v == 64);
     // V4 MIX симметричен: OFF скрывает TRANS и перегруз, при активном типе - своя шина BUS V4.
     m.raw[PL_PAGE_LAYER1 + 1][1] = PL_TYPE_OFF;
     pl_view_cell(&m, PL_PAGE_MIX_V4, 4, &c);
@@ -249,12 +250,12 @@ TEST(test_voice_actions)
         int g = PL_GRP_V1 + v;
         int page = pl_ia_tab(g, 0)->page;
         m.raw[page][1] = 0;
-        CHECK(pl_view_voice_actions(&m, page, actions) == 3);
+        CHECK(pl_view_voice_actions(&m, page, actions) == 4);
         for (int draw = 0; draw < 2; draw++) {
             m.raw[page][1] = draw ? PL_TYPE_DRAW : PL_TYPE_PETRI;
             int n = pl_view_voice_actions(&m, page, actions);
             CHECK(n == 4);
-            CHECK(!strcmp(actions[0], "ROUTE") && !strcmp(actions[1], draw ? "DRAW" : "DISH"));
+            CHECK(!strcmp(actions[0], "SHAPE") && !strcmp(actions[1], draw ? "DRAW" : "DISH"));
             CHECK(!strcmp(actions[2], "PATCH") && !strcmp(actions[3], "+MOD"));
             for (int i = 0; i < n; i++) {
                 int x0, x1;

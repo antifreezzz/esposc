@@ -274,12 +274,12 @@ TEST(test_blob_old_versions_rejected)
     acid_synth_init(s, SR);
     static uint8_t blob[ACID_SYNTH_BLOB];
     CHECK(acid_synth_export(s, blob, sizeof blob) == ACID_SYNTH_BLOB);
-    CHECK(blob[3] == 13);
+    CHECK(blob[3] == 14);
     for (int ver = 1; ver <= 12; ver++) {
         blob[3] = (uint8_t)ver;
         CHECK(acid_synth_import(s, blob, sizeof blob) == 0); // прежние AS5 v1..v12 отвергаются
     }
-    blob[3] = 13;
+    blob[3] = 14;
     CHECK(acid_synth_import(s, blob, sizeof blob) == 1);
 }
 

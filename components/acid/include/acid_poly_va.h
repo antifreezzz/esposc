@@ -2,6 +2,8 @@
 
 #include <stdint.h>
 
+#include "acid_poly_tail.h"
+
 // Нативный полифонический VA-движок (тип 27 POLY VA): 6 голосов внутри одного слота.
 // Голос: два PolyBLEP-осциллятора (пила/импульс/треугольник, расстройка и ширина),
 // суб-осциллятор на октаву ниже, 2-полюсный TPT SVF (LP) с AD-огибающей фильтра
@@ -44,6 +46,7 @@ typedef struct {
     float g, k, a1, a2, a3;
     int ctrl;        // сброшен в 0 при смене частоты/параметров (совместимость)
     int wave_mode;   // снимок формы голоса
+    float last; // последний вклад голоса в сумму до общей обработки
 } acid_poly_va_voice_t;
 
 typedef struct {
@@ -63,6 +66,7 @@ typedef struct {
     float base_a1, base_a2, base_a3; // кеш SVF при fenv = 0 (без exp2/tan/rcp)
     uint32_t age;    // счётчик нажатий
     acid_poly_va_voice_t v[ACID_POLY_VA_VOICES];
+    acid_poly_tail_t tail;
 } acid_poly_va_t;
 
 void acid_poly_va_init(acid_poly_va_t *e, float sr);

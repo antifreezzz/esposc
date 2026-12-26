@@ -2,6 +2,8 @@
 
 #include <stdint.h>
 
+#include "acid_poly_tail.h"
+
 // Нативный полифонический Rhodes/DX-FM электропиано (тип 28 POLY EP): 6 голосов внутри слота.
 // 256-точечная таблица синуса (линейная интерполяция, 0 libm), FM-модулятор звона (tine, 14:1)
 // с кейтрекингом индекса от ноты, bark-атака от силы, tremolo, tilt EQ, ноль сэмплов во флэше.
@@ -33,6 +35,7 @@ typedef struct {
     float inc1, inc2, incm;
     float amp, tine_env, bark_env;
     int ctrl;
+    float last; // последний вклад голоса в сумму до общей обработки
 } acid_poly_ep_voice_t;
 
 typedef struct {
@@ -45,6 +48,7 @@ typedef struct {
     float lp;        // состояние моно tilt EQ
     uint32_t age;
     acid_poly_ep_voice_t v[ACID_POLY_EP_VOICES];
+    acid_poly_tail_t tail;
 } acid_poly_ep_t;
 
 void acid_poly_ep_init(acid_poly_ep_t *e, float sr);

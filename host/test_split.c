@@ -515,6 +515,28 @@ static void eco_reset(acid_synth_t *s, const int routes[4])
 }
 
 // Единый Auto-Eco: приоритет LAYER -> DUO -> POLY -> OWN, POLY-группа целиком, гистерезис возврата.
+TEST(test_eco_idle_models)
+{
+    static acid_synth_t s;
+    const int own[] = {0, 0, 0, 0};
+    eco_reset(&s, own);
+    for (int k = 0; k < 4; k++) {
+        sched_slot_set(&s.voice[k], 21, 0);
+        s.voice[k].pend_note = -1;
+        s.sched_us[k] = k ? 5 : 136;
+    }
+    s.voice[0].nheld = 1;
+    s.sched_fx_us = 180;
+    s.sched_side_us = s.sched_drums_us = 90;
+    s.sched_rev_us = 60;
+    s.sched_ev_us = 40;
+    acid_sched_auto_eco(&s);
+    for (int k = 0; k < 4; k++) CHECK(!s.auto_half[k]);
+    for (int k = 1; k < 4; k++) s.voice[k].nheld = 1;
+    acid_sched_auto_eco(&s);
+    CHECK(s.auto_half[0] || s.auto_half[1] || s.auto_half[2] || s.auto_half[3]);
+}
+
 TEST(test_sched_auto_eco)
 {
     static acid_synth_t s;
@@ -623,6 +645,7 @@ int main(void)
     RUN(test_sched_slot_cost);
     RUN(test_split_choose);
     RUN(test_sched_note_on_table_fallback);
+    RUN(test_eco_idle_models);
     RUN(test_sched_auto_eco);
     RUN(test_split_demo_bit_exact);
     RUN(test_split_stress_bit_exact);

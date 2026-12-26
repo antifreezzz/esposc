@@ -119,6 +119,7 @@ void acid_poly_va_init(acid_poly_va_t *e, float sr)
 
 void acid_poly_va_reset(acid_poly_va_t *e)
 {
+    e->tail = (acid_poly_tail_t){0};
     for (int k = 0; k < ACID_POLY_VA_VOICES; k++) {
         acid_poly_va_voice_t *v = &e->v[k];
         v->note = -1;
@@ -152,6 +153,7 @@ void acid_poly_va_set_rate(acid_poly_va_t *e, float sr)
 
 int acid_poly_va_active(const acid_poly_va_t *e)
 {
+    if (e->tail.left) return 1;
     for (int k = 0; k < ACID_POLY_VA_VOICES; k++) {
         if (e->v[k].active) {
             return 1;
@@ -215,6 +217,8 @@ void acid_poly_va_note_on(acid_poly_va_t *e, int note, float hz, float vel, int 
         }
     }
     acid_poly_va_voice_t *v = pva_alloc(e);
+    if (v->active) acid_poly_tail_add(&e->tail, v->last, e->sr);
+    v->last = 0.0f;
     v->age = ++e->age;
     v->note = note;
     v->gate = 1;
@@ -397,7 +401,7 @@ int acid_poly_va_render(acid_poly_va_t *e, float *out, int n)
         return 0;
     }
     memset(out, 0, (size_t)n * sizeof *out);
-    int had = 0;
+    int had = e->tail.left > 0;
     const float pw = e->pw;
     const float poff = 1.0f - pw;
     const float pwt = 2.0f * poff;
@@ -444,6 +448,7 @@ int acid_poly_va_render(acid_poly_va_t *e, float *out, int n)
         float amp = v->amp, ic1 = v->ic1, ic2 = v->ic2;
         float gain = v->vel * v->accent * 0.29f; // 0.5 * 0.58: 0.58 внесён в усиление фильтра
         int gate = v->gate, stage = v->stage, note = v->note, active = v->active;
+        float previous_sum = out[n - 1];
         int produced = n;
         had = 1;
         switch (v->wave_mode) {
@@ -476,6 +481,8 @@ int acid_poly_va_render(acid_poly_va_t *e, float *out, int n)
         v->gate = gate;
         v->stage = stage;
         v->note = note;
+        v->last = out[n - 1] - previous_sum;
     }
+    acid_poly_tail_mix(&e->tail, out, n);
     return had;
 }

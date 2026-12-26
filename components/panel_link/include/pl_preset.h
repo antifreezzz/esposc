@@ -14,16 +14,18 @@
 uint32_t pl_crc32(const void *data, size_t len);
 
 typedef struct {
-    uint8_t magic[4];        // {'P','T','1',2}
+    uint8_t magic[4];        // {'P','T','1',3}
     uint8_t used;            // 1 - занят
     uint8_t type;            // 0..29 (PL_TYPES = 30, включая POLY VA/EP и OFF)
     uint8_t sound[PL_KNOBS]; // ручки страницы голоса [0..15]
     uint8_t glide;           // pitch[1] / pitch[2] для V1/V2
     uint8_t pad;
+    uint8_t shape[PL_KNOBS];
     uint32_t crc32;          // CRC32 по байтам до поля crc32
 } pl_patch_t;
 
 int pl_patch_capture(pl_patch_t *out, const pl_model_t *m, int voice);
+int pl_patch_unpack(pl_patch_t *p);
 int pl_patch_valid(const pl_patch_t *p);
 int pl_patch_can_load(const pl_patch_t *p, int voice);
 int pl_patch_apply_model(pl_model_t *m, const pl_patch_t *p, int voice);
@@ -33,7 +35,7 @@ typedef struct {
 } pl_proj_lock_t;
 
 typedef struct {
-    uint8_t magic[4]; // {'P','J','1',5}
+    uint8_t magic[4]; // {'P','J','1',6}
     uint8_t used;     // 1 - занят
     uint8_t bpm;
     pl_voice_route_t route[PL_VOICES];
@@ -55,12 +57,13 @@ typedef struct {
     uint8_t mod_draw_used;                           // форму правил пользователь
     pl_dseq_dump_t dseq;
     uint8_t wt[PL_WT_CELLS][PL_WT_POINTS];           // 2D-вейвтейбл 4x4 (DRAW)
+    uint8_t shape[PL_VOICES][PL_KNOBS] __attribute__((aligned(4)));
     uint32_t crc32;
 } pl_proj_blob_t;
 
 int pl_proj_capture(pl_proj_blob_t *out, const pl_model_t *m);
 int pl_proj_valid(const pl_proj_blob_t *b);
-// Проект в нынешнем формате PJ1\x05; старые версии PJ1 отвергаются. 1 - годен.
+// При чтении PJ1 v5 проверяется прежняя CRC, затем добавляется SHAPE. 1 - годен.
 int pl_proj_unpack(pl_proj_blob_t *b);
 int pl_proj_apply_model(pl_model_t *m, const pl_proj_blob_t *b);
 void pl_proj_init_model(pl_model_t *m);

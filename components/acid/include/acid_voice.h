@@ -33,8 +33,8 @@ static inline int acid_voice_layer_on(const acid_voice_t *lv)
 }
 
 // Высота ноты с учетом строя и тональности (только на событиях, не в рендере).
-float acid_voice_note_log2(const acid_synth_t *s, int note);
-float acid_voice_note_hz(const acid_synth_t *s, int note);
+float acid_voice_note_log2(const acid_synth_t *s, const acid_voice_t *v, int note);
+float acid_voice_note_hz(const acid_synth_t *s, const acid_voice_t *v, int note);
 int acid_voice_slot_note(const acid_synth_t *s, const acid_voice_t *v, int note);
 
 // Стек удерживаемых нот и отпускание.

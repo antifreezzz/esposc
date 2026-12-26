@@ -431,6 +431,9 @@ static void send_snapshot(void)
     for (int e = 0; e < ACID_PITCH_KNOBS; e++) {
         snap2.pitch[e] = (uint8_t)acid_synth_knob(s_synth, ACID_PAGE_PITCH, e + 1);
     }
+    uint8_t shape[PL_VOICES][PL_KNOBS];
+    for (int k = 0; k < PL_VOICES; k++) memcpy(shape[k], s_synth->voice[k].shape.raw, PL_KNOBS);
+    send(PL_SHAPE_STATE, shape, sizeof shape);
     send(PL_SNAPSHOT, &snap, sizeof snap);
     send(PL_SNAPSHOT2, &snap2, sizeof snap2); // вторая часть снимка: BSP, подхват, реверб, pitch
 }
@@ -584,7 +587,7 @@ static void link_task(void *arg)
                         __atomic_fetch_or(&s_rx_pending, 1u << RX_PETRI, __ATOMIC_RELEASE);
                         s_petri_count++;
                     }
-                } else if (((type >= PL_SEQ_STEP && type <= PL_SEQ_BPM) || type == PL_SEQ_SCALE || type == PL_SEQ_LEN || type == PL_SEQ_DIV || type == PL_SEQ_DUP || type == PL_VOICE_ROUTE || type == PL_SEQ_LOCK || type == PL_SEQ_HOLD || type == PL_SEQ_COPY) && len <= PANEL_SEQ_MAX) {
+                } else if (((type >= PL_SEQ_STEP && type <= PL_SEQ_BPM) || type == PL_SEQ_SCALE || type == PL_SEQ_LEN || type == PL_SEQ_DIV || type == PL_SEQ_DUP || type == PL_VOICE_ROUTE || type == PL_POLY_SIZE || type == PL_SEQ_LOCK || type == PL_SEQ_HOLD || type == PL_SEQ_COPY) && len <= PANEL_SEQ_MAX) {
                     seq_frame_t f = {.type = type};
                     memcpy(f.p, p, len);
                     rx_push(s_seq_q, RX_SEQ, &f);

@@ -90,16 +90,37 @@ static int split_min_crit(const acid_sched_cost_t *c, const int eff[ACID_VOICES]
     return c->ev + best;
 }
 
+// После отпускания цена хвоста уже видна в замере. Выбранный тип сам
+// по себе не повод бронировать весь бюджет (особенно для POLY на 6 нот).
+static int reserve_us(const acid_voice_t *v)
+{
+    if (!v->nheld && v->pend_note < 0 && !v->fade && !v->switch_pending) return 0;
+    int price = acid_sched_table_chunk_us(v);
+    if (v->type == v->sel_type && (v->type == ACID_TYPE_POLY_VA || v->type == ACID_TYPE_POLY_EP)) {
+        int n = v->type == ACID_TYPE_POLY_VA ? acid_poly_va_voices_active(&v->poly.va)
+                                             : acid_poly_ep_voices_active(&v->poly.ep);
+        // Плата: ~90 мкс за первую ноту, до 65 за каждую следующую, блок 96.
+        if (n > 0 && n < 6) price = (100 + 65 * (n - 1) + (v->drv.drive ? DRIVE_COST_US : 0) + 1) / 3;
+    }
+    // S3, мкс за 32: LP24 на сумме +12, FAT/DIODE +23..25.
+    // На 303 и PETRI они заменяют штатную лестницу.
+    int filter = v->shape.raw[SH_FILTER];
+    if (filter) {
+        int replaces = v->sel_type == 0 || v->sel_type == ACID_TYPE_PETRI;
+        if (filter >= SH_LADDER) price += replaces ? 12 : 26;
+        else if (!replaces) price += 14;
+    }
+    return price;
+}
+
 // Цена голоса для планировщика: max(измеренной, табличной) на note-on/активном движке.
 static int voice_sched_cost(const acid_synth_t *s, int k, int measured)
 {
     int cost = measured;
     if (s) {
         const acid_voice_t *v = &s->voice[k];
-        int active = v->type != ACID_TYPE_OFF &&
-                     (v->nheld > 0 || v->pend_note >= 0 || v->fade != 0 || v->switch_pending != 0 || v->pet != NULL);
-        if (active) {
-            int tc = acid_sched_table_chunk_us(v);
+        int tc = reserve_us(v);
+        if (tc) {
             if (v->half || (k < ACID_VOICES && s->auto_half[k])) {
                 tc = (tc + 1) / 2;
             }
@@ -203,7 +224,7 @@ void acid_sched_auto_eco(acid_synth_t *s)
     int cost48[ACID_VOICES];
     int mask = 0;
     for (int k = 0; k < ACID_VOICES; k++) {
-        int t = acid_sched_table_chunk_us(&s->voice[k]);
+        int t = reserve_us(&s->voice[k]);
         int meas = s->sched_us[k];
         int m48 = s->auto_half[k] ? meas * 2 : meas;
         cost48[k] = t > m48 ? t : m48;
@@ -218,13 +239,18 @@ void acid_sched_auto_eco(acid_synth_t *s)
         .ev = s->sched_ev_us,
         .fx = s->sched_fx_us,
     };
+    int pred = eco_pred(&c, cost48, mask);
+    if (!mask && pred <= ACID_ECO_HIGH_US) {
+        s->eco_calm = 0;
+        return;
+    }
     eco_unit_t units[ACID_VOICES];
     int n = build_units(s, cost48, units);
-    int pred = eco_pred(&c, cost48, mask);
     int old = mask;
     if (pred > ACID_ECO_HIGH_US) {
         for (int i = 0; i < n; i++) {
-            if (units[i].cost <= 0 || (units[i].mask & ~mask) == 0) {
+            // Почти спящий слот не окупит переключение частоты.
+            if (units[i].cost <= 6 || (units[i].mask & ~mask) == 0) {
                 continue;
             }
             mask |= units[i].mask;
@@ -239,7 +265,7 @@ void acid_sched_auto_eco(acid_synth_t *s)
         // Гистерезис: возврат на 48 кГц только после удержания ниже ACID_ECO_LOW_US и одним голосом/группой.
         int restore = -1;
         for (int i = n - 1; i >= 0; i--) {
-            if (units[i].cost <= 0 || (units[i].mask & mask) == 0) {
+            if ((units[i].mask & mask) == 0) {
                 continue;
             }
             int cand = mask & ~units[i].mask;

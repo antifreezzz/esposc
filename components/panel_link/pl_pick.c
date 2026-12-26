@@ -57,7 +57,7 @@ static int is_mod(int page)
 
 int pl_pick_kind(int page, int enc, const uint8_t raw[16])
 {
-    if (page < 0 || (page >= PL_PAGES && !is_mod(page) && page != PL_PAGE_REVERB && page != PL_PAGE_PITCH) ||
+    if (page < 0 || (page >= PL_PAGES && !is_mod(page) && !pl_is_shape(page) && page != PL_PAGE_REVERB && page != PL_PAGE_PITCH) ||
         !pl_knob_label(page, enc, raw)) {
         return PL_PICK_NONE;
     }
@@ -84,7 +84,7 @@ int pl_pick_view(const pl_model_t *m, int page, int enc, int *tp, int *te)
     if (is_mod(page)) { // ручки модулятора: свои списки (форма, синхронизация, запуск)
         return pl_pick_kind(page, enc, m->mod_knob[page - PL_PAGE_MOD1]);
     }
-    if (pl_mix_is(page)) { // вкладка MIX: класс цели, пустой слот - ничего
+    if (pl_mix_is(page) || pl_is_shape(page)) { // вкладка MIX: класс цели, пустой слот - ничего
         if (!pl_view_mix(m, page, enc, tp, te)) {
             return PL_PICK_NONE;
         }

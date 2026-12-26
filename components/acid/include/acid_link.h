@@ -21,7 +21,7 @@ typedef struct {
 // Цели макро ставятся не сразу, а шагом связки: не больше стольких ручек за кусок (пересчёт до ~70 мкс на ручку).
 #define ACID_LINK_PER_CHUNK 2
 #define ACID_LINK_DEFER (ACID_PAGES * ACID_KNOBS)
-#define ACID_LINK_PAGES (ACID_PAGE_PITCH + 3)
+#define ACID_LINK_PAGES (PL_SHAPE1 + ACID_VOICES)
 #define ACID_LINK_LOCKS 8
 
 typedef struct {
@@ -77,6 +77,7 @@ int acid_link_mod_edit(acid_link_t *l, const acid_synth_t *s, int k, int idx, in
 // Событие BSP или демо (src) в синт через фильтр. Возвращает число событий для панели в out (0 или 1).
 int acid_link_midi(acid_link_t *l, acid_synth_t *s, const acid_midi_event_t *ev, int src, acid_link_ev_t *out);
 // Правка с панели, enc с 0 (энкодер 1 не трогает): штатная, своя, MOD, MIX или REVERB. Возвращает 0 или 1 событие.
+int acid_link_poly_size(acid_synth_t *s, int leader, int count);
 int acid_link_panel_set(acid_link_t *l, acid_synth_t *s, int page, int enc, int v, acid_link_ev_t *out);
 // Каждый кусок до рендера: ставит до ACID_LINK_PER_CHUNK отложенных целей макро. Возвращает 0 или 1 событие
 // в out, остальные - acid_link_take.

@@ -555,7 +555,7 @@ TEST(test_blob_v5_all_pages_roundtrip)
     acid_synth_set_knob(&s, ACID_PAGE_BUS, 3, 77);  // V1 DLY
     static uint8_t blob[ACID_SYNTH_BLOB];
     CHECK(acid_synth_export(&s, blob, sizeof blob) == ACID_SYNTH_BLOB);
-    CHECK(blob[3] == 13);
+    CHECK(blob[3] == 14);
 
     acid_synth_init(&b, SR);
     acid_synth_notes_off(&b);
@@ -623,7 +623,7 @@ TEST(test_blob_v4_still_imports)
         acid_synth_notes_off(&b);
         CHECK(acid_synth_import(&b, blob, sizeof blob) == 0); // v4..v12 отвергаются
     }
-    blob[3] = 13;
+    blob[3] = 14;
     acid_synth_init(&b, SR);
     acid_synth_notes_off(&b);
     CHECK(acid_synth_import(&b, blob, sizeof blob) == 1);

@@ -44,6 +44,7 @@ void acid_router_notes_off(acid_synth_t *s);
 // Дрон: 1 - бесконечное звучание синтов и слоёв под управлением TONAL, 0 - отпустить.
 void acid_router_set_drone(acid_synth_t *s, int on);
 // Перестройка дрона по TONAL и TRANS (граница такта, ручки, строй).
+void acid_router_retune(acid_synth_t *s, int leader);
 void acid_router_drone_retune(acid_synth_t *s);
 
 // Граница шага слоя тональности: звучащие ноты по режиму энкодера 6, свежая нота - сразу на новый шаг.

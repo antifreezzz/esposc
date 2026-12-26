@@ -155,6 +155,7 @@ void acid_poly_ep_init(acid_poly_ep_t *e, float sr)
 
 void acid_poly_ep_reset(acid_poly_ep_t *e)
 {
+    e->tail = (acid_poly_tail_t){0};
     for (int k = 0; k < ACID_POLY_EP_VOICES; k++) {
         acid_poly_ep_voice_t *v = &e->v[k];
         v->note = -1;
@@ -188,6 +189,7 @@ void acid_poly_ep_set_rate(acid_poly_ep_t *e, float sr)
 
 int acid_poly_ep_active(const acid_poly_ep_t *e)
 {
+    if (e->tail.left) return 1;
     for (int k = 0; k < ACID_POLY_EP_VOICES; k++) {
         if (e->v[k].active) {
             return 1;
@@ -271,6 +273,8 @@ void acid_poly_ep_note_on(acid_poly_ep_t *e, int note, float hz, float vel, int 
     if (!v) {
         v = ep_alloc(e);
     }
+    if (v->active) acid_poly_tail_add(&e->tail, v->last, e->sr);
+    v->last = 0.0f;
     if (vel < 0.0f) vel = 0.0f;
     if (vel > 1.0f) vel = 1.0f;
     v->age = ++e->age;
@@ -363,7 +367,7 @@ int acid_poly_ep_render(acid_poly_ep_t *e, float *out, int n)
         return 0;
     }
     memset(out, 0, (size_t)n * sizeof *out);
-    int had = 0;
+    int had = e->tail.left > 0;
     const float att_rate = e->att_rate;
     const float decay_coef = e->decay_coef;
     const float rel_coef = e->rel_coef;
@@ -386,6 +390,7 @@ int acid_poly_ep_render(acid_poly_ep_t *e, float *out, int n)
         const float fm0_tab = fm_index * (0.30f * 256.0f);
         const float fm1_tab = fm_index * (0.70f * 256.0f);
         int gate = v->gate, stage = v->stage, note = v->note, active = v->active;
+        float previous_sum = out[n - 1];
         if (had == 0) {
             had = 1;
         }
@@ -461,7 +466,9 @@ int acid_poly_ep_render(acid_poly_ep_t *e, float *out, int n)
         v->gate = gate;
         v->stage = stage;
         v->note = note;
+        v->last = out[n - 1] - previous_sum;
     }
+    acid_poly_tail_mix(&e->tail, out, n);
     if (!had) {
         return 0;
     }

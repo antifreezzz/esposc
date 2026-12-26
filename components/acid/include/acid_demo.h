@@ -41,7 +41,7 @@ typedef struct {
 // vary с круга 1: N - концы плавной ручки плавают на +-N; ACID_DEMO_PICK - одно случайное значение
 // между from и to на часть (круг 0 - from, to может быть и меньше from).
 #define ACID_DEMO_PICK 0xFF
-// Страницы без номера на BSP в ручке демо: ручки идут событием ACID_MIDI_KNOB.
+// Для GRIDS, BUS и PL_SHAPE1..PL_SHAPE1+3 передаём ACID_MIDI_KNOB с индексом ручки от нуля.
 #define ACID_DEMO_GRIDS 100
 #define ACID_DEMO_BUS 101
 #define ACID_DEMO_KNOBS 48 // ручек в части не больше

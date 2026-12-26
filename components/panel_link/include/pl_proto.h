@@ -1,6 +1,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "pl_shape.h"
 
 #include "pl_grids.h"
 
@@ -36,7 +37,7 @@
 // Вкладки MIX для V3 и V4: за подэкранами REVERB/PITCH, номера BSP нет.
 #define PL_PAGE_MIX_V3 (PL_PAGE_PITCH + 1)                // 30
 #define PL_PAGE_MIX_V4 (PL_PAGE_MIX_V3 + 1)               // 31
-#define PL_VIEW_PAGES (PL_PAGE_MIX_V4 + 1)                // 32
+#define PL_VIEW_PAGES (PL_SHAPE1 + PL_VOICES)                     // 36
 #define PL_BSP_MOD_FIRST 19
 #define PL_MOD_TARGETS 4
 // Кадр PL_MOD_POS: выходы модуляторов и следом место каждого в периоде - у LFO фаза 0..255, у огибающей
@@ -46,7 +47,6 @@
 #define PL_MOD_SHAPE_DRAW 8
 #define PL_TARGETS 4
 #define PL_NONE 0xFF
-#define PL_TYPE_PETRI 25   // чашка Петри (на любом голосе)
 #define PL_TYPE_DRAW 26    // свой 2D-вейвтейбл 4x4 (осциллятор DRAW)
 #define PL_TYPE_POLY_VA 27 // полифонический VA (заглушка до 4b)
 #define PL_TYPE_POLY_EP 28 // полифонический EP (заглушка до 4c)
@@ -109,6 +109,8 @@ enum {
     PL_REC_STATE = 53,     // синт -> панель: состояние USB-записи WAV (pl_rec_state_t)
     PL_REC_CTL = 54,       // панель -> синт: команда записи (1 байт, PL_REC_CMD_*)
     PL_LID_PART = 55, PL_LID_CMD = 56, PL_LID_STATE = 57,
+    PL_SHAPE_STATE = 59, // V1..V4 по PL_KNOBS байт
+    PL_POLY_SIZE = 60,   // лидер, число голосов
 };
 
 enum {
@@ -174,10 +176,12 @@ enum { PL_PROJ_INIT = 0, PL_PROJ_BEGIN = 1, PL_PROJ_END = 2 };
 
 // Маршруты нот: совпадают с ACID_ROUTE_* синта.
 enum { PL_ROUTE_OWN = 0, PL_ROUTE_LAYER, PL_ROUTE_DUO, PL_ROUTE_POLY, PL_ROUTES };
-#define PL_VOICES 4
 typedef struct {
     uint8_t mode, target; // mode PL_ROUTE_*, target голос 0..3
 } pl_voice_route_t;
+
+// Маска ведомых, -1 если группа недоступна. count=0 возвращает текущую маску.
+int pl_poly_plan(const pl_voice_route_t routes[PL_VOICES], const uint8_t types[PL_VOICES], int voice, int count);
 
 
 // Свой рисунок Grids в кадре: слот U1..U4 и рисунок (сетка и 96 уровней).

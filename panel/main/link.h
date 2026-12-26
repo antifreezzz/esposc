@@ -50,6 +50,7 @@ void link_grids_pat(int slot, const pl_grids_pat_t *pat);
 void link_wave(int mod, const uint8_t pt[PL_WAVE_POINTS], int used);
 // Ячейка 2D-вейвтейбла DRAW (0..15): 128 точек.
 void link_wt(int cell, const uint8_t pt[PL_WT_POINTS]);
+void link_poly_size(int leader, int count);
 void link_voice_route(int voice, int mode, int target);
 void link_raw(uint8_t type, const void *payload, size_t len);
 void link_proj_ctl(int op);

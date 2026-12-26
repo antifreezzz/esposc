@@ -435,7 +435,9 @@ TEST(test_mix_page_from_bsp)
     CHECK(bsp(5, 70) == 1);
     CHECK(knob(6, 10) == 70); // TRANS у 303 - E10
     int was = knob(ACID_PAGE_BUS, 16);
-    CHECK(bsp(12, 50) == 0); // пустой слот MIX E12
+    CHECK(bsp(10, 65) && ev.page == PL_SHAPE1 && ev.enc == SH_OCT && ev.value == 65);
+    CHECK(bsp(12, SH_DIODE) && ev.page == PL_SHAPE1 && ev.enc == SH_FILTER && ev.value == SH_DIODE);
+    CHECK(bsp(13, 50) == 0); // пустой слот MIX E13
     CHECK(knob(ACID_PAGE_BUS, 16) == was && knob(6, 12) != 50);
     // V4 MIX симметричен V1..V3: панорама идёт на шину BUS V4 PAN.
     acid_synth_set_knob(&s, 11, 1, 0);

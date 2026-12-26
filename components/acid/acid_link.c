@@ -153,7 +153,7 @@ static void type_check(acid_link_t *l, int page, int enc)
 // Значение ручки как на экране: у модулятора - его ручка, у своей страницы - значение слота.
 static int is_sub(int page)
 {
-    return page == ACID_PAGE_REVERB || page == ACID_PAGE_PITCH;
+    return page == ACID_PAGE_REVERB || page == ACID_PAGE_PITCH || pl_is_shape(page);
 }
 
 static int knob_of(const acid_link_t *l, const acid_synth_t *s, int page, int enc)
@@ -391,9 +391,35 @@ int acid_link_midi(acid_link_t *l, acid_synth_t *s, const acid_midi_event_t *ev,
     return report(l, s, page, enc, src, out);
 }
 
+// Размер группы меняется в фазе событий одной командой. При отдельном SET
+// выключение ведомого могло попасть раньше смены маршрута и выключить лидера.
+int acid_link_poly_size(acid_synth_t *s, int leader, int count)
+{
+    if (count < 1) return 0;
+    pl_voice_route_t route[PL_VOICES];
+    uint8_t types[PL_VOICES];
+    for (int k = 0; k < PL_VOICES; k++) {
+        route[k] = (pl_voice_route_t){s->route[k].mode, s->route[k].target};
+        types[k] = s->voice[k].sel_type;
+    }
+    int want = pl_poly_plan(route, types, leader, count);
+    if (want < 0) return 0;
+    int was = pl_poly_plan(route, types, leader, 0);
+    for (int k = 0; k < PL_VOICES; k++) {
+        if (!((was ^ want) & (1 << k))) continue;
+        if (want & (1 << k)) acid_synth_set_route(s, k, ACID_ROUTE_POLY, leader);
+        else {
+            acid_synth_set_route(s, k, ACID_ROUTE_OWN, k);
+            acid_synth_set_knob(s, k < 2 ? PAGE_SYNTH1 + k : ACID_PAGE_LAYER1 + k - 2, TYPE_ENC, ACID_TYPE_OFF);
+        }
+    }
+    return 1;
+}
+
 int acid_link_panel_set(acid_link_t *l, acid_synth_t *s, int page, int enc, int v, acid_link_ev_t *out)
 {
-    if (page < 0 || (page >= ACID_PAGES && !is_sub(page) && !is_user(l, page) && !is_mod(l, page)) || enc <= 0 ||
+    if ((pl_is_shape(page) && !pl_shape_ok(enc, v)) || page < 0 ||
+        (page >= ACID_PAGES && !is_sub(page) && !is_user(l, page) && !is_mod(l, page)) || enc <= 0 ||
         enc >= ACID_KNOBS || (page == ACID_PAGE_REVERB && enc > ACID_REVERB_KNOBS) ||
         (page == ACID_PAGE_PITCH && enc > ACID_PITCH_KNOBS) || v < 0 || v > 127) {
         return 0;

@@ -49,7 +49,10 @@ int pl_mix_target_route(int page, int enc, int type, int route, int *tpage, int 
         case 1: p = PL_PAGE_BUS, e = 1 + 3 * voice; break; // Vk GAIN
         case 2: p = PL_PAGE_BUS, e = 2 + 3 * voice; break; // Vk PAN
         case 3: p = PL_PAGE_BUS, e = 3 + 3 * voice; break; // Vk DLY
-        case 4: p = sp, e = trans_enc(type); break;
+        case 4:
+            if (type == PL_TYPE_PETRI) p = PL_SHAPE1 + voice, e = SH_TRANS;
+            else p = sp, e = trans_enc(type);
+            break;
         case 5:
         case 6:
         case 7:
@@ -58,6 +61,14 @@ int pl_mix_target_route(int page, int enc, int type, int route, int *tpage, int 
             }
             break;
         case 8: p = PL_PAGE_REVERB, e = 1 + voice; break; // Vk RVB
+        case 9:
+        case 10:
+        case 11:
+            if (type != PL_TYPE_OFF) {
+                p = PL_SHAPE1 + voice;
+                e = enc == 9 ? SH_OCT : enc == 10 ? SH_FINE : SH_FILTER;
+            }
+            break;
         default: break;
         }
     }

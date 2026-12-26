@@ -101,6 +101,10 @@ static int is_mod_page(int page)
 
 const char *pl_page_name(int page)
 {
+    if (pl_is_shape(page)) {
+        static const char *const names[] = {"V1 SHAPE", "V2 SHAPE", "V3 SHAPE", "V4 SHAPE"};
+        return names[page - PL_SHAPE1];
+    }
     if (page == PL_PAGE_REVERB) {
         return "REVERB";
     }
@@ -172,6 +176,11 @@ const char *pl_knob_label(int page, int enc, const uint8_t page_raw[16])
     if (is_mod_page(page)) {
         return MOD[enc];
     }
+    if (pl_is_shape(page)) {
+        static const char *const names[] = {NULL, "OCT", "TRANS", "FINE", "FILTER", "CUTOFF", "RES", "ENV",
+                                            "ATTACK", "DECAY", "KEY TRK", "SAT", "ACCENT", "DRIVE", "TONE", "HOWL"};
+        return names[enc];
+    }
     switch (as_synth(page)) {
     case 0: return MIX[enc];
     case 1: return DRUMS[enc];
@@ -204,6 +213,15 @@ static int list_of(int page, int enc, const uint8_t *raw, const char *const **wo
 {
     *words = NULL;
     *lo = 0;
+    if (pl_is_shape(page)) {
+        static const char *const oct[] = {"-3", "-2", "-1", "0", "+1", "+2", "+3"};
+        static const char *const filter[] = {"NATIVE", "LP12", "HP12", "BP", "LP24", "LADDER", "FAT", "DIODE"};
+        if (enc == SH_OCT) *words = oct, *lo = 61, *hi = 67;
+        else if (enc == SH_TRANS) *lo = 52, *hi = 76;
+        else if (enc == SH_FILTER) *words = filter, *hi = SH_MODES - 1;
+        else return 0;
+        return 1;
+    }
     if (page == PL_PAGE_PITCH) {
         if (enc < 1 || enc > 3) {
             return 0;
@@ -326,6 +344,10 @@ const char *pl_value_text(int page, int enc, int v, const uint8_t page_raw[16], 
 {
     const char *const *w;
     int lo, hi;
+    if (pl_is_shape(page) && enc == SH_FINE) {
+        snprintf(buf, 12, "%+d ct", (int)(uint8_t)v - 64);
+        return buf;
+    }
     if (is_mod_page(page)) {
         if (list_of(page, enc, page_raw, &w, &lo, &hi) && v >= lo && v <= hi) {
             return w[v - lo];
@@ -373,7 +395,7 @@ uint32_t pl_page_color(int page)
     if (page == PL_PAGE_REVERB) {
         return PAGE_COLOR[8];
     }
-    if (page == PL_PAGE_PITCH) {
+    if (page == PL_PAGE_PITCH || pl_is_shape(page)) {
         return PAGE_COLOR[6];
     }
     if (is_mod_page(page)) {
@@ -387,6 +409,7 @@ uint32_t pl_knob_color(int page, int enc, const uint8_t page_raw[16])
     if (!pl_knob_label(page, enc, page_raw)) {
         return 0;
     }
+    if (pl_is_shape(page)) return enc < SH_FILTER ? 0x8fc4d8 : 0x7fd1c0;
     if (is_mod_page(page)) { // форма, время и запуск, огибающая, глубины
         return enc <= 4 ? 0xc4a6e0 : enc <= 7 ? 0x8fc4d8 : enc == 8 ? 0xffb648 : 0xe39bb0;
     }

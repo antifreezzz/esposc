@@ -45,10 +45,14 @@ static void note_trig(acid_synth_t *s, acid_voice_t *v, int vel)
 // Новая нота голоса: со слайдом только глайд, без него перезапуск огибающих.
 void acid_router_voice_note(acid_synth_t *s, acid_voice_t *v, int note, int accent, int slide)
 {
-    v->target_log2 = acid_voice_note_log2(s, note);
+    v->target_log2 = acid_voice_note_log2(s, v, note);
     // Акцент громкости действует и на слайде, огибающие при этом не перезапускаются.
     v->accent_gain = accent ? v->accent_amt : 1.0f;
     v->accented = accent != 0;
+    if (!slide || v->type == ACID_TYPE_PETRI || v->type == ACID_TYPE_POLY_VA || v->type == ACID_TYPE_POLY_EP) {
+        v->shape.env = 1;
+        v->shape.attack = 0;
+    }
     if (slide) {
         v->gphase = 0.0f;
         v->gliding = 1;
@@ -83,13 +87,13 @@ static void note_on_ex(acid_synth_t *s, acid_voice_t *v, int note, int vel, uint
         int sn = acid_voice_slot_note(s, v, note);
         acid_router_voice_note(s, v, sn, vel > ACCENT_VEL, 1);
         if (v->type == ACID_TYPE_PETRI && v->pet) {
-            acid_petri_move(v->pet, old, note, acid_voice_note_hz(s, sn));
+            acid_petri_move(v->pet, old, note, acid_voice_note_hz(s, v, sn));
         } else if (v->type == ACID_TYPE_POLY_VA) {
             acid_poly_va_notes_off(&v->poly.va);
-            acid_poly_va_note_on(&v->poly.va, note, acid_voice_note_hz(s, sn), (float)vel / 127.0f, vel > ACCENT_VEL);
+            acid_poly_va_note_on(&v->poly.va, note, acid_voice_note_hz(s, v, sn), (float)vel / 127.0f, vel > ACCENT_VEL);
         } else if (v->type == ACID_TYPE_POLY_EP) {
             acid_poly_ep_notes_off(&v->poly.ep);
-            acid_poly_ep_note_on(&v->poly.ep, note, acid_voice_note_hz(s, sn), (float)vel / 127.0f, vel > ACCENT_VEL);
+            acid_poly_ep_note_on(&v->poly.ep, note, acid_voice_note_hz(s, v, sn), (float)vel / 127.0f, vel > ACCENT_VEL);
         }
         v->ctrl_left = 0;
         return;
@@ -119,13 +123,13 @@ static void note_on_ex(acid_synth_t *s, acid_voice_t *v, int note, int vel, uint
     acid_router_voice_note(s, v, acid_voice_slot_note(s, v, note), vel > ACCENT_VEL, slide);
     if (v->type == ACID_TYPE_PETRI && v->pet) {
         // Парафония: у каждой ноты свой голос, огибающая фильтра бьёт на каждой (слайда нет).
-        acid_petri_note_on(v->pet, note, acid_voice_note_hz(s, acid_voice_slot_note(s, v, note)), vel);
+        acid_petri_note_on(v->pet, note, acid_voice_note_hz(s, v, acid_voice_slot_note(s, v, note)), vel);
         acid_vfilt_decay_trigger(&v->fenv, 1.0f);
     } else if (v->type == ACID_TYPE_POLY_VA) {
-        acid_poly_va_note_on(&v->poly.va, note, acid_voice_note_hz(s, acid_voice_slot_note(s, v, note)),
+        acid_poly_va_note_on(&v->poly.va, note, acid_voice_note_hz(s, v, acid_voice_slot_note(s, v, note)),
                              (float)vel / 127.0f, vel > ACCENT_VEL);
     } else if (v->type == ACID_TYPE_POLY_EP) {
-        acid_poly_ep_note_on(&v->poly.ep, note, acid_voice_note_hz(s, acid_voice_slot_note(s, v, note)),
+        acid_poly_ep_note_on(&v->poly.ep, note, acid_voice_note_hz(s, v, acid_voice_slot_note(s, v, note)),
                              (float)vel / 127.0f, vel > ACCENT_VEL);
     }
     v->ctrl_left = 0; // новая нота: пересчитать сразу
@@ -615,27 +619,34 @@ void acid_router_notes_off(acid_synth_t *s)
 // Перестройка дрона по 9 TONAL и TRANS: на границе такта и сразу при повороте ручки.
 void acid_router_drone_retune(acid_synth_t *s)
 {
+    acid_router_retune(s, -1);
+}
+
+void acid_router_retune(acid_synth_t *s, int leader)
+{
     for (int i = 0; i < ACID_VOICES; i++) {
         acid_voice_t *v = &s->voice[i];
         if (v->nheld == 0) {
             continue;
         }
+        if (leader >= 0 && i != leader &&
+            !(s->route[i].mode == ACID_ROUTE_POLY && s->route[i].target == leader)) continue;
         int top = v->held[v->nheld - 1];
-        float target = acid_voice_note_log2(s, acid_voice_slot_note(s, v, top));
+        float target = acid_voice_note_log2(s, v, acid_voice_slot_note(s, v, top));
         if (v->type == ACID_TYPE_PETRI && v->pet) {
             for (int k = 0; k < v->nheld; k++) {
                 int n = v->held[k];
-                acid_petri_retune(v->pet, n, acid_voice_note_hz(s, acid_voice_slot_note(s, v, n)));
+                acid_petri_retune(v->pet, n, acid_voice_note_hz(s, v, acid_voice_slot_note(s, v, n)));
             }
         } else if (v->type == ACID_TYPE_POLY_VA) {
             for (int k = 0; k < v->nheld; k++) {
                 int n = v->held[k];
-                acid_poly_va_retune(&v->poly.va, n, acid_voice_note_hz(s, acid_voice_slot_note(s, v, n)));
+                acid_poly_va_retune(&v->poly.va, n, acid_voice_note_hz(s, v, acid_voice_slot_note(s, v, n)));
             }
         } else if (v->type == ACID_TYPE_POLY_EP) {
             for (int k = 0; k < v->nheld; k++) {
                 int n = v->held[k];
-                acid_poly_ep_retune(&v->poly.ep, n, acid_voice_note_hz(s, acid_voice_slot_note(s, v, n)));
+                acid_poly_ep_retune(&v->poly.ep, n, acid_voice_note_hz(s, v, acid_voice_slot_note(s, v, n)));
             }
         }
         if (target == v->target_log2) {
@@ -703,10 +714,10 @@ void acid_router_tonal_boundary(acid_synth_t *s)
         if (mode == 0) {
             continue;
         }
-        v->target_log2 = acid_voice_note_log2(s, acid_voice_slot_note(s, v, v->held[v->nheld - 1]));
+        v->target_log2 = acid_voice_note_log2(s, v, acid_voice_slot_note(s, v, v->held[v->nheld - 1]));
         for (int k = 0; v->type == ACID_TYPE_PETRI && v->pet && k < v->nheld; k++) {
             int n = v->held[k]; // у PETRI слайда нет: аккорд прыгает весь и в режиме глайда
-            acid_petri_retune(v->pet, n, acid_voice_note_hz(s, acid_voice_slot_note(s, v, n)));
+            acid_petri_retune(v->pet, n, acid_voice_note_hz(s, v, acid_voice_slot_note(s, v, n)));
         }
         if (mode == 1) {
             v->gliding = 1;

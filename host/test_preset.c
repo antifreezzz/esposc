@@ -218,7 +218,7 @@ TEST(test_patch_capture_validate_and_cross_voice)
     m.raw[PL_PAGE_LAYER1][1] = PL_TYPE_OFF;
     CHECK(pl_patch_capture(&pt, &m, 2) && pt.type == PL_TYPE_OFF);
     CHECK(pl_patch_valid(&pt));
-    CHECK(memcmp(pt.magic, "PT1\x02", 4) == 0);
+    CHECK(memcmp(pt.magic, "PT1\x03", 4) == 0);
     for (int v = 0; v < 4; v++) CHECK(pl_patch_can_load(&pt, v));
 
     // V1 с 303/Plaits и glide=3
@@ -237,7 +237,7 @@ TEST(test_patch_capture_validate_and_cross_voice)
     CHECK(pl_patch_valid(&pt));
     pt.magic[3] = 1; // прежний PT1\x01 отвергается
     CHECK(!pl_patch_valid(&pt));
-    pt.magic[3] = 2;
+    pt.magic[3] = 3;
     CHECK(pl_patch_valid(&pt));
 
     // Совместимость V1 -> V2 -> V3 -> V4
@@ -379,6 +379,9 @@ TEST(test_proj_sync_end_to_end_live_synth)
     src.raw[9][2] = 3;
     src.reverb[4] = 88;
     src.pitch[1] = 2;
+    src.shape[0][SH_FILTER] = SH_DIODE;
+    src.shape[1][SH_OCT] = 65;
+    src.shape[2][SH_FINE] = 71;
 
     // MACRO: 1 алиас и 1 макрос
     src.user_t[0][2][0] = (pl_target_t){(6 << 4 | 3), 0, 127};
@@ -500,6 +503,9 @@ TEST(test_proj_sync_end_to_end_live_synth)
     CHECK(acid_synth_route(&live.synth, 3) == ACID_ROUTE_DUO && acid_synth_route_target(&live.synth, 3) == 0);
     CHECK(acid_synth_knob(&live.synth, ACID_PAGE_REVERB, 4) == 88);
     CHECK(acid_synth_knob(&live.synth, ACID_PAGE_PITCH, 1) == 2);
+    CHECK(acid_synth_knob(&live.synth, PL_SHAPE1, SH_FILTER) == SH_DIODE);
+    CHECK(acid_synth_knob(&live.synth, PL_SHAPE1 + 1, SH_OCT) == 65);
+    CHECK(acid_synth_knob(&live.synth, PL_SHAPE1 + 2, SH_FINE) == 71);
 
     CHECK(acid_custom_is_alias(&live.custom, 0, 2));
     CHECK(!acid_custom_is_alias(&live.custom, 0, 3));
@@ -723,7 +729,7 @@ TEST(test_proj_old_versions_rejected)
     m.reverb[8] = 55;
     CHECK(pl_proj_capture(&blob, &m));
     CHECK(pl_proj_valid(&blob));
-    CHECK(memcmp(blob.magic, "PJ1\x05", 4) == 0);
+    CHECK(memcmp(blob.magic, "PJ1\x06", 4) == 0);
     // Проект в нынешнем формате разворачивается целиком, старые версии PJ1 отвергаются.
     static pl_proj_blob_t again;
     again = blob;

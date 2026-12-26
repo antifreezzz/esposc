@@ -10,8 +10,8 @@
 #include "pl_wave.h"
 #include "pl_wt.h"
 
-static const uint8_t PT_MAGIC[4] = {'P', 'T', '1', 2};
-static const uint8_t PJ_MAGIC[4] = {'P', 'J', '1', 5};
+static const uint8_t PT_MAGIC[4] = {'P', 'T', '1', 3};
+static const uint8_t PJ_MAGIC[4] = {'P', 'J', '1', 6};
 static const uint8_t KT_MAGIC[4] = {'K', 'T', '1', 2};
 
 enum {
@@ -22,6 +22,7 @@ enum {
     SYNC_RAW,
     SYNC_REVERB,
     SYNC_PITCH,
+    SYNC_SHAPE,
     SYNC_MOD,
     SYNC_GRIDS,
     SYNC_WAVE,
@@ -66,9 +67,31 @@ int pl_patch_capture(pl_patch_t *out, const pl_model_t *m, int voice)
     out->used = 1;
     out->type = m->raw[sp][1];
     memcpy(out->sound, m->raw[sp], PL_KNOBS);
+    memcpy(out->shape, m->shape[voice], sizeof out->shape);
     out->glide = voice < 2 ? m->pitch[1 + voice] : 0;
     out->crc32 = pl_crc32(out, offsetof(pl_patch_t, crc32));
     return 1;
+}
+
+static const uint8_t shape_default[PL_KNOBS] = PL_SHAPE_DEFAULT;
+
+// В прежних форматах на месте SHAPE находилась контрольная сумма.
+static int legacy_crc(const void *blob, size_t offset)
+{
+    uint32_t crc;
+    memcpy(&crc, (const uint8_t *)blob + offset, sizeof crc);
+    return crc == pl_crc32(blob, offset);
+}
+
+int pl_patch_unpack(pl_patch_t *p)
+{
+    if (p && !memcmp(p->magic, PT_MAGIC, 3) && p->magic[3] == 2) {
+        if (!legacy_crc(p, offsetof(pl_patch_t, shape))) return 0;
+        memcpy(p->shape, shape_default, sizeof p->shape);
+        p->magic[3] = PT_MAGIC[3];
+        p->crc32 = pl_crc32(p, offsetof(pl_patch_t, crc32));
+    }
+    return pl_patch_valid(p);
 }
 
 int pl_patch_valid(const pl_patch_t *p)
@@ -93,6 +116,7 @@ int pl_patch_apply_model(pl_model_t *m, const pl_patch_t *p, int voice)
         return 0;
     }
     int sp = voice_page(voice);
+    memcpy(m->shape[voice], p->shape, sizeof p->shape);
     m->raw[sp][1] = p->type;
     memcpy(&m->raw[sp][2], &p->sound[2], PL_KNOBS - 2);
     if (voice < 2) {
@@ -145,6 +169,7 @@ int pl_proj_capture(pl_proj_blob_t *out, const pl_model_t *m)
     }
     memset(out, 0, sizeof *out);
     memcpy(out->magic, PJ_MAGIC, sizeof PJ_MAGIC);
+    memcpy(out->shape, m->shape, sizeof out->shape);
     out->used = 1;
     uint8_t bpm = (m->seq_have & 1) ? m->seq[0].bpm : (m->seq_have & 2) ? m->seq[1].bpm : 120;
     out->bpm = (bpm >= 60 && bpm <= 200) ? bpm : 120;
@@ -198,8 +223,11 @@ int pl_proj_valid(const pl_proj_blob_t *b)
 
 int pl_proj_unpack(pl_proj_blob_t *b)
 {
-    if (!b || memcmp(b->magic, PJ_MAGIC, sizeof PJ_MAGIC) != 0) {
-        return 0; // старые версии PJ1 отвергаются
+    if (b && !memcmp(b->magic, PJ_MAGIC, 3) && b->magic[3] == 5) {
+        if (!legacy_crc(b, offsetof(pl_proj_blob_t, shape))) return 0;
+        for (int k = 0; k < PL_VOICES; k++) memcpy(b->shape[k], shape_default, PL_KNOBS);
+        b->magic[3] = PJ_MAGIC[3];
+        b->crc32 = pl_crc32(b, offsetof(pl_proj_blob_t, crc32));
     }
     return pl_proj_valid(b);
 }
@@ -266,6 +294,7 @@ int pl_proj_apply_model(pl_model_t *m, const pl_proj_blob_t *b)
         return 0;
     }
     pl_proj_init_model(m);
+    memcpy(m->shape, b->shape, sizeof m->shape);
     m->have = 1;
     // Два прохода: сначала OWN, затем ведомые, иначе цель выше по номеру ещё не готова принять лидера.
     for (int pass = 0; pass < 2; pass++) {
@@ -389,7 +418,9 @@ static int step_raw(pl_proj_sync_t *s, pl_proj_emit_fn emit, void *ctx)
     int sent = 0, p = s->i, e = s->j;
     int synth_page = p == PL_PAGE_SYNTH1 || p == PL_PAGE_SYNTH1 + 1 || p == PL_PAGE_LAYER1 || p == PL_PAGE_LAYER1 + 1;
     int off_type = synth_page && s->blob->raw[p][1] == PL_TYPE_OFF && e > 1;
-    if (!off_type && pl_knob_label(p, e, s->blob->raw[p]) &&
+    int voice = p < PL_PAGE_LAYER1 ? p - PL_PAGE_SYNTH1 : 2 + p - PL_PAGE_LAYER1;
+    int follower = synth_page && s->blob->route[voice].mode == PL_ROUTE_POLY;
+    if (!follower && !off_type && pl_knob_label(p, e, s->blob->raw[p]) &&
         pl_pick_kind(p, e, s->blob->raw[p]) != PL_PICK_TRIGGER) {
         sent = emit_set(emit, ctx, p, e, s->blob->raw[p][e]);
     }
@@ -732,7 +763,16 @@ int pl_proj_sync_step(pl_proj_sync_t *s, pl_proj_emit_fn emit, void *ctx)
             break;
         case SYNC_PITCH:
             sent += emit_set(emit, ctx, PL_PAGE_PITCH, s->i + 1, s->blob->pitch[s->i]);
-            if (++s->i >= PL_PITCH_KNOBS) { s->stage = SYNC_MOD; s->i = 0; s->j = 1; }
+            if (++s->i >= PL_PITCH_KNOBS) { s->stage = SYNC_SHAPE; s->i = 0; s->j = 1; }
+            break;
+        case SYNC_SHAPE:
+            if (s->blob->route[s->i].mode != PL_ROUTE_POLY &&
+                !pl_shape_alias(s->blob->raw[voice_page(s->i)][1], s->j))
+                sent += emit_set(emit, ctx, PL_SHAPE1 + s->i, s->j, s->blob->shape[s->i][s->j]);
+            if (++s->j >= PL_KNOBS) {
+                s->j = 1;
+                if (++s->i >= PL_VOICES) { s->stage = SYNC_MOD; s->i = 0; }
+            }
             break;
         case SYNC_MOD:    sent += step_mod(s, emit, ctx); break;
         case SYNC_GRIDS: {

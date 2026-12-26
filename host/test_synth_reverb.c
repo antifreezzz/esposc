@@ -112,7 +112,7 @@ TEST(test_reverb_blob_import_and_roundtrip)
     }
     uint8_t blob[ACID_SYNTH_BLOB];
     CHECK(acid_synth_export(&a, blob, sizeof blob) == ACID_SYNTH_BLOB);
-    CHECK(blob[3] == 13);
+    CHECK(blob[3] == 14);
     CHECK(acid_synth_import(&b, blob, sizeof blob));
     for (int e = 0; e < ACID_REVERB_KNOBS; e++) {
         CHECK(acid_synth_knob(&b, ACID_PAGE_REVERB, e + 1) == val[e]);
@@ -126,7 +126,7 @@ TEST(test_reverb_blob_import_and_roundtrip)
             CHECK(acid_synth_knob(&b, ACID_PAGE_REVERB, e + 1) == def[e]);
         }
     }
-    blob[3] = 13;
+    blob[3] = 14;
     CHECK(acid_synth_import(&b, blob, sizeof blob - 1) == 0);
     CHECK(acid_synth_import(&b, blob, sizeof blob) == 1);
 }

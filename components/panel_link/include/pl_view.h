@@ -19,7 +19,7 @@ typedef struct {
     char lbuf[20], vbuf[12], sbuf[12]; // label и text могут указывать сюда: структуру не копировать
 } pl_cell_t;
 
-// Панель действий SOUND и MIX голоса. Оставляем место редактору движка рядом с ROUTE.
+// Панель действий SOUND и MIX голоса. На SOUND доступны SHAPE и редактор движка, на MIX всегда есть ROUTE.
 int pl_view_voice_actions(const pl_model_t *m, int page, const char *actions[4]);
 void pl_view_cell(const pl_model_t *m, int page, int enc, pl_cell_t *c);
 const char *pl_view_page_name(int page); // NULL вне 0..15 и страниц модуляторов 23..26
@@ -30,8 +30,7 @@ int pl_view_target(const pl_model_t *m, int page, int enc, int i, int *tenc);
 int pl_view_dish(const pl_model_t *m, int page);
 // На странице есть кнопка редактора 2D-вейвтейбла DRAW: голос V1..V4 с типом DRAW.
 int pl_view_draw(const pl_model_t *m, int page);
-// Слот вкладки MIX инструмента (PL_PAGE_MIX_*): его цель на штатной странице по типам синта и слоя из модели.
-// 1 - цель есть; 0 - страница не MIX или слот пуст. Правки слота слать в цель.
+// Цель ручки MIX или SHAPE с учётом типа синта. 0 — пустой слот или другая страница.
 int pl_view_mix(const pl_model_t *m, int page, int enc, int *tpage, int *tenc);
 // Слот своей страницы - псевдоним (одна цель на весь ход).
 int pl_view_is_alias(const pl_model_t *m, int up, int enc);

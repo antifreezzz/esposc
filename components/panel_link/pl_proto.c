@@ -82,6 +82,8 @@ static int payload_len(uint8_t type)
     case PL_MOD: return (int)sizeof(pl_mod_t);
     case PL_MOD_EDIT: return (int)sizeof(pl_mod_edit_t);
     case PL_MOD_POS: return PL_MOD_POS_LEN;
+    case PL_SHAPE_STATE: return PL_VOICES * PL_KNOBS;
+    case PL_POLY_SIZE: return 2;
     case PL_VOICE_ROUTE: return 3;
     case PL_SEQ_LOCK: return 5;
     case PL_SEQ_HOLD: return 3;
@@ -129,6 +131,32 @@ int pl_pack_seq_dup(uint8_t *out, int synth, int pat)
     out[0] = (uint8_t)synth;
     out[1] = (uint8_t)pat;
     return 2;
+}
+
+int pl_poly_plan(const pl_voice_route_t routes[PL_VOICES], const uint8_t types[PL_VOICES], int voice, int count)
+{
+    if (voice < 0 || voice >= PL_VOICES || count < 0 || count > PL_VOICES ||
+        routes[voice].mode != PL_ROUTE_OWN || types[voice] == PL_TYPE_OFF) return -1;
+    int mask = 0, n = 1, dishes = 0, busy = 0;
+    for (int k = 0; k < PL_VOICES; k++) {
+        if (routes[k].mode != PL_ROUTE_OWN && routes[k].target < PL_VOICES) busy |= 1 << routes[k].target;
+        if (k == voice) continue;
+        if (routes[k].target == voice && routes[k].mode == PL_ROUTE_POLY) {
+            if (!count || n < count) mask |= 1 << k, n++;
+        } else {
+            if (routes[k].target == voice && routes[k].mode == PL_ROUTE_DUO && count > 1) return -1;
+            dishes += types[k] == PL_TYPE_PETRI;
+        }
+    }
+    if (!count) return mask;
+    if (count > 1 && (types[voice] == PL_TYPE_POLY_VA || types[voice] == PL_TYPE_POLY_EP ||
+                      (types[voice] == PL_TYPE_PETRI && dishes + count > 2))) return -1;
+    // Только выключенные слоты без собственных ведомых. Сначала V4 и V3.
+    for (int k = PL_VOICES - 1; k >= 0 && n < count; k--) {
+        if (types[k] == PL_TYPE_OFF && !(busy & (1 << k)) && routes[k].mode != PL_ROUTE_POLY)
+            mask |= 1 << k, n++;
+    }
+    return n == count ? mask : -1;
 }
 
 int pl_pack_voice_route(uint8_t *out, int voice, int mode, int target)

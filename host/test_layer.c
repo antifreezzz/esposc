@@ -166,7 +166,7 @@ TEST(test_layer_knob_page_readback)
     CHECK(acid_synth_knob(&a, 6, 1) == ACID_TYPE_OFF);
 }
 
-// Память ручек прежней версии 2 отвергается чисто: текущая схема v13.
+// Память ручек прежней версии 2 отвергается чисто: текущая схема v14.
 TEST(test_blob_v2_imported)
 {
     init2();
@@ -192,7 +192,7 @@ TEST(test_blob_v3_roundtrip)
     acid_synth_set_knob(&a, ACID_PAGE_LAYER1 + 1, 3, 99);
     static uint8_t blob[ACID_SYNTH_BLOB];
     CHECK(acid_synth_export(&a, blob, sizeof blob) == ACID_SYNTH_BLOB);
-    CHECK(blob[0] == 'A' && blob[3] == 13);
+    CHECK(blob[0] == 'A' && blob[3] == 14);
     CHECK(acid_synth_import(&b, blob, sizeof blob) == 1);
     CHECK(acid_synth_knob(&b, ACID_PAGE_LAYER1 + 1, 1) == 7 && acid_synth_knob(&b, ACID_PAGE_LAYER1 + 1, 3) == 99);
     CHECK(acid_synth_knob(&b, ACID_PAGE_LAYER1, 1) == ACID_TYPE_OFF);

@@ -57,10 +57,21 @@ static void user_src(const pl_model_t *m, int up, int enc, pl_cell_t *c)
 
 int pl_view_mix(const pl_model_t *m, int page, int enc, int *tpage, int *tenc)
 {
+    if (pl_is_shape(page)) {
+        int k = page - PL_SHAPE1;
+        if (m->route[k].mode == PL_ROUTE_POLY) k = m->route[k].target;
+        int sp = k < 2 ? PL_PAGE_SYNTH1 + k : PL_PAGE_LAYER1 + k - 2;
+        int alias = pl_shape_alias(m->raw[sp][1], enc);
+        *tpage = alias ? sp : PL_SHAPE1 + k;
+        *tenc = alias ? alias : enc;
+        return 1;
+    }
     int v = page == PL_PAGE_MIX_V2 ? 1 : page == PL_PAGE_MIX_V3 ? 2 : page == PL_PAGE_MIX_V4 ? 3 : 0;
     int src_page = v < 2 ? PL_PAGE_SYNTH1 + v : PL_PAGE_LAYER1 + (v - 2);
     int route = m->route[v].mode;
-    return pl_mix_target_route(page, enc, m->raw[src_page][1], route, tpage, tenc);
+    if (!pl_mix_target_route(page, enc, m->raw[src_page][1], route, tpage, tenc)) return 0;
+    if (pl_is_shape(*tpage) && route == PL_ROUTE_POLY) *tpage = PL_SHAPE1 + m->route[v].target;
+    return 1;
 }
 
 // Ячейка страницы модулятора: подписи и значения его ручек, под именем глубины - цель.
@@ -107,7 +118,16 @@ void pl_view_cell(const pl_model_t *m, int page, int enc, pl_cell_t *c)
     c->skip = -1;
     c->eff = -1;
     c->color = 0;
-    if (page == PL_PAGE_REVERB || page == PL_PAGE_PITCH) {
+    if (pl_is_shape(page)) {
+        int tp, te;
+        pl_view_mix(m, page, enc, &tp, &te);
+        if (!pl_is_shape(tp)) {
+            pl_view_cell(m, tp, te, c);
+            return;
+        }
+        page = tp;
+    }
+    if (page == PL_PAGE_REVERB || page == PL_PAGE_PITCH || pl_is_shape(page)) {
         const uint8_t *raw = pl_model_raw(m, page);
         c->label = pl_knob_label(page, enc, raw);
         if (!c->label) {
@@ -117,7 +137,8 @@ void pl_view_cell(const pl_model_t *m, int page, int enc, pl_cell_t *c)
         pl_knob_range(page, enc, raw, &c->lo, &c->hi);
         c->color = pl_knob_color(page, enc, raw);
         c->text = pl_value_text(page, enc, c->v, raw, c->vbuf);
-        c->held = (page == PL_PAGE_PITCH ? m->pitch_held : m->reverb_held)[enc];
+        c->bipolar = pl_is_shape(page) && enc == SH_FINE;
+        c->held = (pl_is_shape(page) ? m->shape_held[page - PL_SHAPE1] : page == PL_PAGE_PITCH ? m->pitch_held : m->reverb_held)[enc];
         return;
     }
     if (page >= PL_PAGE_MOD1 && page < PL_PAGE_MOD1 + PL_MOD_PAGES) {
@@ -178,7 +199,7 @@ void pl_view_cell(const pl_model_t *m, int page, int enc, pl_cell_t *c)
 
 const char *pl_view_page_name(int page)
 {
-    if (page == PL_PAGE_REVERB || page == PL_PAGE_PITCH) {
+    if (page == PL_PAGE_REVERB || page == PL_PAGE_PITCH || pl_is_shape(page)) {
         return pl_page_name(page);
     }
     if (page >= PL_PAGE_MOD1 && page < PL_PAGE_MOD1 + PL_MOD_PAGES) {
@@ -235,7 +256,8 @@ const char *pl_view_status(const pl_model_t *m, int linked)
 int pl_view_voice_actions(const pl_model_t *m, int page, const char *actions[4])
 {
     int n = 0;
-    actions[n++] = "ROUTE";
+    if (!pl_mix_is(page)) actions[n++] = "SHAPE";
+    if (!m || (!pl_view_draw(m, page) && !pl_view_dish(m, page))) actions[n++] = "ROUTE";
     if (m && pl_view_draw(m, page)) actions[n++] = "DRAW";
     else if (m && pl_view_dish(m, page)) actions[n++] = "DISH";
     actions[n++] = "PATCH";

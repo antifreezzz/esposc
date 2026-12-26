@@ -12,3 +12,14 @@ entries:
     acid_bank (noflash)
     acid_perc (noflash)
     acid_sched (noflash)
+    # В SEQ атаки, клок и DRIVE делят кэш команд с Plaits и PETRI.
+    # Вынос только горячих функций в пределах памяти, освобождённой паттернами.
+    acid_drive:acid_drive_run_n (noflash)
+    acid_clock:acid_clock_tick (noflash)
+    acid_seq:acid_seq_clock (noflash)
+    acid_seq:acid_seq_take_locks (noflash)
+    acid_dseq:acid_dseq_clock (noflash)
+    acid_synth:acid_synth_midi (noflash)
+    acid_synth:seq_notes (noflash)
+    acid_router:note_on_ex (noflash)
+    acid_router:acid_router_voice_note (noflash)

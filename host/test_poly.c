@@ -456,8 +456,51 @@ TEST(test_poly_router_drone_retune)
     }
 }
 
+// Все шесть голосов заняты. Пять с нулевой громкостью позволяют измерить
+// скачок только у первой ноты, которую вытесняет седьмая.
+TEST(test_poly_steal_continuity)
+{
+    const float rates[] = {48000.0f, 24000.0f};
+    for (int r = 0; r < 2; r++) {
+        acid_poly_va_t va;
+        acid_poly_ep_t ep;
+        acid_poly_va_init(&va, rates[r]);
+        acid_poly_ep_init(&ep, rates[r]);
+        for (int i = 0; i < 6; i++) {
+            float velocity = i == 0 ? 1.0f : 0.0f;
+            acid_poly_va_note_on(&va, 36 + i, 65.4f, velocity, 0);
+            acid_poly_ep_note_on(&ep, 36 + i, 65.4f, velocity, 0);
+        }
+        float va_peak = 0, ep_peak = 0, va_jump = 0, ep_jump = 0;
+        for (int i = 0; i < 240; i++) {
+            float a[CH], b[CH];
+            acid_poly_va_render(&va, a, CH);
+            acid_poly_ep_render(&ep, b, CH);
+            if (i < 160) continue;
+            float va_last = a[CH - 1], ep_last = b[CH - 1];
+            va_peak = fmaxf(va_peak, fabsf(va_last));
+            ep_peak = fmaxf(ep_peak, fabsf(ep_last));
+            acid_poly_va_t va2 = va;
+            acid_poly_ep_t ep2 = ep;
+            acid_poly_va_note_on(&va2, 48, 130.8f, 0.8f, 0);
+            acid_poly_ep_note_on(&ep2, 48, 130.8f, 0.8f, 0);
+            acid_poly_va_render(&va2, a, CH);
+            acid_poly_ep_render(&ep2, b, CH);
+            va_jump = fmaxf(va_jump, fabsf(a[0] - va_last));
+            ep_jump = fmaxf(ep_jump, fabsf(b[0] - ep_last));
+            acid_poly_va_render(&va2, a, CH);
+            acid_poly_ep_render(&ep2, b, CH);
+            CHECK(va2.tail.left == 0 && ep2.tail.left == 0);
+        }
+        CHECK(va_peak > 0.1f && ep_peak > 0.1f);
+        CHECK_NEAR(va_jump, 0, 0.025f);
+        CHECK_NEAR(ep_jump, 0, 0.025f);
+    }
+}
+
 int main(void)
 {
+    RUN(test_poly_steal_continuity);
     RUN(test_poly_group_allocates_voices);
     RUN(test_poly_param_mirroring);
     RUN(test_router_chord_notes);

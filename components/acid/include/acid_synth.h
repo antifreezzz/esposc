@@ -11,6 +11,7 @@
 #include "acid_clock.h"
 #include "acid_cym.h"
 #include "acid_filter.h"
+#include "acid_shape.h"
 #include "acid_fx.h"
 #include "acid_kick.h"
 #include "acid_midi.h"
@@ -131,6 +132,7 @@ typedef struct {
     int wave;          // 0 пила, 1 меандр
     float g;           // коэффициент фильтра с управляющей частоты
     acid_ladder_coefs_t lc; // величины ladder от g и res: в сэмпле без делений
+    acid_shape_t shape;
     int ctrl_left;     // сэмплов до следующего пересчёта
     float ctl_log2, ctl_hz; // высота прошлого пересчёта и её частота: exp2f только когда высота сдвинулась
     // Ручки: их крутят энкодеры (BSP или демо), до этого стартовые значения.
@@ -228,6 +230,7 @@ typedef struct acid_synth {
     float rv_narrow;                // 0 - полная ширина wet, 0.5 - моно
     float rv_duck;                  // ступень 3: уход за 10 мс, затем DSP стоит
     uint8_t rv_raw[ACID_REVERB_KNOBS];
+    float midi_hz[128], midi_log2[128]; // без строя и fine, вычисляются один раз при инициализации
     uint8_t pitch_raw[ACID_PITCH_KNOBS]; // подэкран PITCH: шаг слайда синтов 1-2, строй
     float rv_prev[ACID_SPLIT_MAX];  // посыл прошлого куска для цельного рендера
     float pan_l[ACID_PANS], pan_r[ACID_PANS]; // усиления каналов по источникам
@@ -280,11 +283,12 @@ typedef struct acid_synth {
 #define ACID_DRONE_NOTE 36 // базовая нота дрона по умолчанию (C2, 65.41 Гц)
 
 
-// Память ручек для flash: метка v13, типы и сырые ручки 4 голосов (29 активных типов; OFF места не занимает),
+// Память ручек для flash: метка v14, типы и сырые ручки 4 голосов (29 активных типов; OFF места не занимает),
 // тональность, затем ручки страниц без своих knob[] (микс, ударка, тарелки, перкуссия, эффекты, Grids, чашка, BUS),
 // 8 ручек реверба, 5 ручек подэкрана PITCH и маршруты голосов (mode, target).
 #define ACID_SAVED_PAGES 10
-#define ACID_SYNTH_BLOB (4 + ACID_VOICES * (1 + ACID_TYPE_OFF * ACID_KNOBS) + ACID_TONAL_KNOBS + \
+#define ACID_SYNTH_BLOB (ACID_SYNTH_BLOB_V13 + ACID_VOICES * ACID_KNOBS)
+#define ACID_SYNTH_BLOB_V13 (4 + ACID_VOICES * (1 + ACID_TYPE_OFF * ACID_KNOBS) + ACID_TONAL_KNOBS + \
                          ACID_SAVED_PAGES * ACID_KNOBS + ACID_REVERB_KNOBS + ACID_PITCH_KNOBS + 2 * ACID_VOICES)
 
 

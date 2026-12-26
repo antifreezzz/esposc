@@ -21,6 +21,7 @@ typedef struct {
     int demo; // песня демо PL_DEMO_* (в live - последняя)
     uint8_t raw[PL_PAGES][PL_KNOBS], bsp_pos[PL_KNOBS], held[PL_PAGES][PL_KNOBS];
     uint8_t reverb[PL_KNOBS], reverb_held[PL_KNOBS]; // подэкран FX: ручки с энкодера 0, номера BSP нет
+    uint8_t shape[PL_VOICES][PL_KNOBS], shape_held[PL_VOICES][PL_KNOBS];
     uint8_t pitch[PL_KNOBS], pitch_held[PL_KNOBS];   // подэкран PITCH, так же
     uint32_t last_rx_ms, last_hello_ms;
     int hello_sent;
@@ -110,6 +111,7 @@ int pl_model_seq_lock(pl_model_t *m, int synth, int pat, int step, int enc, int 
 // Свои рисунки Grids: правка своей копии сразу, не дожидаясь синта. 0 - рисунок ещё не пришёл или вне границ.
 int pl_model_grids_cell(pl_model_t *m, int slot, int part, int step, int lv);
 int pl_model_grids_pat(pl_model_t *m, int slot, const pl_grids_pat_t *pat);
+int pl_model_poly_plan(const pl_model_t *m, int voice, int count);
 // Маршрут голоса voice (0..3): mode PL_ROUTE_*, target 0..3. LAYER/DUO/POLY требуют target != voice
 // и target в OWN; уход голоса из OWN переводит зависимые в OWN. 1 - принято, 0 - отвергнуто.
 int pl_model_voice_route(pl_model_t *m, int voice, int mode, int target);

@@ -48,7 +48,7 @@ void pstore_init(void)
     pl_patch_t pt;
     for (int i = 0; i < PL_PATCH_SLOTS; i++) {
         uint32_t off = PATCH_AREA_OFF + (uint32_t)i * PATCH_SLOT_STRIDE;
-        if (esp_partition_read(s_part, off, &pt, sizeof pt) == ESP_OK && pl_patch_valid(&pt)) {
+        if (esp_partition_read(s_part, off, &pt, sizeof pt) == ESP_OK && pl_patch_unpack(&pt)) {
             s_patch_used[i] = 1;
             s_patch_type[i] = pt.type;
         }
@@ -116,7 +116,7 @@ int pstore_patch_load(int slot, pl_patch_t *out)
         return 0;
     }
     uint32_t off = PATCH_AREA_OFF + (uint32_t)slot * PATCH_SLOT_STRIDE;
-    if (esp_partition_read(s_part, off, out, sizeof *out) != ESP_OK || !pl_patch_valid(out)) {
+    if (esp_partition_read(s_part, off, out, sizeof *out) != ESP_OK || !pl_patch_unpack(out)) {
         s_patch_used[slot] = 0;
         s_rev++;
         return 0;

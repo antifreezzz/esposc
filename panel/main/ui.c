@@ -391,10 +391,19 @@ typedef struct {
     uint8_t mode, target;
 } route_opt_t;
 
-static int route_options(const pl_model_t *m, int voice, route_opt_t out[1 + 3 * PL_VOICES])
+static int route_options(const pl_model_t *m, int voice, route_opt_t out[1 + 4 * PL_VOICES])
 {
     int n = 0;
-    out[n++] = (route_opt_t){PL_ROUTE_OWN, (uint8_t)voice};
+    int was = pl_model_poly_plan(m, voice, 0);
+    int sp = voice < 2 ? PL_PAGE_SYNTH1 + voice : PL_PAGE_LAYER1 + voice - 2;
+    int built_in = m->raw[sp][1] == PL_TYPE_POLY_VA || m->raw[sp][1] == PL_TYPE_POLY_EP;
+    if (was < 0 || built_in) out[n++] = (route_opt_t){PL_ROUTE_OWN, (uint8_t)voice};
+    if (was >= 0 && (!built_in || was)) {
+        for (int count = 1; count <= PL_VOICES; count++) {
+            if (pl_model_poly_plan(m, voice, count) >= 0)
+                out[n++] = (route_opt_t){PL_ROUTES, (uint8_t)count};
+        }
+    }
     for (int t = 0; t < PL_VOICES; t++) {
         if (t == voice || m->route[t].mode != PL_ROUTE_OWN) {
             continue;
@@ -430,7 +439,11 @@ static void main_title(const pl_model_t *m, const char **title, char sub[24])
             } else if (m->raw[sp][1] == PL_TYPE_OFF) {
                 snprintf(sub, 24, "OFF");
             } else {
-                snprintf(sub, 24, "%s", type);
+                int mask = pl_model_poly_plan(m, v, 0);
+                if (m->raw[sp][1] == PL_TYPE_POLY_VA || m->raw[sp][1] == PL_TYPE_POLY_EP)
+                    snprintf(sub, 24, "%.13s / 6 NOTES", type);
+                else if (mask > 0) snprintf(sub, 24, "%.12s / POLY %d", type, 1 + __builtin_popcount(mask));
+                else snprintf(sub, 24, "%s", type);
             }
         }
         return;
@@ -1121,21 +1134,32 @@ static void pick_draw(lv_event_t *e)
     }
 
     if (u.overlay == OVL_ROUTE) {
-        route_opt_t opt[1 + 3 * PL_VOICES];
+        route_opt_t opt[1 + 4 * PL_VOICES];
         int n = route_options(pick_m, u.route_idx, opt);
         uint32_t rc = group_color(PL_GRP_V1 + (u.route_idx & 3));
         int cur_mode = pick_m->route[u.route_idx].mode, cur_target = pick_m->route[u.route_idx].target;
         for (int r = 0; r < n; r++) {
             int x, y, w, h;
             pl_pick_rect(n, r, &x, &y, &w, &h);
-            int on = opt[r].mode == cur_mode && (cur_mode == PL_ROUTE_OWN || opt[r].target == cur_target);
+            int on = opt[r].mode == PL_ROUTES
+                ? opt[r].target == 1 + __builtin_popcount(pl_model_poly_plan(pick_m, u.route_idx, 0))
+                : opt[r].mode == cur_mode && (cur_mode == PL_ROUTE_OWN || opt[r].target == cur_target);
             lv_area_t a = {x, y, x + w - 1, y + h - 1};
             lv_draw_fill(layer, &f, &a);
             b.width = on ? 2 : 1;
             b.color = lv_color_hex(on ? rc : C_TILE_BRD);
             lv_draw_border(layer, &b, &a);
             char name[16], desc[24];
-            if (opt[r].mode == PL_ROUTE_OWN) {
+            if (opt[r].mode == PL_ROUTES) {
+                int count = opt[r].target;
+                if (count == 1) {
+                    snprintf(name, sizeof name, "OWN TRACK");
+                    snprintf(desc, sizeof desc, "ONE SLOT");
+                } else {
+                    snprintf(name, sizeof name, "POLY %d", count);
+                    snprintf(desc, sizeof desc, "%d SLOTS / V%d", count, (u.route_idx & 3) + 1);
+                }
+            } else if (opt[r].mode == PL_ROUTE_OWN) {
                 snprintf(name, sizeof name, "OWN TRACK");
                 snprintf(desc, sizeof desc, "INDEPENDENT SEQ");
             } else {
@@ -1956,7 +1980,7 @@ static void draw_page(const pl_model_t *m)
         }
         pl_view_cell(m, page, enc, &cell);
         int target_p = page, target_e = enc;
-        if (pl_mix_is(page)) pl_view_mix(m,page,enc,&target_p,&target_e);
+        if (pl_mix_is(page) || pl_is_shape(page)) pl_view_mix(m,page,enc,&target_p,&target_e);
         char marked[48];
         for (int j = 0; cell.label && j < 3; j++) {
             pl_lid_target_t ktarget = ul_state()->turn[j];
@@ -2229,7 +2253,7 @@ static int active_bsp_page(void)
 static void set_knob(pl_model_t *m, int page, int enc, int v)
 {
     int tp, te;
-    if (pl_mix_is(page)) {
+    if (pl_mix_is(page) || pl_is_shape(page)) {
         if (!pl_view_mix(m, page, enc, &tp, &te)) {
             return;
         }
@@ -2675,6 +2699,9 @@ static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap
                                 link_set(sp, e, pt.sound[e]);
                             }
                         }
+                        for (int e = 1; e < PL_KNOBS; e++) {
+                            if (!pl_shape_alias(pt.type, e)) link_set(PL_SHAPE1 + u.patch_voice, e, pt.shape[e]);
+                        }
                         if (u.patch_voice < 2) {
                             link_set(PL_PAGE_PITCH, 1 + u.patch_voice, pt.glide);
                         }
@@ -2832,12 +2859,13 @@ static void overlay_input(pl_model_t *m, int ev, int down, int x, int y, int tap
             u.overlay = OVL_NONE;
         }
     } else if (u.overlay == OVL_ROUTE) {
-        route_opt_t opt[1 + 3 * PL_VOICES];
+        route_opt_t opt[1 + 4 * PL_VOICES];
         int n = route_options(m, u.route_idx, opt);
         int r = pl_pick_at(n, x0, y0);
-        if (r >= 0 && r == pl_pick_at(n, x1, y1) &&
-            pl_model_voice_route(m, u.route_idx, opt[r].mode, opt[r].target)) {
-            link_voice_route(u.route_idx, opt[r].mode, opt[r].target);
+        if (r >= 0 && r == pl_pick_at(n, x1, y1)) {
+            if (opt[r].mode == PL_ROUTES) link_poly_size(u.route_idx, opt[r].target);
+            else if (pl_model_voice_route(m, u.route_idx, opt[r].mode, opt[r].target))
+                link_voice_route(u.route_idx, opt[r].mode, opt[r].target);
         }
         u.overlay = OVL_NONE;
     } else if (u.overlay == OVL_MODE) {
@@ -2999,6 +3027,10 @@ static void input(pl_model_t *m, int down, int x, int y, uint32_t ms)
                     } else if (!strcmp(acts[a], "M-") || !strcmp(acts[a], "M+")) {
                         u.mod = (u.mod + (acts[a][1] == '-' ? 3 : 1)) & 3;
                         select_tab(m, PL_GRP_FX, u.tab[PL_GRP_FX], ms, 0);
+                    } else if (!strcmp(acts[a], "SHAPE")) {
+                        release_all(m);
+                        u.sub = PL_SHAPE1 + u.group - PL_GRP_V1;
+                        u.overlay = OVL_SUB;
                     } else if (!strcmp(acts[a], "ROUTE")) {
                         release_all(m);
                         u.route_idx = u.group - PL_GRP_V1;

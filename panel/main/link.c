@@ -270,6 +270,12 @@ void link_grids_pat(int slot, const pl_grids_pat_t *pat)
     send(PL_GRIDS_PAT, &fr, sizeof fr);
 }
 
+void link_poly_size(int leader, int count)
+{
+    uint8_t buf[2] = {(uint8_t)leader, (uint8_t)count};
+    send(PL_POLY_SIZE, buf, sizeof buf);
+}
+
 void link_voice_route(int voice, int mode, int target)
 {
     uint8_t buf[3];

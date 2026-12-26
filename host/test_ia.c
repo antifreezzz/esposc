@@ -55,7 +55,7 @@ TEST(test_tab_pages)
     t = pl_ia_tab(PL_GRP_FX, tab_named(PL_GRP_FX, "MOD"));
     CHECK(t->kind == PL_TAB_MOD && t->page == PL_PAGE_MOD1);
     CHECK(PL_PAGE_MIX_DRUMS == PL_USER_FIRST + PL_USER_PAGES && PL_PAGE_MIX_V1 == PL_PAGE_MIX_DRUMS + 1);
-    CHECK(PL_PAGE_MIX_V3 == 30 && PL_PAGE_MIX_V4 == 31 && PL_VIEW_PAGES == 32 && PL_PAGE_BUS == 14);
+    CHECK(PL_PAGE_MIX_V3 == 30 && PL_PAGE_MIX_V4 == 31 && PL_VIEW_PAGES == 36 && PL_PAGE_BUS == 14);
 }
 
 // Модуляторы: вкладка MOD внутри FX, M1-M4 на страницы 23-26, на BSP 19-22.
@@ -77,7 +77,7 @@ TEST(test_find_every_page)
 {
     int seen[PL_GROUPS][8] = {{0}};
     for (int page = 0; page < PL_VIEW_PAGES; page++) {
-        if (page == PL_PAGE_REVERB || page == PL_PAGE_PITCH) {
+        if (page == PL_PAGE_REVERB || page == PL_PAGE_PITCH || pl_is_shape(page)) {
             continue;
         }
         int g = -1, t = -1, drum = -1;
